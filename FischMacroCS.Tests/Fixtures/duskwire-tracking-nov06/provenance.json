@@ -1,0 +1,200 @@
+{
+  "Purpose": "Raw observed live track dropouts, opposite fallback and outcomes; original pixels unchanged.",
+  "Frames": [
+    {
+      "File": "s1_121152.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1912\\loss121205\\frame_00121152.png",
+      "SHA256": "e07e0c2fa3f91e184cc61a932601d1e04abb04587325573b498dec093d901af7"
+    },
+    {
+      "File": "s1_121192.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1912\\loss121205\\frame_00121192.png",
+      "SHA256": "8ac74088a2faf575043fe37e004281bd99ced5af94de4222783e0d50f20ba3b3"
+    },
+    {
+      "File": "s1_121206.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1912\\loss121205\\frame_00121206.png",
+      "SHA256": "58e800d60028d323a88102c66ff589537d8bc9af97e49c7e0774b977b9502387"
+    },
+    {
+      "File": "s2_1490.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1932\\loss1512\\frame_00001490.png",
+      "SHA256": "b29e736736ee683870323d42eb0835678fa8b0e368e5a9c43ec1d10e52ccc41e"
+    },
+    {
+      "File": "s2_1507.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1932\\loss1512\\frame_00001507.png",
+      "SHA256": "8e0e9bc4961dd24d046402dc9ac703fc0a1e922e9915b6b60f8f401b13152c4c"
+    },
+    {
+      "File": "s1_126338.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1922\\sample-frame_00126338.png",
+      "SHA256": "e17782c1d297f76a70fcf6ca2970a14c844164e2a09304c77398bb60a2c636a3"
+    },
+    {
+      "File": "s1_126352.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1922\\sample-frame_00126352.png",
+      "SHA256": "c08e818a32ca4bfb728364e05b04b99864be476ee39e9fd769a90e2a5c8c6a46"
+    },
+    {
+      "File": "s1_121179.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1912\\loss121205\\frame_00121179.png",
+      "SHA256": "da64d8277777f86b3e0edfbdf101f4d9e4495d4f78d95c95f3957d4294c9e560",
+      "Region": [
+        968,
+        1013,
+        1504,
+        301
+      ],
+      "Viewport": [
+        3440,
+        1369
+      ]
+    },
+    {
+      "File": "s1_121195.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1912\\loss121205\\frame_00121195.png",
+      "SHA256": "bd08d391602428a1f768c1b60e6d744b80a11031d8719cc617e4aa05a6be55f2",
+      "Region": [
+        968,
+        1013,
+        1504,
+        301
+      ],
+      "Viewport": [
+        3440,
+        1369
+      ]
+    },
+    {
+      "File": "s1_121197.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1912\\loss121205\\frame_00121197.png",
+      "SHA256": "f270d0677bd1778834e9e828fec35054d925dc1ff8fbe76adaa7754484b118f2",
+      "Region": [
+        968,
+        1013,
+        1504,
+        301
+      ],
+      "Viewport": [
+        3440,
+        1369
+      ]
+    },
+    {
+      "File": "s2_1491.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1932\\loss1512\\frame_00001491.png",
+      "SHA256": "f4378f4be999e44501086552795022ffc4892b28d76aeea8904b76678d90980f",
+      "Region": [
+        968,
+        1013,
+        1504,
+        301
+      ],
+      "Viewport": [
+        3440,
+        1369
+      ]
+    },
+    {
+      "File": "s2_1492.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1932\\loss1512\\frame_00001492.png",
+      "SHA256": "23b8acb2bcc01ac2b41ed466a490432d82a405e0b5fa840a458682bf1fec9328",
+      "Region": [
+        968,
+        1013,
+        1504,
+        301
+      ],
+      "Viewport": [
+        3440,
+        1369
+      ]
+    },
+    {
+      "File": "s2_1493.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1932\\loss1512\\frame_00001493.png",
+      "SHA256": "7ad208f597e9bafbe1f4b68b85a857c5896b7f02559fb06952c47e1b0468d9a3",
+      "Region": [
+        968,
+        1013,
+        1504,
+        301
+      ],
+      "Viewport": [
+        3440,
+        1369
+      ]
+    },
+    {
+      "File": "s2_1505.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1932\\loss1512\\frame_00001505.png",
+      "SHA256": "3a6d9c818404d64b7800fdd7f9ba60cea9d23a66bc472ae8e252a169b8b97d9b",
+      "Region": [
+        968,
+        1013,
+        1504,
+        301
+      ],
+      "Viewport": [
+        3440,
+        1369
+      ]
+    },
+    {
+      "File": "s2_1506.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1932\\loss1512\\frame_00001506.png",
+      "SHA256": "284da66ff7a24ea63e5f26682482f132158f8a39f8c901d0e98a652816a7fcab",
+      "Region": [
+        968,
+        1013,
+        1504,
+        301
+      ],
+      "Viewport": [
+        3440,
+        1369
+      ]
+    },
+    {
+      "File": "outcome_frame_00112240.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1852\\sample-frame_00112240.png",
+      "SHA256": "9a7c5501a3a76174a3d31edd0c1f2ea787ab161708c94db75d63c0b8234fc6a2"
+    },
+    {
+      "File": "outcome_frame_00097385.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1822\\frame_00097385.png",
+      "SHA256": "dca2503b6803148e9ca7af17f85a87034030838d8137afe0cf9de193883ae8f7"
+    },
+    {
+      "File": "outcome_frame_00097402.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-pool-nov06\\monitoring\\check-20261106-1822\\frame_00097402.png",
+      "SHA256": "c897f489bda4b2c0dba3abda6ea777044cb0f9984df4ba167a36e29550b33d3f"
+    },
+    {
+      "File": "live_1208.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-tracking-nov06\\live-counter-followup\\frame_00001208.png",
+      "SHA256": "7a0c922944ce4265955ae06bbdbcd10568304f4f25e2ed60907c853980857893"
+    },
+    {
+      "File": "live_1287.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-tracking-nov06\\live-counter-followup\\frame_00001287.png",
+      "SHA256": "e05ebf25acd5dca3a3dc3c40f3d07485caf516d29e7a97776b3c0ca49f6de27c"
+    },
+    {
+      "File": "live_1358.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-tracking-nov06\\live-counter-followup\\frame_00001358.png",
+      "SHA256": "ef2818cebc90bcd0656bae8d6b41167fd23bb254ae60404be0decb5f14fc8643"
+    },
+    {
+      "File": "live_1456.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-tracking-nov06\\live-counter-followup\\frame_00001456.png",
+      "SHA256": "e96bcbd1aff96206ee5d65ecbcaa07d8f1a6be29f1cc5d6bea6d23aa92f84f5d"
+    },
+    {
+      "File": "live_1543.png",
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-tracking-nov06\\live-counter-followup\\frame_00001543.png",
+      "SHA256": "b00bb5b26d238f68cf8c12d93e2bcb422100c94723cffa44ef8530f0a7291ff5"
+    }
+  ]
+}

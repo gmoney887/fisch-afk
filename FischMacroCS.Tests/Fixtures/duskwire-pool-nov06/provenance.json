@@ -1,0 +1,26 @@
+{
+  "Session": "session_20261106_163043_380_b7282b2309f042b59f2b63895d55750f",
+  "Build": "1.0.30-nov06duskwire+4914a79d1b3715aab323f5859ba098d0265ccae2",
+  "SourceDirectory": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-nov06\\pool-failures-20261106-103452",
+  "Frames": [
+    {
+      "FrameId": 768,
+      "File": "frame_00000768.png",
+      "Timestamp": 907812541033,
+      "SHA256": "CF2C3247B719EC6CD3A706915F1F52E9E9CAB6B77926AAFA438C153CC91C6B2A"
+    },
+    {
+      "FrameId": 769,
+      "File": "frame_00000769.png",
+      "Timestamp": 907845364545,
+      "SHA256": "0FBB4D04D2C804DE59A1D48D6A5602195C3A9BCBDA520CEBB2FB6EB056AE89C4"
+    },
+    {
+      "FrameId": 770,
+      "File": "frame_00000770.png",
+      "Timestamp": 907868737895,
+      "SHA256": "820E726A76A9CD2905ADD7554B259A3AB32192751D9468CE9F66718D45799DDB"
+    }
+  ],
+  "Observation": "768/769 show70px control body and marker while installed macro remained Luring;770 no longer shows reel. These are raw full frames, not synthetic scaling. Pool first-attempt early reel frames were no longer retained; do not assert both failures have a separately proven identical cause."
+}

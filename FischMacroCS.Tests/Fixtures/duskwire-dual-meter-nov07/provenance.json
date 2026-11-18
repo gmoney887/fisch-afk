@@ -1,0 +1,421 @@
+{
+  "Session": "session_20261108_033109_566_8388f3c806044dbf83263ffb69c4bbb6",
+  "Build": "1.0.30-nov07duskwirefix",
+  "UserReport": "Greater White Shark, -90% progress speed, two bars, good start then total reel drop",
+  "ReelEntryTimestamp": 2166346621990,
+  "StallTimestamp": 2166696684178,
+  "TimestampFrequency": 10000000,
+  "SecondsToStall": 35.0062188,
+  "OriginalsUnmodified": true,
+  "GeometryAnnotation": "Independent RGB inspection of the primary upper black fill at row1265, not detector-derived",
+  "Frames": [
+    {
+      "File": "frame_00000140.png",
+      "FrameId": 140,
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-long-fight-nov07\\live-20261108T033145Z\\frame_00000140.png",
+      "SHA256": "BE3D64EB9A4C65E055C67936CE2B04D6853E0873D0EB7CFA578E16FB56738E44",
+      "Timestamp": 2166377212388,
+      "Region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      },
+      "Viewport": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      },
+      "PrimaryBlackInterior": {
+        "Left": 1346,
+        "Width": 170,
+        "SampleRow": 1265
+      },
+      "PrimaryMeterRows": [
+        1263,
+        1277
+      ]
+    },
+    {
+      "File": "frame_00000150.png",
+      "FrameId": 150,
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-long-fight-nov07\\live-20261108T033145Z\\frame_00000150.png",
+      "SHA256": "ED5E5F5EE1CD5366310056603602421F2E0355C36BDAF3EB6DEBBE44E075DF4A",
+      "Timestamp": 2166387366927,
+      "Region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      },
+      "Viewport": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      },
+      "PrimaryBlackInterior": {
+        "Left": 1346,
+        "Width": 179,
+        "SampleRow": 1265
+      },
+      "PrimaryMeterRows": [
+        1263,
+        1277
+      ]
+    },
+    {
+      "File": "frame_00000286.png",
+      "FrameId": 286,
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-long-fight-nov07\\live-20261108T033145Z\\frame_00000286.png",
+      "SHA256": "D566000D83495E90695FAF7995A8096722347282674FE9473C41987B238215B3",
+      "Timestamp": 2166529136368,
+      "Region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      },
+      "Viewport": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      },
+      "PrimaryBlackInterior": {
+        "Left": 1346,
+        "Width": 306,
+        "SampleRow": 1265
+      },
+      "PrimaryMeterRows": [
+        1263,
+        1277
+      ]
+    },
+    {
+      "File": "frame_00000335.png",
+      "FrameId": 335,
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-long-fight-nov07\\live-20261108T033145Z\\frame_00000335.png",
+      "SHA256": "EEEFE32DF034C17724EEB46AA368B7922AB80B7BB443F9E21F350B0E87F0099A",
+      "Timestamp": 2166579743547,
+      "Region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      },
+      "Viewport": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      },
+      "PrimaryBlackInterior": {
+        "Left": 1346,
+        "Width": 344,
+        "SampleRow": 1265
+      },
+      "PrimaryMeterRows": [
+        1263,
+        1277
+      ]
+    },
+    {
+      "File": "frame_00000412.png",
+      "FrameId": 412,
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-long-fight-nov07\\live-20261108T033145Z\\frame_00000412.png",
+      "SHA256": "11A7784A238E75D2F9794383377A523D6E34A080A52A93A28F01D75EBF8843F3",
+      "Timestamp": 2166660985185,
+      "Region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      },
+      "Viewport": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      },
+      "PrimaryBlackInterior": {
+        "Left": 1346,
+        "Width": 417,
+        "SampleRow": 1265
+      },
+      "PrimaryMeterRows": [
+        1263,
+        1277
+      ]
+    },
+    {
+      "File": "frame_00000442.png",
+      "FrameId": 442,
+      "Source": "D:\\Dev\\fisch-afk\\artifacts\\duskwire-long-fight-nov07\\live-20261108T033145Z\\frame_00000442.png",
+      "SHA256": "08259EAD2381A7EDC097C09B3837053998D6976EFAB4ED0923CE80EC692D780B",
+      "Timestamp": 2166691291746,
+      "Region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      },
+      "Viewport": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      },
+      "PrimaryBlackInterior": {
+        "Left": 1346,
+        "Width": 444,
+        "SampleRow": 1265
+      },
+      "PrimaryMeterRows": [
+        1263,
+        1277
+      ]
+    }
+  ]
+}

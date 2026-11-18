@@ -1,0 +1,487 @@
+{
+  "session": "session_20261106_152812_841_3f5b95cef5364fa1b6b9cb5516297d7c",
+  "build": "1.0.30-nov05reelrecovery+4914a79d1b3715aab323f5859ba098d0265ccae2",
+  "userConfirmedRod": "Duskwire",
+  "frames": [
+    {
+      "file": "frame_00000001.png",
+      "frame": 1,
+      "timestamp": 868440448661,
+      "sha256": "21269ab75c0c97555461941ad474aef37b4e0f14597c16d7528f801d703f521e",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000011.png",
+      "frame": 11,
+      "timestamp": 868452828052,
+      "sha256": "946a8ba70dd6260b85b8a5f6794aabad77fe48613e1f487cd7bf7b3962953971",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000012.png",
+      "frame": 12,
+      "timestamp": 868468698938,
+      "sha256": "79081b935c20cd28b56212550166a0af5fbacd5bd09284ea18b89db35f3c8644",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000020.png",
+      "frame": 20,
+      "timestamp": 868478798466,
+      "sha256": "4a6d0d07f55b15f6f175d753336935880902ce1f962e2b1301ea211b84e7c41c",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000029.png",
+      "frame": 29,
+      "timestamp": 868488898096,
+      "sha256": "80f3780c496a21df9a480b15168bec83883eeb759799b1dfd401801aedee34b8",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000036.png",
+      "frame": 36,
+      "timestamp": 868499401697,
+      "sha256": "d30425f269ef448c3162d2cc95740a2198fd617cd1bb94fc27153701676990a1",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000044.png",
+      "frame": 44,
+      "timestamp": 868509587552,
+      "sha256": "b4a0fc938bd19399f65340d84c7dac65fec1b4d21980f9e8b0cc4b4564bcb6b1",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000053.png",
+      "frame": 53,
+      "timestamp": 868520403883,
+      "sha256": "b3305a4d5a6a18ed6fe54109daaab9d83f1699834726975ef6f7bea6a3c928ac",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000069.png",
+      "frame": 69,
+      "timestamp": 868538042963,
+      "sha256": "5bdf0f1f1cde8e1d36382308eba9f85f3f7e88c4c8709a4ff2a66de764b916ab",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000080.png",
+      "frame": 80,
+      "timestamp": 868551315070,
+      "sha256": "c2e9c22552a27c3fdf8025f3948c1102aacc82872257433b9d778a4aacb5fdc2",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000082.png",
+      "frame": 82,
+      "timestamp": 868564703234,
+      "sha256": "c938b125c36202046684b9a678dac8d997480334ee3318b6ed32353655ee11b2",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000085.png",
+      "frame": 85,
+      "timestamp": 868575089065,
+      "sha256": "13404449f62ae6b3b4fd136addf99252959aac486038965c6a7aa87188e94226",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000094.png",
+      "frame": 94,
+      "timestamp": 868585498894,
+      "sha256": "c8484bee5bc5e6fe16601faf5767380181834e6a1f40e0d79ed2f28cc686eb58",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000102.png",
+      "frame": 102,
+      "timestamp": 868595896640,
+      "sha256": "ec36553d415d7024e5c96c92fe97f3a5d6e1b6748651a24f7059bc3d9f3949b3",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    },
+    {
+      "file": "frame_00000109.png",
+      "frame": 109,
+      "timestamp": 868606395102,
+      "sha256": "65ad4607d930e3beb015d71f00037ef52bceb6d0c5390ab2efb101359046d2ba",
+      "region": {
+        "Top": 0,
+        "Bottom": 1369,
+        "Left": 0,
+        "Right": 3440,
+        "Location": {
+          "X": 0,
+          "Y": 0
+        },
+        "Size": {
+          "Width": 3440,
+          "Height": 1369
+        },
+        "TopLeft": {
+          "X": 0,
+          "Y": 0
+        },
+        "BottomRight": {
+          "X": 3440,
+          "Y": 1369
+        },
+        "X": 0,
+        "Y": 0,
+        "Width": 3440,
+        "Height": 1369
+      }
+    }
+  ]
+}
