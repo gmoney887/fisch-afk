@@ -2893,79 +2893,61 @@ public class FishingEngine : IDisposable
                         }
                         action = avoidingLaser ? "Avoiding laser pulse" : "Dodging " + _hazardAvoidance.Describe();
                     }
-                    else if (projectedFishRight >= targetBarRight - dynEdgeMargin)
-                    {
-                        if (detect.BarFound && detect.FishFound) _centeringPlan.KeepEdgeInput(true);
-                        SetMouseDown(true);
-                        action = "EMERGENCY RIGHT >>";
-                        _reelPulses.Force(_clock.ElapsedMilliseconds(0), true);
-                    }
-                    else if (projectedFishLeft <= targetBarLeft + dynEdgeMargin)
-                    {
-                        if (detect.BarFound && detect.FishFound) _centeringPlan.KeepEdgeInput(false);
-                        SetMouseDown(false);
-                        action = "<< EMERGENCY LEFT";
-                        _reelPulses.Force(_clock.ElapsedMilliseconds(0), false);
-                    }
                     else
                     {
-                        // 2. KINETIC PREDICTIVE CONTROLLER:
-                        // Dynamic online-calibrated rod pull acceleration + measured gravity fall:
                         double aPull = _estRodPullAccel;
-                        double aFall = (Config.EnableAdaptiveRodDynamics ? _releaseEstimator?.Pull ?? _gravityFallAccel / 1188.0
-                            : _gravityFallAccel / 1188.0) * trackW;
+                        double aFall = release;
                         double uHover = aFall / (aPull + aFall);
-
-                        // Relative velocity in target (fish) frame of reference
-                        double vRel = controlVelocity - _fishVelocity;
-
-                        // Kinetic stopping distance relative to moving fish:
-                        // When bar moves right faster than fish (vRel > 0), gravity coasting stops it in:
-                        double coastDist = (vRel > 0) ? (vRel * vRel) / (2.0 * aFall) : 0;
-                        // When bar moves left faster than fish (vRel < 0), pull braking stops it in:
-                        double brakeDist = (vRel < 0) ? (vRel * vRel) / (2.0 * aPull) : 0;
-
-                        // Anti-Overshoot Phase A: Coast into target from the left
-                        // Cut power only if kinetic momentum would blow PAST the fish and exit the deadzone
-                        if (error > dynDeadzone && coastDist >= (error + dynDeadzone) && vRel > 250.0)
+                        switch (ReelOverridePolicy.Decide(error, dynDeadzone,
+                            targetBarLeft, targetBarRight, dynEdgeMargin,
+                            projectedFishLeft, projectedFishRight,
+                            controlVelocity, _fishVelocity, aPull, aFall))
                         {
-                            SetMouseDown(false);
-                            action = "Coast Right ->";
-                            _reelPulses.Force(_clock.ElapsedMilliseconds(0), false);
-                        }
-                        // Anti-Overshoot Phase B: Brake into target from the right
-                        // Apply full pull only if falling momentum would blow PAST the fish and exit the deadzone
-                        else if (error < -dynDeadzone && brakeDist >= (-error + dynDeadzone) && vRel < -250.0)
-                        {
-                            SetMouseDown(true);
-                            action = "<- Brake Left";
-                            _reelPulses.Force(_clock.ElapsedMilliseconds(0), true);
-                        }
-                        // Use the same stopping-distance and damping calculation
-                        // for fresh observations and pulses between captures.
-                        else
-                        {
-                            _centeringPlan.TryDuty(decisionMs, out double throttle);
+                            case ReelOverrideAction.CoastRight:
+                                SetMouseDown(false);
+                                action = "Coast Right ->";
+                                _reelPulses.Force(_clock.ElapsedMilliseconds(0), false);
+                                break;
+                            case ReelOverrideAction.BrakeLeft:
+                                SetMouseDown(true);
+                                action = "<- Brake Left";
+                                _reelPulses.Force(_clock.ElapsedMilliseconds(0), true);
+                                break;
+                            case ReelOverrideAction.EmergencyRight:
+                                if (detect.BarFound && detect.FishFound) _centeringPlan.KeepEdgeInput(true);
+                                SetMouseDown(true);
+                                action = "EMERGENCY RIGHT >>";
+                                _reelPulses.Force(_clock.ElapsedMilliseconds(0), true);
+                                break;
+                            case ReelOverrideAction.EmergencyLeft:
+                                if (detect.BarFound && detect.FishFound) _centeringPlan.KeepEdgeInput(false);
+                                SetMouseDown(false);
+                                action = "<< EMERGENCY LEFT";
+                                _reelPulses.Force(_clock.ElapsedMilliseconds(0), false);
+                                break;
+                            default:
+                                _centeringPlan.TryDuty(decisionMs, out double throttle);
 
-                            // Settle desired versus actual held milliseconds;
-                            // unequal observation intervals must not bias hover.
-                            SetMouseDown(_reelPulses.Choose(_clock.ElapsedMilliseconds(0), throttle));
-                            if (Math.Abs(error) <= dynDeadzone)
-                            {
-                                action = $"Locked Center [{throttle:P0}]";
-                            }
-                            else if (throttle > uHover + .05)
-                            {
-                                action = $"PULL RIGHT >> [{throttle:P0}]";
-                            }
-                            else if (throttle < uHover - .05)
-                            {
-                                action = $"<< DROP LEFT [{throttle:P0}]";
-                            }
-                            else
-                            {
-                                action = $"Tracking [{(error >= 0 ? "+" : "")}{error:0}px]";
-                            }
+                                // Settle desired versus actual held milliseconds;
+                                // unequal observation intervals must not bias hover.
+                                SetMouseDown(_reelPulses.Choose(_clock.ElapsedMilliseconds(0), throttle));
+                                if (Math.Abs(error) <= dynDeadzone)
+                                {
+                                    action = $"Locked Center [{throttle:P0}]";
+                                }
+                                else if (throttle > uHover + .05)
+                                {
+                                    action = $"PULL RIGHT >> [{throttle:P0}]";
+                                }
+                                else if (throttle < uHover - .05)
+                                {
+                                    action = $"<< DROP LEFT [{throttle:P0}]";
+                                }
+                                else
+                                {
+                                    action = $"Tracking [{(error >= 0 ? "+" : "")}{error:0}px]";
+                                }
+                                break;
                         }
                     }
                 }
@@ -2999,6 +2981,18 @@ public class FishingEngine : IDisposable
                     SetMouseDown(true);
                     _recorder.RecordEvent("reel-input-retry", new { Reason = "Released and repressed unresponsive right hold", detect.BarCenter, detect.FishX, BarVelocity = _barVelocity, ObservedBarVelocity = _observedBarVelocity });
                     action = "Repressing unresponsive right hold";
+                }
+                else if (_holdRecovery.ObserveRelease(detect.BarFound && detect.FishFound && detect.ReelProgressFound,
+                    _isMouseDown, detect.BarCenter, detect.FishX, detect.BarWidth, _observedBarVelocity, previousObservedBarVelocity))
+                {
+                    // A dropped release leaves Roblox holding right even when _isMouseDown is false.
+                    // Emit a bounded press/release edge through the normal validated path.
+                    _centeringPlan.Reset();
+                    SetMouseDown(true);
+                    Delay(20);
+                    SetMouseDown(false);
+                    _recorder.RecordEvent("reel-input-retry", new { Reason = "Pressed and released unresponsive release", detect.BarCenter, detect.FishX, BarVelocity = _barVelocity, ObservedBarVelocity = _observedBarVelocity });
+                    action = "Releasing unresponsive right hold";
                 }
 
                 // Dynamically check for in-game catch notification banner (confirmed catch)
