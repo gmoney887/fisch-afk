@@ -214,4 +214,23 @@ public class RuinousOathTests
         Assert.InRange(result.BarRight, expRight - 25, expRight + 25);
         Assert.InRange(result.FishX, expFishX - 25, expFishX + 25);
     }
+
+    [Theory]
+    [InlineData("frame_00040340.png")]
+    [InlineData("frame_00040344.png")]
+    public void RuinousSlashOcclusion_PreservesSolidBarAndMeterWithoutFalseEntry(string fileName)
+    {
+        using var frame = Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "ruinous-slash", fileName));
+        Assert.False(frame.Empty(), $"Fixture {fileName} must load");
+
+        var vision = new VisionProcessor();
+        using var result = vision.ProcessTrack(frame, 968, 1013, 1369.0 / 1080.0, MinigameTheme.AutoCalibrate, false);
+
+        Assert.True(result.BarFound, $"{fileName} should preserve solid red bar during slash VFX");
+        Assert.True(result.ReelProgressFound, $"{fileName} should detect reel progress meter");
+        Assert.InRange(result.BarWidth, 200, 216);
+        Assert.Equal(MinigameTheme.Ruinous, result.ResolvedTheme);
+        if (!result.FishFound)
+            Assert.False(result.HasLiveReel);
+    }
 }

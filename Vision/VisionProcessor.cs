@@ -77,12 +77,13 @@ public class VisionProcessor
     private bool _webweaverHint;
     private bool _ordinaryLayoutHint;
     private bool _duskwireHint;
+    private bool _randomRodHint;
     private Rect? _pointedCaptureHint;
     private Rect? _pointedMeterHint;
     private Size _pointedViewport;
     public Rect GetReelCaptureRegion(Rect ordinary,Size viewport)
     {
-        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=false;_pointedViewport=viewport;}
+        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=false;_pointedViewport=viewport;}
         var region=_pointedCaptureHint is Rect hint?(ordinary|hint)&new Rect(0,0,viewport.Width,viewport.Height):ordinary;
         return _duskwireHint ? new Rect(region.X,region.Y,region.Width,viewport.Height-region.Y) : region;
     }
@@ -138,7 +139,7 @@ public class VisionProcessor
     private MinigameTheme? _lockedTheme;
     private MinigameTheme? _candidateTheme;
     private int _themeMatches;
-    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; }
+    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; }
     private static void MaskBar(Mat hsv, Mat output, MinigameTheme theme)
     {
         switch (theme)
@@ -196,6 +197,7 @@ public class VisionProcessor
             // meter inside a complete context remains a failed observation.
             if(!meter && y+crop.Height>=height*.94+shift)return null;
             _duskwireHint=true;
+            _randomRodHint=false;
             return new DetectionResult {DetectorPath="Duskwire",ResolvedTheme=MinigameTheme.Duskwire,
                 BarFound=true,FishFound=true,ReelProgressFound=meter,
                 BarLeft=x+duskwire.Body.Left,BarRight=x+duskwire.Body.Right,
@@ -261,7 +263,7 @@ public class VisionProcessor
             result = ProbePointed();
             if (result?.HasLiveReel == true)
             {
-                _duskwireHint = _ordinaryLayoutHint = false;
+                _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
                 result.FamilyProbeLatencyMs = familyMs;
                 result.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 return result;
@@ -279,12 +281,17 @@ public class VisionProcessor
         {
             double height = scaleFactor * 1080;
             var observed = RandomRodReelDetector.Find(crop, absOffsetY, height);
-            if (observed.HasValue || theme == MinigameTheme.RandomRod)
+            bool activeRandomRod = !observed.HasValue && automaticFamily && _randomRodHint
+                && MeasureReelProgressFill(crop, absOffsetY, height, MinigameTheme.RandomRod).HasValue;
+            if (!observed.HasValue && automaticFamily && _randomRodHint && !activeRandomRod)
+                _randomRodHint = false;
+            if (observed.HasValue || theme == MinigameTheme.RandomRod || activeRandomRod)
             {
                 result?.Dispose();
                 var reading = new DetectionResult { DetectorPath = "RandomRod", ResolvedTheme = MinigameTheme.RandomRod };
                 if (observed is { } reel)
                 {
+                    _randomRodHint = true;
                     _webweaverHint = _duskwireHint = _ordinaryLayoutHint = false;
                     _pointedCaptureHint = _pointedMeterHint = null;
                     reading.BarFound = reading.FishFound = true;
@@ -364,7 +371,7 @@ public class VisionProcessor
         }
         _webweaverHint=result.DetectorPath=="PointedFlared";
         if(_duskwireHint && !result.BarFound)result.FishFound=false;
-        if(result.BarFound && result.FishFound)_duskwireHint=false;
+        if(result.BarFound && result.FishFound){_duskwireHint=false;_randomRodHint=false;}
         _ordinaryLayoutHint=!_webweaverHint&&result.BarFound&&result.ReelProgressFound
             &&(_ordinaryLayoutHint||result.FishFound);
         result.FamilyProbeLatencyMs=familyMs;
@@ -495,9 +502,9 @@ public class VisionProcessor
             }
             else outlined.Dispose();
         }
-        if (!result.HasLiveReel && (theme == MinigameTheme.Ruinous || _lockedTheme == MinigameTheme.Ruinous)
-            && HasStructuralMeter()
-            && DetectInlineReelBar(track, absOffsetY, viewportHeight) is Rect ruinousInlineBar)
+        if (!result.HasLiveReel && HasStructuralMeter()
+            && (solidBar ?? ((theme == MinigameTheme.Ruinous || _lockedTheme == MinigameTheme.Ruinous)
+                ? DetectInlineReelBar(track, absOffsetY, viewportHeight) : null)) is Rect ruinousInlineBar)
         {
             result.BarFound = result.ReelProgressFound = true;
             result.BarLeft = absOffsetX + ruinousInlineBar.Left;

@@ -358,6 +358,9 @@ entry, the black marker crossing an arrow, the dark red bar at the left stop,
 and the reel leaving the screen. The binary right-arrow reference comes from
 frame 28. Frame 324 is a wider, single-arrow bar from
 `session_20261116_022519_210_ed117f18e7da462a87a2d89bafe89e84`.
+Frames 405, 436 and 440 are narrow-bar failure crops (~201–202 px bar width) from
+`session_20261126_184201_095_75285db74660450f8ba5adadee90e08f` (white bar with
+centered marker, white bar with marker on right edge, and dark-red escaped bar).
 Auto detection measured both the fish and the bar on every frame from 26
 through 59 of the last reel. Frames 23–25 and 60–64 did not report a live reel.
 
@@ -395,3 +398,7 @@ around the progress meter reads V 200–215, so the installed 210+ white mask
 merged it with the fill and no progress was measured; 10 of 12 reels in the
 first session ended Unknown or hit the stall timeout. Expected fill widths are the
 240+ white run measured on each crop.
+### Ruinous Oath slash VFX occlusion (`ruinous-slash/`)
+`ruinous-slash/frame_00040340.png` and `ruinous-slash/frame_00040344.png` are unmodified recorded central track crops at `(968, 1013, 1504, 273)` on a `3440×1369` viewport from `session_20261205_160319_953_05ee0e96b5b545eb96e2baa1779468c4` (11:19 AM local time). Both frames capture the shrunk 208 px red Ruinous Oath control bar being bisected by a dark slash VFX while the progress meter remains visible (`BarWidth` ~208 px; `FishX` occluded).
+- `frame_00040340.png` SHA256: `E2E62E650354738EB499D30F2C24AD7918847D4C7E2F819FF25D18036E71DF10`
+- `frame_00040344.png` SHA256: `AA3E6F03561E8EFCA959B28BE91A82ACCA9A58C18A7A619F72680A4C174625B0`
