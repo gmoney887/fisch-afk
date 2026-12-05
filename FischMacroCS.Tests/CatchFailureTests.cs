@@ -132,4 +132,49 @@ public class CatchFailureTests
         clock.Timestamp = 1500;
         Assert.False(guard.Observe(true, true, 1600, 2040, 200, barVelocity: 300, prevBarVelocity: 150));
     }
+
+    [Fact]
+    public void UnresponsiveReleaseRecoveryIsBoundedAndRequiresVerifiedEvidence()
+    {
+        var clock = new Clock(); var guard = new ReelHoldRecovery(clock);
+        // Stuck right wall while holdingRight == false and fish is to the left (width=221)
+        Assert.False(guard.ObserveRelease(true, false, 2169, 1988, 221));
+        clock.Timestamp = 449; Assert.False(guard.ObserveRelease(true, false, 2169, 1988, 221));
+        clock.Timestamp = 450; Assert.True(guard.ObserveRelease(true, false, 2169, 1988, 221));
+        clock.Timestamp = 1000; Assert.False(guard.ObserveRelease(true, false, 2169, 1988, 221));
+        clock.Timestamp = 1450; Assert.False(guard.ObserveRelease(true, false, 2169, 1988, 221));
+        clock.Timestamp = 1900; Assert.True(guard.ObserveRelease(true, false, 2169, 1988, 221));
+        clock.Timestamp = 10000; Assert.False(guard.ObserveRelease(true, false, 2169, 1988, 221));
+
+        guard.Reset();
+        // After Reset(), requires verified evidence and ignores holdingRight == true
+        Assert.False(guard.ObserveRelease(false, false, 2169, 1988, 221));
+        clock.Timestamp += 500; Assert.False(guard.ObserveRelease(false, false, 2169, 1988, 221));
+        Assert.False(guard.ObserveRelease(true, true, 2169, 1988, 221));
+        clock.Timestamp += 500; Assert.False(guard.ObserveRelease(true, true, 2169, 1988, 221));
+        // Verified stuck release triggers once Reset cleared prior retry budget
+        Assert.False(guard.ObserveRelease(true, false, 2169, 1988, 221));
+        clock.Timestamp += 450; Assert.True(guard.ObserveRelease(true, false, 2169, 1988, 221));
+    }
+
+    [Fact]
+    public void RespondingReleaseAndRightwardCoastRespectGraceWindow()
+    {
+        var clock = new Clock(); var guard = new ReelHoldRecovery(clock);
+        // Active leftward motion/acceleration never triggers release recovery
+        for (int i = 0; i < 20; i++)
+        {
+            clock.Timestamp += 100;
+            Assert.False(guard.ObserveRelease(true, false, 2100 - i * 15, 1700, 221, barVelocity: -150, prevBarVelocity: -120));
+        }
+
+        // Rightward coasting/accelerating receives 750ms grace, then triggers if it keeps accelerating or stays pinned right
+        guard = new ReelHoldRecovery(clock);
+        long t0 = clock.Timestamp;
+        Assert.False(guard.ObserveRelease(true, false, 1900, 1700, 221, barVelocity: 500, prevBarVelocity: 400));
+        clock.Timestamp = t0 + 700;
+        Assert.False(guard.ObserveRelease(true, false, 2169, 1700, 221, barVelocity: 80, prevBarVelocity: 80));
+        clock.Timestamp = t0 + 750;
+        Assert.True(guard.ObserveRelease(true, false, 2169, 1700, 221, barVelocity: 80, prevBarVelocity: 80));
+    }
 }
