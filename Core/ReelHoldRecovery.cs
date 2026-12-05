@@ -1,49 +1,65 @@
 namespace FischMacroCS.Core;
 
-/// <summary>Reassert a potentially dropped held input only after sustained lack of response.</summary>
+/// <summary>Reassert a potentially dropped held or released input only after sustained lack of response.</summary>
 public sealed class ReelHoldRecovery(IClock clock)
 {
-    private long? _started;
-    private long? _lastRetry;
-    private double _startCenter;
-    private int _retries;
-    public void Reset() { _started = _lastRetry = null; _retries = 0; }
-    public bool Observe(bool verified, bool holdingRight, double center, double fish, double width, double barVelocity = 0, double prevBarVelocity = 0)
+    private sealed class EdgeTracker
     {
-        if (!verified || !holdingRight || width <= 0 || fish <= center + width * .45)
-        { _started = null; return false; }
-        if (_retries >= 2 || _lastRetry.HasValue && clock.ElapsedMilliseconds(_lastRetry.Value) < 1000) return false;
+        public long? Started;
+        public long? LastRetry;
+        public double StartSignedCenter;
+        public int Retries;
 
-        // If bar is actively moving right or accelerating rightward, rod pull is demonstrably working.
-        if (barVelocity > 15 || (prevBarVelocity != 0 && barVelocity > prevBarVelocity + 15))
+        public void Reset() { Started = LastRetry = null; Retries = 0; }
+
+        public bool Observe(IClock clock, bool verified, bool activeState, double signedCenter, double signedFish,
+            double width, double signedVelocity, double signedPrevVelocity)
         {
-            _started = clock.Timestamp;
-            _startCenter = center;
-            return false;
-        }
+            if (!verified || !activeState || width <= 0 || signedFish <= signedCenter + width * .45)
+            { Started = null; return false; }
+            if (Retries >= 2 || (LastRetry.HasValue && clock.ElapsedMilliseconds(LastRetry.Value) < 1000))
+                return false;
 
-        if (!_started.HasValue) { _started = clock.Timestamp; _startCenter = center; return false; }
+            // If bar is actively moving or accelerating toward the target, the requested state reached the game.
+            if (signedVelocity > 15 || (signedPrevVelocity != 0 && signedVelocity > signedPrevVelocity + 15))
+            {
+                Started = clock.Timestamp;
+                StartSignedCenter = signedCenter;
+                return false;
+            }
 
-        // Fast leftward motion alone cannot prove that the requested hold reached
-        // the game. Allow momentum a bounded grace period; actual rightward
-        // acceleration above renews it, but a dropped hold must still be retried.
-        if (barVelocity < -40 && clock.ElapsedMilliseconds(_started.Value) < 750)
-        {
-            _startCenter = Math.Min(_startCenter, center);
-            return false;
-        }
+            if (!Started.HasValue) { Started = clock.Timestamp; StartSignedCenter = signedCenter; return false; }
 
-        if (center < _startCenter)
-        {
-            _startCenter = center;
-        }
-        else if (center > _startCenter + Math.Max(2, width * .01))
-        {
-            _started = clock.Timestamp; _startCenter = center; return false;
-        }
+            // Momentum away from the target alone cannot prove response; grant a bounded grace period.
+            if (signedVelocity < -40 && clock.ElapsedMilliseconds(Started.Value) < 750)
+            {
+                StartSignedCenter = Math.Min(StartSignedCenter, signedCenter);
+                return false;
+            }
 
-        if (clock.ElapsedMilliseconds(_started.Value) < 450) return false;
-        _started = null; _lastRetry = clock.Timestamp; _retries++;
-        return true;
+            if (signedCenter < StartSignedCenter)
+            {
+                StartSignedCenter = signedCenter;
+            }
+            else if (signedCenter > StartSignedCenter + Math.Max(2, width * .01))
+            {
+                Started = clock.Timestamp; StartSignedCenter = signedCenter; return false;
+            }
+
+            if (clock.ElapsedMilliseconds(Started.Value) < 450) return false;
+            Started = null; LastRetry = clock.Timestamp; Retries++;
+            return true;
+        }
     }
+
+    private readonly EdgeTracker _press = new();
+    private readonly EdgeTracker _release = new();
+
+    public void Reset() { _press.Reset(); _release.Reset(); }
+
+    public bool Observe(bool verified, bool holdingRight, double center, double fish, double width, double barVelocity = 0, double prevBarVelocity = 0)
+        => _press.Observe(clock, verified, holdingRight, center, fish, width, barVelocity, prevBarVelocity);
+
+    public bool ObserveRelease(bool verified, bool holdingRight, double center, double fish, double width, double barVelocity = 0, double prevBarVelocity = 0)
+        => _release.Observe(clock, verified, !holdingRight, -center, -fish, width, -barVelocity, -prevBarVelocity);
 }

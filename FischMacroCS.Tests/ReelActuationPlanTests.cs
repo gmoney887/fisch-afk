@@ -63,4 +63,41 @@ public class ReelActuationPlanTests
         plan.Configure(200, 500, 0, 500, 0, 600, 400, false);
         Assert.True(plan.TryDuty(200, out _));
     }
+
+    [Fact]
+    public void OverridePolicy_CoastsAndBrakesNarrowBarsBeforeEmergencyEdgeThrusts()
+    {
+        // Session 1 Reel #9 F873: bar approaching fish rapidly from the left on a narrow bar must coast, not hold emergency right.
+        Assert.Equal(ReelOverrideAction.CoastRight, ReelOverridePolicy.Decide(
+            error: 77, dynDeadzone: 6,
+            targetBarLeft: 1595, targetBarRight: 1840, dynEdgeMargin: 85.75,
+            projectedFishLeft: 1831, projectedFishRight: 1846,
+            controlVelocity: 1508, fishVelocity: 150, aPull: 1100, aFall: 1180));
+
+        // Session 1 Reel #9 F882: bar falling rapidly past fish from the right must brake left, not drop left.
+        Assert.Equal(ReelOverrideAction.BrakeLeft, ReelOverridePolicy.Decide(
+            error: -162, dynDeadzone: 6,
+            targetBarLeft: 1929, targetBarRight: 2150, dynEdgeMargin: 77.35,
+            projectedFishLeft: 1872, projectedFishRight: 1875,
+            controlVelocity: -593, fishVelocity: 30, aPull: 1100, aFall: 1180));
+
+        // Nov 16 dragon scenario: relative velocity (+179 px/s) is below braking coast threshold, so edge emergency still fires.
+        Assert.Equal(ReelOverrideAction.EmergencyRight, ReelOverridePolicy.Decide(
+            error: 143, dynDeadzone: 6,
+            targetBarLeft: -173, targetBarRight: 173, dynEdgeMargin: 95,
+            projectedFishLeft: 143, projectedFishRight: 188,
+            controlVelocity: 463, fishVelocity: 284, aPull: 696, aFall: 519));
+
+        // Stationary/slow edge recovery still fires EmergencyRight / EmergencyLeft.
+        Assert.Equal(ReelOverrideAction.EmergencyRight, ReelOverridePolicy.Decide(
+            error: 120, dynDeadzone: 6,
+            targetBarLeft: 1000, targetBarRight: 1221, dynEdgeMargin: 77,
+            projectedFishLeft: 1230, projectedFishRight: 1230,
+            controlVelocity: 0, fishVelocity: 0, aPull: 1100, aFall: 1180));
+        Assert.Equal(ReelOverrideAction.EmergencyLeft, ReelOverridePolicy.Decide(
+            error: -120, dynDeadzone: 6,
+            targetBarLeft: 1000, targetBarRight: 1221, dynEdgeMargin: 77,
+            projectedFishLeft: 990, projectedFishRight: 990,
+            controlVelocity: 0, fishVelocity: 0, aPull: 1100, aFall: 1180));
+    }
 }
