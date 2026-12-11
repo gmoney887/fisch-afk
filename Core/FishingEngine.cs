@@ -160,6 +160,12 @@ public class FishingEngine : IDisposable
     private readonly RecoveryBudget _recoveryBudget;
     private readonly FishingViewGuard _fishingView = new();
     private readonly FishingViewSafety _viewSafety;
+    // Saved view of the last place a catch was confirmed; kept for the whole Start.
+    private readonly HomeSpotAnchor _homeSpot = new();
+    private readonly PositionReturnPlanner _positionReturn = new();
+    private readonly PositionDriftMonitor _positionDrift = new();
+    private bool _homeCheckDue;
+    private const int PositionSettleMs = 400;
     private readonly VisionProcessor _viewReelVision = new();
     private long _lastViewCheck;
     private bool _viewChecked;
@@ -995,6 +1001,7 @@ public class FishingEngine : IDisposable
         _recoveryBudget.ConfirmProgress();
         _fishingView.Reset();
         _viewSafety.Reset();
+        _homeSpot.Reset(); _positionReturn.Reset(); _positionDrift.Reset(); _homeCheckDue = false;
         _lastProductiveCatchTicks = _clock.Timestamp;
         _lastUnproductiveReport = null;
         _aquariumCleanupAttempts = 0;
@@ -1882,6 +1889,7 @@ public class FishingEngine : IDisposable
             _activeGeometry.Width, _activeGeometry.Height);
         if (frame == null || frame.Empty()) throw new GameplayInterruptedException("Invalid fishing view capture.");
         var status = _fishingView.Observe(frame);
+        if (status == FishingViewStatus.Stable && _homeCheckDue && CheckHomeSpot(frame)) return true;
         bool liveReel = false;
         if (status is FishingViewStatus.Uncertain or FishingViewStatus.Changed)
         {
@@ -1895,10 +1903,92 @@ public class FishingEngine : IDisposable
         if (_viewSafety.Observe(status, liveReel, Config.ReelTimeoutMs))
         {
             _input.ReleaseAll(); _isMouseDown = false;
+            if (TryReturnToFishingSpot("Fishing view changed", frame))
+            {
+                WaitForFishingRetry("Returned to the saved fishing spot; verifying gameplay before the next cast", 1000, newRecoveryCycle: true);
+                return true;
+            }
             WaitForFishingRetry("Fishing view changed; cooling down before another verified fishing attempt", 60000, newRecoveryCycle: true);
             return true;
         }
         return HoldNewInputs();
+    }
+
+    /// <summary>
+    /// Post-catch check against the saved spot: saves it the first time, refreshes it while the
+    /// character is still there, and records gradual drift. Returns true if it moved the character.
+    /// </summary>
+    private bool CheckHomeSpot(Mat frame)
+    {
+        _homeCheckDue = false;
+        if (!_homeSpot.IsCaptured)
+        {
+            if (_homeSpot.Capture(frame))
+                _recorder.RecordEvent("position-home-saved", new { Landmarks = _homeSpot.LandmarkCount,
+                    Evidence = "Stable view after a confirmed catch" });
+            return false;
+        }
+        var reading = _homeSpot.Measure(frame);
+        if (reading.State == SpotState.Home)
+        {
+            _positionDrift.Reset();
+            _homeSpot.RefreshIfHome(frame); // Follow day/night and weather lighting while still in place.
+            return false;
+        }
+        bool drifted = _positionDrift.Observe(reading);
+        _recorder.RecordEvent("position-drift", new { Reading = reading.ToString(), Strikes = _positionDrift.Strikes,
+            State = CurrentState.ToString(), Outcome = "Unknown" });
+        SessionLogger.Instance.Log("POSITION", $"Saved fishing spot check after catch: {reading}");
+        // Only between a catch and the bite: never interrupt an active reel.
+        if (!drifted || CurrentState is not (MacroState.Casting or MacroState.Luring)) return false;
+        if (Config.EnableReturnToSpot) { _input.ReleaseAll(); _isMouseDown = false; }
+        if (!TryReturnToFishingSpot("Gradual drift from the saved fishing spot", frame)) return false;
+        _positionDrift.Reset();
+        WaitForFishingRetry("Returned to the saved fishing spot after drift; verifying gameplay before the next cast", 1000, newRecoveryCycle: true);
+        return true;
+    }
+
+    /// <summary>
+    /// Measures the saved spot and, only when enabled, runs the bounded closed-loop return.
+    /// True means the saved scenery lines up again (not that fishing works: a catch must confirm it).
+    /// </summary>
+    private bool TryReturnToFishingSpot(string reason, Mat current)
+    {
+        if (!_homeSpot.IsCaptured)
+        {
+            _recorder.RecordEvent("position-return", new { Reason = reason, Result = "NoSavedSpot", Outcome = "Unknown" });
+            return false;
+        }
+        SpotReading Measure()
+        {
+            Delay(PositionSettleMs); // Validates focus/geometry and lets the camera catch up.
+            using var frame = _shakeCapture.CaptureClientRegion(_activeWindow, 0, 0, _activeGeometry.Width, _activeGeometry.Height);
+            if (frame == null || frame.Empty()) throw new GameplayInterruptedException("Invalid position capture.");
+            return _homeSpot.Measure(frame);
+        }
+        if (!Config.EnableReturnToSpot)
+        {
+            // Evidence only: no settle delay, capture or input when the feature is off.
+            var observed = _homeSpot.Measure(current);
+            _recorder.RecordEvent("position-return", new { Reason = reason, Result = "Disabled", Reading = observed.ToString(), Outcome = "Unknown" });
+            SessionLogger.Instance.Log("POSITION", $"{reason}; return-to-spot is off. Saved spot: {observed}");
+            return false;
+        }
+        void Tap(MoveKey key, int ms)
+        {
+            byte vk = (byte)key;
+            _input.keybd_event(vk, 0, 0, 0);
+            try { Delay(ms); }
+            finally { _input.keybd_event(vk, 0, Win32.KEYEVENTF_KEYUP, 0); }
+        }
+        var report = _positionReturn.Run(Measure, Tap, () => { _input.ReleaseAll(); _isMouseDown = false; }, _operationCancellation);
+        bool aligned = report.Result is ReturnResult.Returned or ReturnResult.AlreadyHome;
+        if (aligned) { _fishingView.Reset(); _viewChecked = false; }
+        _recorder.RecordEvent("position-return", new { Reason = reason, Result = report.Result.ToString(),
+            Start = report.Start.ToString(), Final = report.Final.ToString(), report.Taps, report.MoveMs,
+            Attempt = _positionReturn.AttemptsSinceCatch, report.Steps, Outcome = "Unknown" });
+        SessionLogger.Instance.Log("POSITION", $"{reason}: {report.Result} after {report.Taps} taps ({report.MoveMs} ms). {report.Start} -> {report.Final}");
+        return aligned;
     }
 
     private void WorkerLoop(CancellationToken ct)
@@ -2986,6 +3076,9 @@ public class FishingEngine : IDisposable
                             _viewChecked = false;
                         }
                         _rodEstimator?.ConfirmCatch();
+                        // This place demonstrably fishes: save/refresh it once the view settles.
+                        _positionReturn.ConfirmCatch();
+                        _homeCheckDue = true;
                         _releaseEstimator?.ConfirmCatch();
                         if (Config.EnableAdaptiveRodDynamics && _rodEstimator is { CanPersist: true })
                         {
@@ -3167,6 +3260,7 @@ public class FishingEngine : IDisposable
         lock (_lifecycle) { _cts?.Dispose(); _cts = null; }
         _recorder.Dispose();
         _fishingView.Dispose();
+        _homeSpot.Dispose();
         _shakeCapture.Dispose();
         if(_frameWorker.IsValueCreated)_frameWorker.Value.Dispose();
         if(_frameWaiter.IsValueCreated)_frameWaiter.Value.Dispose();

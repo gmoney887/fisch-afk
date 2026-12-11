@@ -111,7 +111,7 @@ Optional-workflow follow-up: six worker scenarios now cover the first action tim
 
 
 
-Queued user research after regression testing: investigate AFK movement away from the original fishing position into water. Cause is unknown per user; begin with recording and input evidence. Distinguish macro input, knockback, moving geometry, respawn and teleport; evaluate position holding/return-to-spot with verified fishing readiness. No position restoration currently exists.
+Queued user research after regression testing: investigate AFK movement away from the original fishing position into water. Cause is unknown per user; begin with recording and input evidence. Distinguish macro input, knockback, moving geometry, respawn and teleport; evaluate position holding/return-to-spot with verified fishing readiness. Update 2026-12-11: a saved-spot detector and opt-in closed-loop return (`EnableReturnToSpot`, off by default) were added; see [POSITION-RETURN-2026-12-11.md](POSITION-RETURN-2026-12-11.md). Not yet built, tested on Windows, or accepted live.
 
 
 
