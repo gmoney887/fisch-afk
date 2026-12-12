@@ -35,6 +35,6 @@ The pink/magenta control bar is the post-hit state, not a hazard.
 ## Validation
 
 `OlympianDevilHazardTests` uses 21 committed crops (no full frames) with
-SHA-256 provenance. 35 detector/avoidance tests (plus the laser tests' helpers)
+SHA-256 provenance. 37 detector/avoidance tests
 pass in a Linux net10.0 harness; Windows CI runs the full suite. No live
 Olympian Devil run has been made with this build yet.
