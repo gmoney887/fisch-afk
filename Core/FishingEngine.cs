@@ -921,6 +921,7 @@ public class FishingEngine : IDisposable
     private readonly ReelActuationPlan _centeringPlan = new();
     private readonly ReelLaserAvoidance _laserAvoidance = new();
     private readonly ReelHazardAvoidance _hazardAvoidance = new();
+    private double _nextHazardScanMs;
     private readonly Lazy<AutomationCoordinator> _frameWorker = new(() => new AutomationCoordinator());
     private readonly Lazy<FrameWorkWaiter> _frameWaiter = new(() => new FrameWorkWaiter());
     private double _centeringUntil, _nextCenteringPulse;
@@ -1771,6 +1772,7 @@ public class FishingEngine : IDisposable
         _observedBarVelocity = _lastObservedBarMs = 0;
         _laserAvoidance.Reset();
         _hazardAvoidance.Reset();
+        _nextHazardScanMs = 0;
         _shakeMemoryX = 0;
         _shakeMemoryY = 0;
         _shakeRepeatCounter = 0;
@@ -2621,8 +2623,16 @@ public class FishingEngine : IDisposable
                     if (avoidingLaser) targetFishX = safeTarget;
                     // Olympian Devil telegraphs (violet beam column, harp sun block,
                     // "!" lightning). The laser escape keeps priority when both exist.
-                    var hazards = Config.EnableHazardDodge && !avoidingLaser && detect.BarFound && detect.FishFound
-                        ? OlympianHazardDetector.Find(crop, trackX1, trackY1, winH) : null;
+                    // Telegraphs last at least 500ms and the avoidance holds every
+                    // zone between scans, so one scan per 40ms is enough and keeps
+                    // fast capture cadences from paying for it on every frame.
+                    IReadOnlyList<ReelHazard>? hazards = null;
+                    if (Config.EnableHazardDodge && !avoidingLaser && detect.BarFound && detect.FishFound &&
+                        decisionMs >= _nextHazardScanMs)
+                    {
+                        hazards = OlympianHazardDetector.Find(crop, trackX1, trackY1, winH);
+                        _nextHazardScanMs = decisionMs + 40;
+                    }
                     double hazardTarget = targetFishX;
                     bool avoidingHazard = !avoidingLaser && Config.EnableHazardDodge &&
                         _hazardAvoidance.TryTarget(decisionMs, hazards, targetBarCenter, barW,
