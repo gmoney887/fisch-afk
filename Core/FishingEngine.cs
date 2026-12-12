@@ -920,6 +920,7 @@ public class FishingEngine : IDisposable
     private readonly ReelInputMotion _reelMotion = new();
     private readonly ReelActuationPlan _centeringPlan = new();
     private readonly ReelLaserAvoidance _laserAvoidance = new();
+    private readonly ReelHazardAvoidance _hazardAvoidance = new();
     private readonly Lazy<AutomationCoordinator> _frameWorker = new(() => new AutomationCoordinator());
     private readonly Lazy<FrameWorkWaiter> _frameWaiter = new(() => new FrameWorkWaiter());
     private double _centeringUntil, _nextCenteringPulse;
@@ -1769,6 +1770,7 @@ public class FishingEngine : IDisposable
         _prevBarVelocity = 0;
         _observedBarVelocity = _lastObservedBarMs = 0;
         _laserAvoidance.Reset();
+        _hazardAvoidance.Reset();
         _shakeMemoryX = 0;
         _shakeMemoryY = 0;
         _shakeRepeatCounter = 0;
@@ -2617,8 +2619,18 @@ public class FishingEngine : IDisposable
                     bool avoidingLaser = _laserAvoidance.TryTarget(decisionMs, laser, targetBarCenter, barW,
                         targetFishX, trackX1, trackX2, out double safeTarget);
                     if (avoidingLaser) targetFishX = safeTarget;
+                    // Olympian Devil telegraphs (violet beam column, harp sun block,
+                    // "!" lightning). The laser escape keeps priority when both exist.
+                    var hazards = Config.EnableHazardDodge && !avoidingLaser && detect.BarFound && detect.FishFound
+                        ? OlympianHazardDetector.Find(crop, trackX1, trackY1, winH) : null;
+                    double hazardTarget = targetFishX;
+                    bool avoidingHazard = !avoidingLaser && Config.EnableHazardDodge &&
+                        _hazardAvoidance.TryTarget(decisionMs, hazards, targetBarCenter, barW,
+                            targetFishX, trackX1, trackX2, out hazardTarget);
+                    if (avoidingHazard) { targetFishX = hazardTarget; safeTarget = hazardTarget; }
+                    bool dodging = avoidingLaser || avoidingHazard;
                     double release = (Config.EnableAdaptiveRodDynamics ? _releaseEstimator?.Pull ?? _gravityFallAccel / 1188.0 : _gravityFallAccel / 1188.0) * trackW;
-                    _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, targetFishX, avoidingLaser ? 0 : _fishVelocity,
+                    _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, targetFishX, dodging ? 0 : _fishVelocity,
                         _estRodPullAccel, release, _isMouseDown, trackLeft: trackX1, trackRight: trackX2, barHalfWidth: barW / 2.0);
                     _centeringUntil = decisionMs + 250;
                     _nextCenteringPulse = decisionMs + 16;
@@ -2631,11 +2643,12 @@ public class FishingEngine : IDisposable
                     double projectedFishRight = targetFishX + (_fishVelocity > 0 ? _fishVelocity * edgeLeadSec : 0);
                     double projectedFishLeft = targetFishX + (_fishVelocity < 0 ? _fishVelocity * edgeLeadSec : 0);
 
-                    if (avoidingLaser)
+                    if (dodging)
                     {
                         // Keep the normal stopping-distance controller, but do
-                        // not let its fish-edge override pull back into a laser.
-                        if (_laserAvoidance.Overlaps(targetBarCenter, barW))
+                        // not let its fish-edge override pull back into a hazard.
+                        if (avoidingLaser ? _laserAvoidance.Overlaps(targetBarCenter, barW)
+                            : _hazardAvoidance.Overlaps(targetBarCenter, barW))
                         {
                             bool escapeRight = safeTarget > targetBarCenter;
                             SetMouseDown(escapeRight);
@@ -2646,7 +2659,7 @@ public class FishingEngine : IDisposable
                             _centeringPlan.TryDuty(decisionMs, out double duty);
                             SetMouseDown(_reelPulses.Choose(_clock.ElapsedMilliseconds(0), duty));
                         }
-                        action = "Avoiding laser pulse";
+                        action = avoidingLaser ? "Avoiding laser pulse" : "Dodging " + _hazardAvoidance.Describe();
                     }
                     else if (projectedFishRight >= targetBarRight - dynEdgeMargin)
                     {
