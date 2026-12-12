@@ -29,7 +29,8 @@ The pink/magenta control bar is the post-hit state, not a hazard.
   clear lanes for the whole bar, keeps the chosen lane while the hazard lasts and
   follows the fish inside it. With no lane wide enough it falls back to the fish.
 - `FishingEngine` runs it only with a found bar and fish, after the laser escape
-  (laser keeps priority), using the same escape/centering branch. Telemetry
+  (laser keeps priority), at most once per 40 ms, using the same
+  escape/centering branch. Telemetry
   shows `Dodging <kinds>`. `Settings.EnableHazardDodge` (default on) disables it.
 
 ## Validation
