@@ -103,21 +103,32 @@ public class OlympianDevilHazardTests(Xunit.Abstractions.ITestOutputHelper outpu
         Assert.DoesNotContain(OlympianHazardDetector.Find(crop, 968, 1013, 1369), h => h.Kind == ReelHazardKind.VioletWarning);
     }
 
-    [Fact]
-    public void ScanFitsTheActiveReelLatencyBudget()
+    private static double P95(Action scan)
     {
-        using var crop = Crop("frame_00000540.png");
         var times = new List<double>();
-        for (int i = 0; i < 40; i++)
+        for (int i = 0; i < 60; i++)
         {
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
-            Assert.NotEmpty(OlympianHazardDetector.Find(crop, 968, 1013, 1369));
-            if (i >= 5) times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            scan();
+            if (i >= 10) times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         }
         times.Sort();
-        double p95 = times[(int)Math.Ceiling(times.Count * .95) - 1];
-        output.WriteLine($"Olympian hazard scan p95={p95:F3}ms");
-        Assert.True(p95 <= 8, $"Hazard scan p95={p95:F3}ms");
+        return times[(int)Math.Ceiling(times.Count * .95) - 1];
+    }
+
+    [Theory]
+    [InlineData("frame_00000540.png")]
+    [InlineData("frame_00000612.png")]
+    [InlineData("frame_00000626.png")]
+    public void ScanCostsAboutAsMuchAsTheLaserScan(string name)
+    {
+        // Same 5ms share of the 25ms observation budget as the laser scan; on
+        // a slower machine, no more than twice the laser scan of the same crop.
+        using var crop = Crop(name);
+        double laser = P95(() => ReelLaserDetector.Find(crop, 968, 1013, 1369));
+        double hazard = P95(() => OlympianHazardDetector.Find(crop, 968, 1013, 1369));
+        output.WriteLine($"{name}: hazard p95={hazard:F3}ms, laser p95={laser:F3}ms");
+        Assert.True(hazard <= Math.Max(5, 2 * laser), $"Hazard scan p95={hazard:F3}ms, laser p95={laser:F3}ms");
     }
 
     // Saved layout: capture 968..2472, playable rail roughly 1030..2410.
