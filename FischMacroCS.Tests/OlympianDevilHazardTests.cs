@@ -147,8 +147,20 @@ public class OlympianDevilHazardTests(Xunit.Abstractions.ITestOutputHelper outpu
     public void FishInsideAClearLaneIsStillFollowed()
     {
         var avoidance = new ReelHazardAvoidance();
-        Assert.True(avoidance.TryTarget(0, [new(2132, 2341, ReelHazardKind.VioletWarning)], 1500, 200, 1600, 968, 2472, out double target));
+        // Far from the bar and the fish: normal tracking keeps control (Dec 13 run,
+        // where a distant zone took over control without moving the target).
+        Assert.False(avoidance.TryTarget(0, [new(2132, 2341, ReelHazardKind.VioletWarning)], 1500, 200, 1600, 968, 2472, out double target));
         Assert.Equal(1600, target);
+        Assert.True(avoidance.IsActive);
+    }
+
+    [Fact]
+    public void FishDriftingTowardAHeldZoneStartsTheDodge()
+    {
+        var avoidance = new ReelHazardAvoidance();
+        Assert.False(avoidance.TryTarget(0, [new(2132, 2341, ReelHazardKind.SunBlock)], 1500, 200, 1600, 968, 2472, out _));
+        Assert.True(avoidance.TryTarget(100, [], 1900, 200, 2050, 968, 2472, out double target));
+        Assert.True(target + 100 < 2132, $"target {target}");
     }
 
     [Fact]
