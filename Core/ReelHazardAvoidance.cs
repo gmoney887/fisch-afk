@@ -94,7 +94,10 @@ public sealed class ReelHazardAvoidance
         if (kept >= 0) lane = lanes[kept];
         target = Math.Clamp(fish, lane.Lo, lane.Hi);
         _lane = target;
-        return true;
+        // A zone that neither touches the bar nor pushes the fish target needs
+        // no dodge: normal tracking keeps control until one of the two happens.
+        bool barNearZone = _active.Any(a => bar + half + margin > a.Zone.Left && bar - half - margin < a.Zone.Right);
+        return barNearZone || Math.Abs(target - fish) > .5;
     }
 
     private static double Distance(double x, (double Lo, double Hi) lane) =>
