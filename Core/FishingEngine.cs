@@ -909,6 +909,7 @@ public class FishingEngine : IDisposable
     private long _lastFishSeenTime = 0;
     private long _lastBarPosSeenTime = 0;
     private int _prevBarWidth = 0;
+    private bool _starburstActive;
     private int _luringConfirmCount = 0;
 
     private double _prevBarCenter = 0;
@@ -2473,6 +2474,28 @@ public class FishingEngine : IDisposable
                     _lastBarSeenTime = _clock.Timestamp;
 
                 ConfigureReelDynamics(detect.HasLiveReel ? detect.ResolvedTheme : MinigameTheme.Default, trackW, winW, winH);
+
+                // Northstar-mutation fish flash a starburst over their own needle.
+                // The needle search then latches onto a false target far away and
+                // the bar was dragged off the fish. The burst is centred on the
+                // fish, so it stands in for the needle while it covers it; a bar
+                // reading whose width collapses under the burst is not trusted.
+                if (Config.EnableHazardDodge && _prevFishX > 0 && GetElapsedMs(_lastFishSeenTime) < 1500)
+                {
+                    var glow = StarburstGlowDetector.Find(crop, trackX1, winH);
+                    if (StarburstGlowDetector.TryCorrectFish(glow, _prevFishX, detect.FishFound, detect.FishX, trackW, out double glowFishX))
+                    {
+                        if (!_starburstActive)
+                            _recorder.RecordEvent("starburst-occlusion", new { ReadFishX = detect.FishFound ? detect.FishX : (int?)null, GlowX = glowFishX, glow!.Value.Left, glow.Value.Right });
+                        _starburstActive = true;
+                        detect.FishFound = true;
+                        detect.FishX = (int)Math.Round(glowFishX);
+                        if (detect.BarFound && _prevBarWidth > 0 && Math.Abs(detect.BarWidth - _prevBarWidth) > _prevBarWidth * .25)
+                            detect.BarFound = false;
+                    }
+                    else _starburstActive = false;
+                }
+                else _starburstActive = false;
 
                 double previousObservedBarVelocity = _observedBarVelocity;
                 if (detect.BarFound)
