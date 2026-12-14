@@ -910,6 +910,7 @@ public class FishingEngine : IDisposable
     private long _lastBarPosSeenTime = 0;
     private int _prevBarWidth = 0;
     private bool _starburstActive;
+    private double _starburstUntilMs;
     private int _luringConfirmCount = 0;
 
     private double _prevBarCenter = 0;
@@ -1774,6 +1775,8 @@ public class FishingEngine : IDisposable
         _laserAvoidance.Reset();
         _hazardAvoidance.Reset();
         _nextHazardScanMs = 0;
+        _starburstUntilMs = 0;
+        _starburstActive = false;
         _shakeMemoryX = 0;
         _shakeMemoryY = 0;
         _shakeRepeatCounter = 0;
@@ -2483,19 +2486,29 @@ public class FishingEngine : IDisposable
                 if (Config.EnableHazardDodge && _prevFishX > 0 && GetElapsedMs(_lastFishSeenTime) < 1500)
                 {
                     var glow = StarburstGlowDetector.Find(crop, trackX1, winH);
+                    if (glow is { } burst && _prevBarCenter > 0 && _prevBarWidth > 0 &&
+                        burst.Right > _prevBarCenter - _prevBarWidth && burst.Left < _prevBarCenter + _prevBarWidth)
+                        _starburstUntilMs = observationMs + 400;
                     if (StarburstGlowDetector.TryCorrectFish(glow, _prevFishX, detect.FishFound, detect.FishX, trackW, out double glowFishX))
                     {
                         if (!_starburstActive)
                             _recorder.RecordEvent("starburst-occlusion", new { ReadFishX = detect.FishFound ? detect.FishX : (int?)null, GlowX = glowFishX, glow!.Value.Left, glow.Value.Right });
                         _starburstActive = true;
+                        _starburstUntilMs = observationMs + 400;
                         detect.FishFound = true;
                         detect.FishX = (int)Math.Round(glowFishX);
-                        if (detect.BarFound && _prevBarWidth > 0 && Math.Abs(detect.BarWidth - _prevBarWidth) > _prevBarWidth * .25)
-                            detect.BarFound = false;
                     }
                     else _starburstActive = false;
                 }
                 else _starburstActive = false;
+                // The burst and its fading halo wash out part of the bar, so the
+                // bar search clips it or loses it. Until the halo is gone, a bar
+                // whose width changed is not trusted, and the last bar is carried
+                // forward for longer than an ordinary occlusion.
+                bool underStarburst = observationMs < _starburstUntilMs;
+                if (underStarburst && detect.BarFound && _prevBarWidth > 0 &&
+                    Math.Abs(detect.BarWidth - _prevBarWidth) > _prevBarWidth * .15)
+                    detect.BarFound = false;
 
                 double previousObservedBarVelocity = _observedBarVelocity;
                 if (detect.BarFound)
@@ -2604,11 +2617,11 @@ public class FishingEngine : IDisposable
                     _lastBarPosSeenTime = nowTicks;
                     _prevBarWidth = detect.BarWidth;
                 }
-                else if (_prevBarCenter > 0 && hasFishTarget && GetElapsedMs(_lastBarPosSeenTime) < 300)
+                else if (_prevBarCenter > 0 && hasFishTarget && GetElapsedMs(_lastBarPosSeenTime) < (underStarburst ? 800 : 300))
                 {
                     // Extrapolate bar position during momentary visual occlusion (e.g. Seraphic rod ability, beam of light, radiant particle burst)
                     double timeSinceSeenSec = GetElapsedMs(_lastBarPosSeenTime) / 1000.0;
-                    double dampFactor = Math.Max(0, 1.0 - (timeSinceSeenSec / 0.3));
+                    double dampFactor = Math.Max(0, 1.0 - (timeSinceSeenSec / (underStarburst ? 0.8 : 0.3)));
                     targetBarCenter = _prevBarCenter + (_barVelocity * timeSinceSeenSec * dampFactor);
                     targetBarCenter = Math.Clamp(targetBarCenter, trackX1 + 20, trackX2 - 20);
                     barW = _prevBarWidth > 0 ? _prevBarWidth : (int)Math.Round(trackW * 0.25);

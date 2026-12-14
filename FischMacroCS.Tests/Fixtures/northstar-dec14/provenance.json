@@ -1,10 +1,11 @@
 {
   "Sessions": [
-    "session_20261214_005222_368_559b5a2f93b84a5a864ac64cddfadb7d"
+    "session_20261214_005222_368_559b5a2f93b84a5a864ac64cddfadb7d",
+    "session_20261214_021522_920_2f7688c071034f02932fa5beae995614"
   ],
   "Viewport": "3440x1369",
   "Capture": "x=968 y=1013 1504x273",
-  "Notes": "Northstar Mistletoe Mullet reel, recorded 2026-12-14 00:52Z. A starburst covers the needle on 368, 372, 661, 667 and 691; the live needle reading jumped to x~1120 on those frames. Crops only.",
+  "Notes": "Northstar Mistletoe Mullet reel, recorded 2026-12-14 00:52Z. A starburst covers the needle on 368, 372, 661, 667 and 691; the live needle reading jumped to x~1120 on those frames. Crops only. blue_* frames: second Northstar reel (2026-12-14 02:15Z, v4 build) in a blue-lit scene; the burst halo fades in place while the bar search loses or clips the bar.",
   "Frames": [
     {
       "File": "frame_00000364.png",
@@ -45,6 +46,36 @@
       "File": "frame_00000691.png",
       "Original": "session_20261214_005222_368_559b5a2f93b84a5a864ac64cddfadb7d\\frame_00000691.png",
       "SHA256": "9fa251ee3066841fe1881ab484cbeab9c2e83353d8ae95eedfde6930c9f47099"
+    },
+    {
+      "File": "blue_00000054.png",
+      "Original": "session_20261214_021522_920_2f7688c071034f02932fa5beae995614\\frame_00000054.png",
+      "SHA256": "60316c978af38245ab71bfec819fb02b5e0942e047dad8b47c5e42864b521c7b"
+    },
+    {
+      "File": "blue_00000055.png",
+      "Original": "session_20261214_021522_920_2f7688c071034f02932fa5beae995614\\frame_00000055.png",
+      "SHA256": "8d2cb5c1e41a3261a9d2fbbd857dee5f55a81dd3ac0ae521b53d10091d4ff937"
+    },
+    {
+      "File": "blue_00000062.png",
+      "Original": "session_20261214_021522_920_2f7688c071034f02932fa5beae995614\\frame_00000062.png",
+      "SHA256": "a130971216a88cd0190f89346060a30030cf149d547d7f23f9709b9decdd2bd6"
+    },
+    {
+      "File": "blue_00000300.png",
+      "Original": "session_20261214_021522_920_2f7688c071034f02932fa5beae995614\\frame_00000300.png",
+      "SHA256": "26c802288c41ab980232b30ebee2a1ecca7db539f30a778149d2271dcf5ae06f"
+    },
+    {
+      "File": "blue_00000304.png",
+      "Original": "session_20261214_021522_920_2f7688c071034f02932fa5beae995614\\frame_00000304.png",
+      "SHA256": "dbd7273ac3c3cffe1010c1c139aee8893bd7e7390a42aede726ba09fc0766f9c"
+    },
+    {
+      "File": "blue_00000307.png",
+      "Original": "session_20261214_021522_920_2f7688c071034f02932fa5beae995614\\frame_00000307.png",
+      "SHA256": "ec91ca809db64a69748b47def7ff9801b1b0c2b6667228455e05bfa49b5719a2"
     }
   ]
 }
