@@ -20,3 +20,11 @@ Northstar-mutation fish flash a cream/pale-yellow starburst over their own needl
 - The burst is centred within 25 px of the fish on all 5 burst frames.
 - There is no burst on 3 plain Northstar frames, on any Olympian Devil crop, or on any nov02 crop.
 - The fish-correction rules are covered by their own tests.
+
+## Follow-up (v4 run, 2026-12-14 02:15Z)
+The fish correction worked: the control target followed the burst instead of the false x=1843. The bar was still lost. The halo washes out part of the bar, so the bar search clipped it (for example, width 159) or missed it for 2–3 frames. The bar extrapolation stopped after 300 ms, and "Bar Disappeared" released the mouse.
+
+The fix:
+- Any burst near the bar opens a 400 ms window, which each new sighting renews.
+- Inside the window, a bar reading whose width differs from the last trusted width by more than 15% is dropped.
+- The last bar is carried forward for up to 800 ms instead of 300 ms.

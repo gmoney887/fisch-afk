@@ -33,6 +33,10 @@ public class NorthstarStarburstTests
     [InlineData("frame_00000661.png", 1800)]
     [InlineData("frame_00000667.png", 1804)]
     [InlineData("frame_00000691.png", 2160)]
+    [InlineData("blue_00000055.png", 2198)]
+    [InlineData("blue_00000062.png", 2270)]
+    [InlineData("blue_00000300.png", 1318)]
+    [InlineData("blue_00000304.png", 1238)]
     public void BurstIsFoundCentredOnTheFish(string name, int fishX)
     {
         var glow = Scan(FixtureDir, name);
@@ -44,6 +48,8 @@ public class NorthstarStarburstTests
     [InlineData("frame_00000364.png")]
     [InlineData("frame_00000645.png")]
     [InlineData("frame_00000673.png")]
+    [InlineData("blue_00000054.png")]
+    [InlineData("blue_00000307.png")]
     public void PlainNorthstarReelFramesHaveNoBurst(string name) => Assert.Null(Scan(FixtureDir, name));
 
     [Theory]
