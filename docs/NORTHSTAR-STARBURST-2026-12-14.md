@@ -28,3 +28,13 @@ The fix:
 - Any burst near the bar opens a 400 ms window, which each new sighting renews.
 - Inside the window, a bar reading whose width differs from the last trusted width by more than 15% is dropped.
 - The last bar is carried forward for up to 800 ms instead of 300 ms.
+
+## Follow-up 2 (v5 run, 2026-12-14 15:01Z)
+On a busy Northstar spot, 360 of 519 outcomes were Unknown. Bursts hid both the needle and the bar for longer than the 400 ms fish and 800 ms bar holds. Each time, the engine concluded the reel early ("Bar Disappeared"), the same fish was picked up again as an "existing reel", and one catch was split into several Unknowns. The warm halo also triggered false "Dodging SunBlock" (210 decisions).
+
+The fix:
+- Every burst sighting keeps the reel alive for 900 ms.
+- During that window, the last fish and bar are held until a real reading returns, for at most 2 s without one.
+- SunBlock hazards are ignored while a burst is active.
+- Bar readings that change width by more than 8% are distrusted under a burst. The halo widened the bar by about 12%.
+- The last trusted bar width is reset when each reel starts.
