@@ -909,6 +909,12 @@ public class FishingEngine : IDisposable
     private long _lastFishSeenTime = 0;
     private long _lastBarPosSeenTime = 0;
     private int _prevBarWidth = 0;
+    private bool _starburstActive;
+    private double _starburstUntilMs;
+    // A burst sighting keeps the reel alive this long; the blind hold never
+    // outlasts StarburstMaxBlindMs without a real bar or needle reading.
+    private const double StarburstHoldMs = 900;
+    private const double StarburstMaxBlindMs = 2000;
     private int _luringConfirmCount = 0;
 
     private double _prevBarCenter = 0;
@@ -920,6 +926,8 @@ public class FishingEngine : IDisposable
     private readonly ReelInputMotion _reelMotion = new();
     private readonly ReelActuationPlan _centeringPlan = new();
     private readonly ReelLaserAvoidance _laserAvoidance = new();
+    private readonly ReelHazardAvoidance _hazardAvoidance = new();
+    private double _nextHazardScanMs;
     private readonly Lazy<AutomationCoordinator> _frameWorker = new(() => new AutomationCoordinator());
     private readonly Lazy<FrameWorkWaiter> _frameWaiter = new(() => new FrameWorkWaiter());
     private double _centeringUntil, _nextCenteringPulse;
@@ -1769,6 +1777,11 @@ public class FishingEngine : IDisposable
         _prevBarVelocity = 0;
         _observedBarVelocity = _lastObservedBarMs = 0;
         _laserAvoidance.Reset();
+        _hazardAvoidance.Reset();
+        _nextHazardScanMs = 0;
+        _starburstUntilMs = 0;
+        _starburstActive = false;
+        _prevBarWidth = 0;
         _shakeMemoryX = 0;
         _shakeMemoryY = 0;
         _shakeRepeatCounter = 0;
@@ -2470,6 +2483,38 @@ public class FishingEngine : IDisposable
 
                 ConfigureReelDynamics(detect.HasLiveReel ? detect.ResolvedTheme : MinigameTheme.Default, trackW, winW, winH);
 
+                // Northstar-mutation fish flash a starburst over their own needle.
+                // The needle search then latches onto a false target far away and
+                // the bar was dragged off the fish. The burst is centred on the
+                // fish, so it stands in for the needle while it covers it; a bar
+                // reading whose width collapses under the burst is not trusted.
+                if (Config.EnableHazardDodge && _prevFishX > 0 && GetElapsedMs(_lastFishSeenTime) < 1500)
+                {
+                    var glow = StarburstGlowDetector.Find(crop, trackX1, winH);
+                    if (glow is { } burst && _prevBarCenter > 0 && _prevBarWidth > 0 &&
+                        burst.Right > _prevBarCenter - _prevBarWidth && burst.Left < _prevBarCenter + _prevBarWidth)
+                        _starburstUntilMs = observationMs + StarburstHoldMs;
+                    if (StarburstGlowDetector.TryCorrectFish(glow, _prevFishX, detect.FishFound, detect.FishX, trackW, out double glowFishX))
+                    {
+                        if (!_starburstActive)
+                            _recorder.RecordEvent("starburst-occlusion", new { ReadFishX = detect.FishFound ? detect.FishX : (int?)null, GlowX = glowFishX, glow!.Value.Left, glow.Value.Right });
+                        _starburstActive = true;
+                        _starburstUntilMs = observationMs + StarburstHoldMs;
+                        detect.FishFound = true;
+                        detect.FishX = (int)Math.Round(glowFishX);
+                    }
+                    else _starburstActive = false;
+                }
+                else _starburstActive = false;
+                // The burst and its fading halo wash out part of the bar, so the
+                // bar search clips it or loses it. Until the halo is gone, a bar
+                // whose width changed is not trusted, and the last bar is carried
+                // forward for longer than an ordinary occlusion.
+                bool underStarburst = observationMs < _starburstUntilMs;
+                if (underStarburst && detect.BarFound && _prevBarWidth > 0 &&
+                    Math.Abs(detect.BarWidth - _prevBarWidth) > _prevBarWidth * .08)
+                    detect.BarFound = false;
+
                 double previousObservedBarVelocity = _observedBarVelocity;
                 if (detect.BarFound)
                 {
@@ -2551,7 +2596,8 @@ public class FishingEngine : IDisposable
                         _prevFishX = detect.FishX;
                     }
                 }
-                else if (_prevFishX > 0 && GetElapsedMs(_lastFishSeenTime) < 400)
+                else if (_prevFishX > 0 && (GetElapsedMs(_lastFishSeenTime) < 400 ||
+                    (underStarburst && GetElapsedMs(_lastFishSeenTime) < StarburstMaxBlindMs)))
                 {
                     // Extrapolate needle position during momentary occlusion (water splash, particles)
                     double timeSinceSeenSec = GetElapsedMs(_lastFishSeenTime) / 1000.0;
@@ -2577,11 +2623,17 @@ public class FishingEngine : IDisposable
                     _lastBarPosSeenTime = nowTicks;
                     _prevBarWidth = detect.BarWidth;
                 }
-                else if (_prevBarCenter > 0 && hasFishTarget && GetElapsedMs(_lastBarPosSeenTime) < 300)
+                // The catch-progress meter disappears with the reel when the fish is
+                // caught, while the catch art can still read as a needle. Carrying the
+                // bar forward then pressed through the catch, and releasing that hold
+                // threw a fresh cast (seen after F6 stops). Occlusions keep the meter.
+                else if (_prevBarCenter > 0 && hasFishTarget && detect.ReelProgressFound &&
+                    (GetElapsedMs(_lastBarPosSeenTime) < 300 ||
+                    (underStarburst && GetElapsedMs(_lastBarPosSeenTime) < StarburstMaxBlindMs)))
                 {
                     // Extrapolate bar position during momentary visual occlusion (e.g. Seraphic rod ability, beam of light, radiant particle burst)
                     double timeSinceSeenSec = GetElapsedMs(_lastBarPosSeenTime) / 1000.0;
-                    double dampFactor = Math.Max(0, 1.0 - (timeSinceSeenSec / 0.3));
+                    double dampFactor = Math.Max(0, 1.0 - (timeSinceSeenSec / (underStarburst ? 0.8 : 0.3)));
                     targetBarCenter = _prevBarCenter + (_barVelocity * timeSinceSeenSec * dampFactor);
                     targetBarCenter = Math.Clamp(targetBarCenter, trackX1 + 20, trackX2 - 20);
                     barW = _prevBarWidth > 0 ? _prevBarWidth : (int)Math.Round(trackW * 0.25);
@@ -2617,8 +2669,29 @@ public class FishingEngine : IDisposable
                     bool avoidingLaser = _laserAvoidance.TryTarget(decisionMs, laser, targetBarCenter, barW,
                         targetFishX, trackX1, trackX2, out double safeTarget);
                     if (avoidingLaser) targetFishX = safeTarget;
+                    // Olympian Devil telegraphs (violet beam column, harp sun block,
+                    // "!" lightning). The laser escape keeps priority when both exist.
+                    // Telegraphs last at least 500ms and the avoidance holds every
+                    // zone between scans, so one scan per 40ms is enough and keeps
+                    // fast capture cadences from paying for it on every frame.
+                    IReadOnlyList<ReelHazard>? hazards = null;
+                    if (Config.EnableHazardDodge && !avoidingLaser && detect.BarFound && detect.FishFound &&
+                        decisionMs >= _nextHazardScanMs)
+                    {
+                        hazards = OlympianHazardDetector.Find(crop, trackX1, trackY1, winH);
+                        // The Northstar burst halo has the sun block's warm colour.
+                        if (underStarburst && hazards.Count > 0)
+                            hazards = hazards.Where(h => h.Kind != ReelHazardKind.SunBlock).ToList();
+                        _nextHazardScanMs = decisionMs + 40;
+                    }
+                    double hazardTarget = targetFishX;
+                    bool avoidingHazard = !avoidingLaser && Config.EnableHazardDodge &&
+                        _hazardAvoidance.TryTarget(decisionMs, hazards, targetBarCenter, barW,
+                            targetFishX, trackX1, trackX2, out hazardTarget);
+                    if (avoidingHazard) { targetFishX = hazardTarget; safeTarget = hazardTarget; }
+                    bool dodging = avoidingLaser || avoidingHazard;
                     double release = (Config.EnableAdaptiveRodDynamics ? _releaseEstimator?.Pull ?? _gravityFallAccel / 1188.0 : _gravityFallAccel / 1188.0) * trackW;
-                    _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, targetFishX, avoidingLaser ? 0 : _fishVelocity,
+                    _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, targetFishX, dodging ? 0 : _fishVelocity,
                         _estRodPullAccel, release, _isMouseDown, trackLeft: trackX1, trackRight: trackX2, barHalfWidth: barW / 2.0);
                     _centeringUntil = decisionMs + 250;
                     _nextCenteringPulse = decisionMs + 16;
@@ -2631,11 +2704,12 @@ public class FishingEngine : IDisposable
                     double projectedFishRight = targetFishX + (_fishVelocity > 0 ? _fishVelocity * edgeLeadSec : 0);
                     double projectedFishLeft = targetFishX + (_fishVelocity < 0 ? _fishVelocity * edgeLeadSec : 0);
 
-                    if (avoidingLaser)
+                    if (dodging)
                     {
                         // Keep the normal stopping-distance controller, but do
-                        // not let its fish-edge override pull back into a laser.
-                        if (_laserAvoidance.Overlaps(targetBarCenter, barW))
+                        // not let its fish-edge override pull back into a hazard.
+                        if (avoidingLaser ? _laserAvoidance.Overlaps(targetBarCenter, barW)
+                            : _hazardAvoidance.Overlaps(targetBarCenter, barW))
                         {
                             bool escapeRight = safeTarget > targetBarCenter;
                             SetMouseDown(escapeRight);
@@ -2646,7 +2720,7 @@ public class FishingEngine : IDisposable
                             _centeringPlan.TryDuty(decisionMs, out double duty);
                             SetMouseDown(_reelPulses.Choose(_clock.ElapsedMilliseconds(0), duty));
                         }
-                        action = "Avoiding laser pulse";
+                        action = avoidingLaser ? "Avoiding laser pulse" : "Dodging " + _hazardAvoidance.Describe();
                     }
                     else if (projectedFishRight >= targetBarRight - dynEdgeMargin)
                     {
