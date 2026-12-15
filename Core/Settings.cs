@@ -38,6 +38,8 @@ public class Settings
     public int PostCatchDelayMs { get; set; } = 1500; // 1500ms allows Roblox catch celebration & rod reset animation to complete
     public int LureTimeoutMs { get; set; } = 40000;
     public int ReelTimeoutMs { get; set; } = 35000;
+    // Dodge telegraphed reel attacks (Olympian Devil violet beam, sun block, "!" lightning).
+    public bool EnableHazardDodge { get; set; } = true;
 
     // Autonomous Self-Healing Watchdog
     public bool EnableWatchdogRecovery { get; set; } = true;
