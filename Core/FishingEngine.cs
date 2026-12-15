@@ -2623,7 +2623,12 @@ public class FishingEngine : IDisposable
                     _lastBarPosSeenTime = nowTicks;
                     _prevBarWidth = detect.BarWidth;
                 }
-                else if (_prevBarCenter > 0 && hasFishTarget && (GetElapsedMs(_lastBarPosSeenTime) < 300 ||
+                // The catch-progress meter disappears with the reel when the fish is
+                // caught, while the catch art can still read as a needle. Carrying the
+                // bar forward then pressed through the catch, and releasing that hold
+                // threw a fresh cast (seen after F6 stops). Occlusions keep the meter.
+                else if (_prevBarCenter > 0 && hasFishTarget && detect.ReelProgressFound &&
+                    (GetElapsedMs(_lastBarPosSeenTime) < 300 ||
                     (underStarburst && GetElapsedMs(_lastBarPosSeenTime) < StarburstMaxBlindMs)))
                 {
                     // Extrapolate bar position during momentary visual occlusion (e.g. Seraphic rod ability, beam of light, radiant particle burst)

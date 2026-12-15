@@ -1,0 +1,28 @@
+{
+  "Sessions": [
+    "session_20261215_030413_834_4a4ad127b53447d498c6482d00ef5c51"
+  ],
+  "Viewport": "3440x1369",
+  "Capture": "x=968 y=1013 1504x273",
+  "Notes": "End of a Salmon reel, recorded 2026-12-15 03:04Z, stopped with F6 after the catch. 345 is a live reel. On 349 the reel is fading out under the catch banner: the bar and progress meter are gone but the catch art still reads as a needle. The engine carried the bar forward and pressed from 349 until 2.7 s later; the release threw a cast. 350 is the settled catch banner. Reel-band crops only.",
+  "Frames": [
+    {
+      "File": "frame_00000345.png",
+      "Original": "session_20261215_030413_834_4a4ad127b53447d498c6482d00ef5c51\\frame_00000345.png",
+      "Copy": "cropped from the full frame to the reel band",
+      "SHA256": "1b3c1281f02f617bace593be21a5ceb74b3f0c99c33f5c2f15a916219339051e"
+    },
+    {
+      "File": "frame_00000349.png",
+      "Original": "session_20261215_030413_834_4a4ad127b53447d498c6482d00ef5c51\\frame_00000349.png",
+      "Copy": "unchanged",
+      "SHA256": "0316909e6be982ecc707d52dc970ce27195ef36032f2f3fdb3601505f3170ed3"
+    },
+    {
+      "File": "frame_00000350.png",
+      "Original": "session_20261215_030413_834_4a4ad127b53447d498c6482d00ef5c51\\frame_00000350.png",
+      "Copy": "unchanged",
+      "SHA256": "c90e713b6686d2e26eff6aace9b2d5422a350823f8c480e2e63eb833e04eb424"
+    }
+  ]
+}
