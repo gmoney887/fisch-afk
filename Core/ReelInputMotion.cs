@@ -9,7 +9,8 @@ public sealed class ReelInputMotion
     {
         if (_edges.Count > 0 && at < _edges[^1].At) Reset();
         if (_edges.Count == 0 || _edges[^1].Held != held) _edges.Add((at,held));
-        while (_edges.Count > 2 && _edges[1].At < at-1000) _edges.RemoveAt(0);
+        // Keep enough history to integrate a blind spell of a few seconds.
+        while (_edges.Count > 2 && _edges[1].At < at-3000) _edges.RemoveAt(0);
     }
     public (double Displacement, double Velocity) Integrate(double from, double to, double pull, double fall)
     {
