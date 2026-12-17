@@ -68,7 +68,7 @@ public partial class FishingEngineReplayTests
         Assert.NotNull(started); Assert.NotNull(onset); Assert.NotNull(pressed);
         double responseMs = pressed.Value - onset.Value;
         Console.WriteLine($"Actual native first-reel response: {responseMs:F3}ms; arrival={arrivalMs}; lure onset={onset-started:F3}ms");
-        Assert.InRange(responseMs, 0, 350);
+        Assert.InRange(responseMs, 0, LatencyBudget.Ms(350));
         Assert.Equal(0, engine.TotalCatches + engine.TotalFails + engine.UnknownCatches);
         Assert.False(input.Held); Assert.Empty(input.HeldKeys); Assert.Null(engine.PauseReason);
     }
