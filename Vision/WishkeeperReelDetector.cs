@@ -64,7 +64,8 @@ internal static class WishkeeperReelDetector
                 (best is not Rect b || width > b.Width))
                 best = new Rect(start, marker.Y + top, width, marker.Height);
         }
-        for (int x = 0; x < band.Width; x++)
+        int columns = band.Width;
+        for (int x = 0; x < columns; x++)
         {
             if (redColumns.At<int>(0, x) < minRed) continue;
             if (start >= 0 && x - last > gap) { Close(); start = -1; }
