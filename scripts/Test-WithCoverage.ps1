@@ -11,7 +11,10 @@ Push-Location $repo
 try {
     if (!$CoverageFile) {
         $run = Join-Path $ResultsDirectory ([Guid]::NewGuid().ToString('N'))
-        & $DotNet test FischMacroCS.slnx -c Release '--collect:XPlat Code Coverage' --logger 'trx;LogFileName=tests.trx' --results-directory $run
+        # Serial, like the native regression scripts: the worker replays wait on wall-clock host
+        # timeouts and several tests gate p95 latency, which parallel test hosts on a shared
+        # CI runner starve.
+        & $DotNet test FischMacroCS.slnx -c Release --settings (Join-Path $PSScriptRoot 'native-serial.runsettings') '--collect:XPlat Code Coverage' --logger 'trx;LogFileName=tests.trx' --results-directory $run
         if ($LASTEXITCODE -ne 0) { throw "Tests failed ($LASTEXITCODE)." }
         # TRX may copy the same attachment under In/<host>; deduplicate identical content.
         $reports = @(Get-ChildItem -LiteralPath $run -Filter coverage.cobertura.xml -Recurse |
