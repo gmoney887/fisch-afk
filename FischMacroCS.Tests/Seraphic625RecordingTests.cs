@@ -12,6 +12,7 @@ public class Seraphic625RecordingTests(ITestOutputHelper output)
     [InlineData(150,917,920,1165,2276,1720)]
     [InlineData(158,686,825,1032,2144,1655)]
     [InlineData(315,917,920,1087,2199,1689)]
+    [Trait("Category", "Latency")]
     public void OriginalSlowFramesKeepReviewedGeometryAndBoundedRepeatedCost(int frame,int x,int y,int left,int right,int fish)
     {
         using var pixels=Cv2.ImRead(Path.Combine(AppContext.BaseDirectory,"Fixtures","seraphic_625",$"frame_{frame:D8}.png"));

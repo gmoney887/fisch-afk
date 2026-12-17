@@ -139,7 +139,7 @@ public partial class FishingEngineReplayTests
             if (clock.Timestamp - start > end + (sequence == "catch" ? 4000 : 500) || resumedCasting) engine.Stop();
         };
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(45)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(45)); }
         finally { engine.Stop(); }
         Assert.True(enteredReel);
         Assert.Empty(prematureStates);
@@ -188,7 +188,7 @@ public partial class FishingEngineReplayTests
             frames, frames, clock: clock, desktop: new Desktop { ClientWidth = 3440, ClientHeight = 1369 }, hardware: input);
         clock.Tick = () => { if (resumed || clock.Timestamp > 15000) engine.Stop(); };
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(45)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(45)); }
         finally { engine.Stop(); }
         Assert.Equal(1, engine.TotalCatches);
         Assert.Equal(0, engine.UnknownCatches);

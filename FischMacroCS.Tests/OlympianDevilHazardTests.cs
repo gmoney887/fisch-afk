@@ -120,6 +120,7 @@ public class OlympianDevilHazardTests(Xunit.Abstractions.ITestOutputHelper outpu
     [InlineData("frame_00000540.png")]
     [InlineData("frame_00000612.png")]
     [InlineData("frame_00000626.png")]
+    [Trait("Category", "Latency")]
     public void ScanCostsAboutAsMuchAsTheLaserScan(string name)
     {
         // Same 5ms share of the 25ms observation budget as the laser scan; on

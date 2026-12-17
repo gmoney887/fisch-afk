@@ -76,7 +76,7 @@ public partial class FishingEngineReplayTests
             if(clock.Timestamp>40000*timeScale+10000)engine.Stop();
         };
         engine.Start();
-        try{await engine.Completion.WaitAsync(TimeSpan.FromSeconds(45));}
+        try{await engine.Completion.WaitAsync(HostTimeout.Seconds(45));}
         finally{engine.Stop();foreach(var sample in samples)sample.Pixels.Dispose();}
         Assert.NotNull(entered);
         Assert.Equal(!frozen,survived);

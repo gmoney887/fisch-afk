@@ -44,7 +44,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick = () => { if (clock.Timestamp > 12000) engine.Stop(); };
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(30)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(30)); }
         finally { engine.Stop(); }
         string trace = string.Join("\n", observations);
         Assert.True(slowed && observations.Count >= 3, trace);
