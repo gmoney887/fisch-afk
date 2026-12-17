@@ -47,8 +47,10 @@ public sealed class RecorderOwnershipTests : IDisposable
             else File.WriteAllText(Path.Combine(_root, "owner-release.txt"), "release");
             await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
             if (mode != "crash") Assert.True(child.ExitCode == 0, await stderr);
-            other.EnforceRetentionPolicy();
-            Assert.False(Directory.Exists(active)); // released/abandoned ownership must not pin evidence forever
+            // Windows closes a killed process's file handles asynchronously, so the first pass
+            // can still find the files open. Retention must reclaim them once they are released.
+            Assert.True(SpinWait.SpinUntil(() => { other.EnforceRetentionPolicy(); return !Directory.Exists(active); },
+                TimeSpan.FromSeconds(5)), "released/abandoned ownership must not pin evidence forever; LastError=" + other.LastError);
             Assert.Null(other.LastError);
         }
         finally
