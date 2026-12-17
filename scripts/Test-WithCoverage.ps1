@@ -11,11 +11,20 @@ Push-Location $repo
 try {
     if (!$CoverageFile) {
         $run = Join-Path $ResultsDirectory ([Guid]::NewGuid().ToString('N'))
-        # Serial, like the native regression scripts: the worker replays wait on wall-clock host
-        # timeouts and several tests gate p95 latency, which parallel test hosts on a shared
-        # CI runner starve.
-        & $DotNet test FischMacroCS.slnx -c Release --settings (Join-Path $PSScriptRoot 'native-serial.runsettings') '--collect:XPlat Code Coverage' --logger 'trx;LogFileName=tests.trx' --results-directory $run
-        if ($LASTEXITCODE -ne 0) { throw "Tests failed ($LASTEXITCODE)." }
+        $settings = Join-Path $PSScriptRoot 'native-serial.runsettings'
+        # Instrumented pass: everything except real-time latency gates. Worker replays run on a
+        # virtual clock; their wall-clock hang guards are widened because coverage slows them.
+        $env:FISCH_TEST_HOST_TIMEOUT_SCALE = '8'
+        try {
+            & $DotNet test FischMacroCS.slnx -c Release --settings $settings --filter 'Category!=Latency' '--collect:XPlat Code Coverage' --logger 'trx;LogFileName=tests.trx' --results-directory $run
+            $coverageExit = $LASTEXITCODE
+        } finally { Remove-Item Env:FISCH_TEST_HOST_TIMEOUT_SCALE -ErrorAction SilentlyContinue }
+        # Latency gates measure real time, which instrumentation would distort: run them
+        # serially without coverage. Both passes must succeed.
+        & $DotNet test FischMacroCS.slnx -c Release --no-build --settings $settings --filter 'Category=Latency' --logger 'trx;LogFileName=latency.trx' --results-directory (Join-Path $run 'latency')
+        $latencyExit = $LASTEXITCODE
+        if ($coverageExit -ne 0) { throw "Tests failed ($coverageExit)." }
+        if ($latencyExit -ne 0) { throw "Latency tests failed ($latencyExit)." }
         # TRX may copy the same attachment under In/<host>; deduplicate identical content.
         $reports = @(Get-ChildItem -LiteralPath $run -Filter coverage.cobertura.xml -Recurse |
             Get-FileHash | Group-Object Hash | ForEach-Object { Get-Item -LiteralPath $_.Group[0].Path })

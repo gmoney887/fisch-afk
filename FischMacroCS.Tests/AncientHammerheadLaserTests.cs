@@ -83,6 +83,7 @@ public class AncientHammerheadLaserTests(Xunit.Abstractions.ITestOutputHelper ou
     }
 
     [Fact]
+    [Trait("Category", "Latency")]
     public void WarningScanFitsTheActiveReelLatencyBudget()
     {
         using var frame = Frame(613);
@@ -201,7 +202,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{if(clock.Timestamp>6000 || reelAt.HasValue && clock.Timestamp-reelAt.Value>1800)engine.Stop();};
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(40)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(40)); }
         finally { engine.Stop(); }
         Assert.NotEmpty(targets);
         Assert.All(targets, edge=>Assert.True(edge<1645, $"Control bar would enter pulse: right edge {edge}"));

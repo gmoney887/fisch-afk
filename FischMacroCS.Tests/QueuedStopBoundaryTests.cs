@@ -83,7 +83,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{if(clock.Timestamp>25000){expired=true;engine.Stop();}};
         engine.Start();
-        try{await engine.Completion.WaitAsync(TimeSpan.FromSeconds(30));}
+        try{await engine.Completion.WaitAsync(HostTimeout.Seconds(30));}
         finally{engine.Stop();}
         Assert.True(queued,"The stop boundary was not reached");
         Assert.False(expired);

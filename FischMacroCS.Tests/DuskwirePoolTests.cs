@@ -83,7 +83,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{if(clock.Timestamp>5000)engine.Stop();};
         engine.Start();
-        try {await engine.Completion.WaitAsync(TimeSpan.FromSeconds(25));}
+        try {await engine.Completion.WaitAsync(HostTimeout.Seconds(25));}
         finally {engine.Stop();}
         Assert.True(controlled,"Visible narrow pool reel never received control");Assert.False(input.Held);
     }

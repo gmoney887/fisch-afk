@@ -51,7 +51,7 @@ public partial class FishingEngineReplayTests
             Assert.False(input.Held);
             Assert.False(pending.Allow.IsSet,"Input must release before native capture is unblocked.");
         }
-        finally {engine.Stop();pending.Allow.Set();await engine.Completion.WaitAsync(TimeSpan.FromSeconds(5));}
+        finally {engine.Stop();pending.Allow.Set();await engine.Completion.WaitAsync(HostTimeout.Seconds(5));}
         Assert.False(input.Held);Assert.Empty(input.HeldKeys);
     }
 }

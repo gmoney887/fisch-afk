@@ -11,6 +11,7 @@ namespace FischMacroCS.Tests;
 public sealed class ReelTimingInstrumentationTests(ITestOutputHelper output)
 {
     [Fact]
+    [Trait("Category", "Latency")]
     public void RepeatedNativePointedCropKeepsOriginalGeometryWithinLatencyGate()
     {
         using var source=Cv2.ImRead(Path.Combine(AppContext.BaseDirectory,"Fixtures","webweaver","frame_00000021.png"));

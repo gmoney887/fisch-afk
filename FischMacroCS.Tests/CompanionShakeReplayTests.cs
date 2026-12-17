@@ -43,7 +43,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick = () => { if (clock.Timestamp > 10000) engine.Stop(); };
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(30)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(30)); }
         finally { engine.Stop(); }
         Assert.False(falseReel);
         Assert.NotEmpty(clicks);

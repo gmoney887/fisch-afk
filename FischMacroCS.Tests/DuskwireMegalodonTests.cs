@@ -92,7 +92,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{if(entered.HasValue && clock.Timestamp-entered.Value>=5000 || clock.Timestamp>=10000)engine.Stop();};
         engine.Start();
-        try {await engine.Completion.WaitAsync(TimeSpan.FromSeconds(30));}
+        try {await engine.Completion.WaitAsync(HostTimeout.Seconds(30));}
         finally {engine.Stop();foreach(var source in sources)source.Dispose();}
         Assert.NotNull(entered);Assert.True(controlled>=20,$"Only{controlled} valid body controls");
         Assert.False(abandoned,"A visible reel was falsely concluded");Assert.Equal(0,engine.UnknownCatches);
