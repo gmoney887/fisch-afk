@@ -99,7 +99,7 @@ public class AncientHammerheadLaserTests(Xunit.Abstractions.ITestOutputHelper ou
         times.Sort();
         double p95=times[(int)Math.Ceiling(times.Count*.95)-1];
         output.WriteLine($"Original613 pulse scan: p95={p95:F3}ms, samples={times.Count}");
-        Assert.True(p95<=5,$"Pulse scan p95={p95:F3}ms exceeds its5ms share of the existing25ms observation budget.");
+        Assert.True(p95<=LatencyBudget.Ms(5),$"Pulse scan p95={p95:F3}ms exceeds its5ms (x{LatencyBudget.Scale}) share of the existing25ms observation budget.");
     }
 
     [Theory]

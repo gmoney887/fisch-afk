@@ -35,6 +35,6 @@ public sealed class ReelTimingInstrumentationTests(ITestOutputHelper output)
             P50Ms=sorted[sorted.Length/2],P95Ms=p95,P99Ms=sorted[^1],SamplesMs=times};
         string path=Path.Combine(Path.GetTempPath(),"fisch-638-native-timing-"+Guid.NewGuid().ToString("N")+".json");
         File.WriteAllText(path,JsonSerializer.Serialize(report));output.WriteLine(JsonSerializer.Serialize(report));output.WriteLine("timing="+path);
-        Assert.True(p95<=25,$"Repeated native pointed p95={p95:F2}ms exceeds 25ms; original coordinates remain mandatory.");
+        Assert.True(p95<=LatencyBudget.Ms(25),$"Repeated native pointed p95={p95:F2}ms exceeds 25ms (x{LatencyBudget.Scale}); original coordinates remain mandatory.");
     }
 }

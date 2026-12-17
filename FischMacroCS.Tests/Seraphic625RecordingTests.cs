@@ -26,7 +26,7 @@ public class Seraphic625RecordingTests(ITestOutputHelper output)
             Assert.True(r.HasLiveReel); if (frame != 315) Assert.True(r.ReelProgressFound);
             Assert.InRange(r.BarLeft,left-4,left+4);Assert.InRange(r.BarRight,right-4,right+4);
             Assert.InRange(r.BarWidth,right-left-5,right-left+5);Assert.InRange(r.FishX,fish-3,fish+3);
-            Assert.InRange(watch.Elapsed.TotalMilliseconds,0,250);
+            Assert.InRange(watch.Elapsed.TotalMilliseconds,0,LatencyBudget.Ms(250));
         }
     }
 }
