@@ -917,6 +917,16 @@ public class FishingEngine : IDisposable
     private int _prevBarWidth = 0;
     private bool _starburstActive;
     private double _starburstUntilMs;
+    // Pale bar width read on clear frames; the burst read rebuilds hidden edges from it.
+    private int _paleBarWidth;
+    private double _nextPaleWidthMs;
+    private StarburstGlowDetector.Glow? _lastGlow;
+    private double _lastGlowMs;
+    private bool _starburstBarLogged;
+    // Last trusted bar observation; blind estimates under a burst integrate inputs from here.
+    private double _lastBarObservationMs;
+    private double _narrowBarSinceMs;
+    private int _narrowBarWidth;
     // A burst sighting keeps the reel alive this long; the blind hold never
     // outlasts StarburstMaxBlindMs without a real bar or needle reading.
     private const double StarburstHoldMs = 900;
@@ -1788,6 +1798,14 @@ public class FishingEngine : IDisposable
         _nextHazardScanMs = 0;
         _starburstUntilMs = 0;
         _starburstActive = false;
+        _paleBarWidth = 0;
+        _nextPaleWidthMs = 0;
+        _lastGlow = null;
+        _lastGlowMs = 0;
+        _starburstBarLogged = false;
+        _lastBarObservationMs = 0;
+        _narrowBarSinceMs = 0;
+        _narrowBarWidth = 0;
         _prevBarWidth = 0;
         _shakeMemoryX = 0;
         _shakeMemoryY = 0;
@@ -2581,6 +2599,7 @@ public class FishingEngine : IDisposable
                 if (Config.EnableHazardDodge && _prevFishX > 0 && GetElapsedMs(_lastFishSeenTime) < 1500)
                 {
                     var glow = StarburstGlowDetector.Find(crop, trackX1, winH);
+                    if (glow is { }) { _lastGlow = glow; _lastGlowMs = observationMs; }
                     if (glow is { } burst && _prevBarCenter > 0 && _prevBarWidth > 0 &&
                         burst.Right > _prevBarCenter - _prevBarWidth && burst.Left < _prevBarCenter + _prevBarWidth)
                         _starburstUntilMs = observationMs + StarburstHoldMs;
@@ -2601,9 +2620,48 @@ public class FishingEngine : IDisposable
                 // whose width changed is not trusted, and the last bar is carried
                 // forward for longer than an ordinary occlusion.
                 bool underStarburst = observationMs < _starburstUntilMs;
+                // A burst can clip the bar a frame before the burst itself is
+                // recognised; that half-bar dragged the bar estimate far off.
+                // A sudden collapse in width is not trusted until it persists
+                // (a real width change holds; a clipped read does not).
+                if (detect.BarFound && _prevBarWidth > 0 && detect.BarWidth < _prevBarWidth * .85)
+                {
+                    if (_narrowBarSinceMs <= 0 || Math.Abs(detect.BarWidth - _narrowBarWidth) > _narrowBarWidth * .05)
+                    { _narrowBarSinceMs = observationMs; _narrowBarWidth = detect.BarWidth; }
+                    if (observationMs - _narrowBarSinceMs < 400) detect.BarFound = false;
+                }
+                else if (detect.BarFound) _narrowBarSinceMs = 0;
                 if (underStarburst && detect.BarFound && _prevBarWidth > 0 &&
                     Math.Abs(detect.BarWidth - _prevBarWidth) > _prevBarWidth * .08)
                     detect.BarFound = false;
+                // The bar is still plainly visible through the burst, only washed
+                // pale. Read it as the pale run on the dark track instead of
+                // carrying a stale bar forward while the real one drifts away.
+                if (Config.EnableHazardDodge && crop != null)
+                {
+                    if (!underStarburst && detect.BarFound && observationMs >= _nextPaleWidthMs)
+                    {
+                        if (StarburstGlowDetector.MeasureBarWidth(crop, trackX1, detect.BarCenter, detect.BarWidth) is int pale)
+                            _paleBarWidth = pale;
+                        _nextPaleWidthMs = observationMs + 500;
+                    }
+                    else if (underStarburst && !detect.BarFound && _paleBarWidth > 0 && _prevBarCenter > 0 && _prevBarWidth > 0 &&
+                        _lastGlow is { } recentGlow && observationMs - _lastGlowMs <= StarburstHoldMs &&
+                        StarburstGlowDetector.FindBar(crop, trackX1, recentGlow, _paleBarWidth, _prevBarCenter) is { } paleBar &&
+                        Math.Abs((paleBar.Left + paleBar.Right) / 2.0 - _prevBarCenter) <= trackW * .35)
+                    {
+                        double center = (paleBar.Left + paleBar.Right) / 2.0;
+                        detect.BarFound = true;
+                        detect.BarWidth = _prevBarWidth;
+                        detect.BarCenter = center;
+                        detect.BarLeft = (int)Math.Round(center - _prevBarWidth / 2.0);
+                        detect.BarRight = detect.BarLeft + _prevBarWidth;
+                        if (!_starburstBarLogged)
+                            _recorder.RecordEvent("starburst-bar", new { paleBar.Left, paleBar.Right, Center = center, recentGlow.CenterX });
+                        _starburstBarLogged = true;
+                    }
+                }
+                if (!underStarburst) _starburstBarLogged = false;
 
                 double previousObservedBarVelocity = _observedBarVelocity;
                 if (detect.BarFound)
@@ -2615,6 +2673,7 @@ public class FishingEngine : IDisposable
                     _observedBarVelocity = _lastObservedBarMs > 0 && measuredMs is > 0 and <= 250
                         ? (detect.BarCenter - _prevBarCenter) * 1000 / measuredMs : 0;
                     _lastObservedBarMs = observationMs;
+                    _lastBarObservationMs = observationMs;
                     // Bar velocity smoothing (pixels per second)
                     if (_prevBarCenter > 0 && dtSec > 0)
                     {
@@ -2698,6 +2757,7 @@ public class FishingEngine : IDisposable
                 }
 
                 string action = "";
+                double? blindBarVelocity = null;
                 bool hasBarTarget = false;
                 double targetBarCenter = 0;
                 int targetBarLeft = 0;
@@ -2723,8 +2783,22 @@ public class FishingEngine : IDisposable
                 {
                     // Extrapolate bar position during momentary visual occlusion (e.g. Seraphic rod ability, beam of light, radiant particle burst)
                     double timeSinceSeenSec = GetElapsedMs(_lastBarPosSeenTime) / 1000.0;
-                    double dampFactor = Math.Max(0, 1.0 - (timeSinceSeenSec / (underStarburst ? 0.8 : 0.3)));
-                    targetBarCenter = _prevBarCenter + (_barVelocity * timeSinceSeenSec * dampFactor);
+                    if (underStarburst && _lastBarObservationMs > 0 && observationMs > _lastBarObservationMs)
+                    {
+                        // A long blind spell: the bar keeps falling while released and
+                        // rising while held, so follow the inputs actually sent. A
+                        // frozen estimate let the real bar drop off the fish.
+                        double blindSec = (observationMs - _lastBarObservationMs) / 1000.0;
+                        double fall = (Config.EnableAdaptiveRodDynamics ? _releaseEstimator?.Pull ?? _gravityFallAccel / 1188.0 : _gravityFallAccel / 1188.0) * trackW;
+                        var moved = _reelMotion.Integrate(_lastBarObservationMs, observationMs, _estRodPullAccel, fall);
+                        targetBarCenter = _prevBarCenter + _barVelocity * blindSec + moved.Displacement;
+                        blindBarVelocity = _barVelocity + moved.Velocity;
+                    }
+                    else
+                    {
+                        double dampFactor = Math.Max(0, 1.0 - (timeSinceSeenSec / 0.3));
+                        targetBarCenter = _prevBarCenter + (_barVelocity * timeSinceSeenSec * dampFactor);
+                    }
                     targetBarCenter = Math.Clamp(targetBarCenter, trackX1 + 20, trackX2 - 20);
                     barW = _prevBarWidth > 0 ? _prevBarWidth : (int)Math.Round(trackW * 0.25);
                     targetBarLeft = (int)Math.Round(targetBarCenter - barW / 2.0);
@@ -2734,7 +2808,7 @@ public class FishingEngine : IDisposable
                 }
 
                 if (!hasBarTarget || !hasFishTarget) _centeringPlan.Reset();
-                double controlVelocity = _barVelocity;
+                double controlVelocity = blindBarVelocity ?? _barVelocity;
                 // timing-only begin
                 _diagnosticDecisionCaptureTicks = observationTicks;
                 _diagnosticDecisionTicks = _clock.Timestamp;
