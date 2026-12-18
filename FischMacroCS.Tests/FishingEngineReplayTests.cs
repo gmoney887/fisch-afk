@@ -43,7 +43,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick = () => { if (clock.Timestamp > 10000) engine.Stop(); };
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(20)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(20)); }
         finally { engine.Stop(); }
         Assert.NotNull(action);
         Assert.Contains(fishToRight ? "RIGHT" : "LEFT", action);
@@ -120,7 +120,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick = () => { if (clock.Timestamp > 18000) engine.Stop(); };
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(30)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(30)); }
         finally { engine.Stop(); }
         Assert.True(secondReel);
         Assert.True(resumed);
@@ -213,7 +213,7 @@ public partial class FishingEngineReplayTests
             if (clock.Timestamp > 26000) engine.Stop();
         };
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(30)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(30)); }
         finally { engine.Stop(); }
         Assert.Null(engine.PauseReason);
         Assert.True(resumed);
@@ -250,7 +250,7 @@ public partial class FishingEngineReplayTests
             frames, frames, clock: clock, desktop: new Desktop(), hardware: input);
         clock.Tick = () => { if (clock.Timestamp > 15000) engine.Stop(); };
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(20)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(20)); }
         finally { engine.Stop(); }
         Assert.Null(engine.PauseReason);
         Assert.True(clock.Timestamp >= 15000);
@@ -1045,7 +1045,7 @@ public partial class FishingEngineReplayTests
             // The stuck-panel case intentionally advances two minutes of virtual
             // time. This wall-clock limit is only a host hang guard; the virtual
             // deadline and all input/outcome assertions below remain unchanged.
-            var hostWait = TimeSpan.FromSeconds(scenario == "aquarium-stuck" ? 90 : 30);
+            var hostWait = HostTimeout.Seconds(scenario == "aquarium-stuck" ? 90 : 30);
             try { await engine.Completion.WaitAsync(hostWait); }
             finally { engine.Stop(); }
             // Assert outside callbacks: worker recovery intentionally catches callback exceptions.
@@ -1201,7 +1201,7 @@ public partial class FishingEngineReplayTests
                 deadline = clock.Timestamp + 20000;
                 engine.IsStopQueued = true; // Stale queued intent cannot leak into Start.
                 engine.Start();
-                try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(30)); }
+                try { await engine.Completion.WaitAsync(HostTimeout.Seconds(30)); }
                 catch (TimeoutException ex)
                 { throw new Exception($"Restart stuck: {engine.CurrentState}; clock={clock.Timestamp}; action={lastAction}; held={input.Held}; counts={engine.TotalCatches}/{engine.UnknownCatches}", ex); }
                 finally { engine.Stop(); }

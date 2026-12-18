@@ -42,7 +42,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick = () => { if (clock.Timestamp > 5000) engine.Stop(); };
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(10)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(10)); }
         finally { engine.Stop(); }
         Assert.Equal(4, observations.Count);
         Assert.All(observations.Zip(observations.Skip(1)), pair => Assert.Equal(10L, pair.Second - pair.First));

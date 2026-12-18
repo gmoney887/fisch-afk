@@ -29,6 +29,7 @@ public partial class FishingEngineReplayTests
     [InlineData(200)]
     [InlineData(-20)]
     [InlineData(-80)]
+    [Trait("Category", "Latency")]
     public async Task NativeNatesOpeningMovementPreemptsOldFrameSearches(int arrivalMs)
     {
         using var waiting = Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "nates-opening-nov08", "frame_00000070.png"));
@@ -62,12 +63,12 @@ public partial class FishingEngineReplayTests
         };
         engine.OnTelemetry += t => t.Dispose();
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(15)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(15)); }
         finally { engine.Stop(); }
         Assert.NotNull(started); Assert.NotNull(onset); Assert.NotNull(pressed);
         double responseMs = pressed.Value - onset.Value;
         Console.WriteLine($"Actual native first-reel response: {responseMs:F3}ms; arrival={arrivalMs}; lure onset={onset-started:F3}ms");
-        Assert.InRange(responseMs, 0, 350);
+        Assert.InRange(responseMs, 0, LatencyBudget.Ms(350));
         Assert.Equal(0, engine.TotalCatches + engine.TotalFails + engine.UnknownCatches);
         Assert.False(input.Held); Assert.Empty(input.HeldKeys); Assert.Null(engine.PauseReason);
     }

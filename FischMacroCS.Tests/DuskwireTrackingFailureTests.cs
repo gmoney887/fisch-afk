@@ -168,7 +168,7 @@ public partial class FishingEngineReplayTests
         engine.OnTelemetry+=t=>{if(t.State==MacroState.Reeling)reelStart??=clock.Timestamp;t.Dispose();};
         clock.Tick=()=>{if(clock.Timestamp>8000 || reelStart.HasValue && clock.Timestamp-reelStart.Value>5000)engine.Stop();};
         engine.Start();
-        try {await engine.Completion.WaitAsync(TimeSpan.FromSeconds(40));}
+        try {await engine.Completion.WaitAsync(HostTimeout.Seconds(40));}
         finally {engine.Stop();}
         Assert.NotNull(reelStart);Assert.Equal(success?1:0,engine.TotalCatches);
         Assert.Equal(success?0:1,engine.TotalFails);Assert.Equal(0,engine.UnknownCatches);
@@ -199,7 +199,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{if(clock.Timestamp>8000)engine.Stop();};
         engine.Start();
-        try {await engine.Completion.WaitAsync(TimeSpan.FromSeconds(40));}
+        try {await engine.Completion.WaitAsync(HostTimeout.Seconds(40));}
         finally {engine.Stop();}
         Assert.True(errors.Count==0,string.Join(Environment.NewLine,errors));
         Assert.True(shiftedMeasurements>=5,"Worker never continued measuring the shifted reel");
