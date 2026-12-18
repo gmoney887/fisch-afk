@@ -16,7 +16,8 @@ public enum MinigameTheme
     Doomsekkar,
     Duskwire,
     Hammyshork,
-    RandomRod = 10
+    RandomRod = 10,
+    Wishkeeper = 11
 }
 
 public class Settings

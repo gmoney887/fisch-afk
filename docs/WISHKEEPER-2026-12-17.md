@@ -1,0 +1,30 @@
+# Santa's Wishkeeper reel support
+
+The 17:46 attempt on 2026-12-17 (session `session_20261217_174613_857_...`)
+ended Unknown. The decisions log shows the ordinary reader lost the bar from
+frame 50 on ("Bar Disappeared / Concluding...") while the fish marker kept
+moving. Before that it read a 115 px or 700 px "bar" that did not match the
+real one.
+
+Santa's Wishkeeper draws its control bar as a magenta-red capsule with a purple
+top edge and a light-blue lower edge. A snow cap, a gift and a rope sit on top
+of it and move with it. None of that matches the white-bar mask, so the
+controller ran without a bar. The fish marker is the ordinary opaque slate
+capsule.
+
+`WishkeeperReelDetector` finds the marker by its exact slate fill (a vertical
+opening, sized to the viewport), then reads the bar inside the marker's rows:
+columns with magenta-red pixels and a light-blue lower edge, bridged across
+the marker and the decorations. The progress meter is the ordinary white fill.
+Auto detection picks it up, and **Santa's Wishkeeper (Red / blue)** can be
+selected under **Minigame Theme**. No controller tuning changed.
+
+Offline checks: every retained band frame 86–147 of that attempt reads the bar
+and marker at 1369, 1080 and 720 px heights. None of the 441 existing fixture
+images is claimed as Wishkeeper. `WishkeeperTests` covers the bar at the left
+stop, moving under the snow cap, the marker over the bar, the reel leaving,
+full-frame acquisition, the progress fill, missing marker/bar evidence, and
+other red rods staying with their own readers.
+
+Not yet verified in live gameplay. The reel's first frames (entry animation)
+were not retained, so entry is covered only by the full-frame context test.
