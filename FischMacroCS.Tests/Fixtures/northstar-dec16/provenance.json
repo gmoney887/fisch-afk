@@ -1,0 +1,40 @@
+{
+  "Sessions": [
+    "session_20261216_025827_886_25b568e4391046cab84d70a7ef25db29"
+  ],
+  "Viewport": "3440x1369",
+  "Capture": "x=968 y=1013 1504x273",
+  "Notes": "Northstar reel, recorded 2026-12-16 03:07Z (build 92e26d8). 4793 is clear. 4794-4800: a burst sits on the bar; the bar search finds no bar on any of them although the bar is plainly visible. The engine froze the last bar position for about 1 s, released, and the real bar fell from x~2090 to ~1300, off the fish. Bar edges below were read by eye from the crops (pale bar body, half-pixel accuracy at 2x). Crops only.",
+  "Frames": [
+    {
+      "File": "frame_00004793.png",
+      "Original": "session_20261216_025827_886_25b568e4391046cab84d70a7ef25db29\\frame_00004793.png",
+      "SHA256": "617734de3b49056ded09a14d0cb03f483e85633831ac0a3c01f0c5cac1e2966b"
+    },
+    {
+      "File": "frame_00004794.png",
+      "Original": "session_20261216_025827_886_25b568e4391046cab84d70a7ef25db29\\frame_00004794.png",
+      "SHA256": "983eaf67dce86e96a7a70ec0e0948a56a32ea47f4e7179fa7d54bf492e4e7134"
+    },
+    {
+      "File": "frame_00004796.png",
+      "Original": "session_20261216_025827_886_25b568e4391046cab84d70a7ef25db29\\frame_00004796.png",
+      "SHA256": "4d4ce2993bfd24cfd89a4c83bad5de14d531d680e61e6618c7463e10e460dcd8"
+    },
+    {
+      "File": "frame_00004797.png",
+      "Original": "session_20261216_025827_886_25b568e4391046cab84d70a7ef25db29\\frame_00004797.png",
+      "SHA256": "3894a0e74cb6dc60ada58e6f2591535738c979b7e22507ddec4567c4fd426f61"
+    },
+    {
+      "File": "frame_00004799.png",
+      "Original": "session_20261216_025827_886_25b568e4391046cab84d70a7ef25db29\\frame_00004799.png",
+      "SHA256": "2394191507f49e24b66334cead148e563f2305d217a6ebc7172eb184c38fec73"
+    },
+    {
+      "File": "frame_00004800.png",
+      "Original": "session_20261216_025827_886_25b568e4391046cab84d70a7ef25db29\\frame_00004800.png",
+      "SHA256": "8ebf520a9c6efe54c3f8640c5f309a67b7363c7cbd6dd08991137a645a27984a"
+    }
+  ]
+}
