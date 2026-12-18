@@ -306,6 +306,37 @@ public class VisionProcessor
                 return reading;
             }
         }
+        if (automaticFamily || theme == MinigameTheme.Wishkeeper)
+        {
+            double height = scaleFactor * 1080;
+            var observed = WishkeeperReelDetector.Find(crop, absOffsetY, height);
+            if (observed.HasValue || theme == MinigameTheme.Wishkeeper)
+            {
+                result?.Dispose();
+                var reading = new DetectionResult { DetectorPath = "Wishkeeper", ResolvedTheme = MinigameTheme.Wishkeeper };
+                if (observed is { } reel)
+                {
+                    _webweaverHint = _duskwireHint = _ordinaryLayoutHint = false;
+                    _pointedCaptureHint = _pointedMeterHint = null;
+                    reading.BarFound = reading.FishFound = true;
+                    reading.BarLeft = absOffsetX + reel.Body.Left;
+                    reading.BarRight = absOffsetX + reel.Body.Right;
+                    reading.BarWidth = reel.Body.Width;
+                    reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
+                    reading.FishX = absOffsetX + reel.Marker.X + reel.Marker.Width / 2;
+                    reading.ReelProgressFound = MeasureReelProgressFill(crop, absOffsetY, height).HasValue;
+                    if (generateDebug)
+                    {
+                        reading.AnnotatedFrame = crop.Clone();
+                        Cv2.Rectangle(reading.AnnotatedFrame, reel.Body, Scalar.LimeGreen, 2);
+                        Cv2.Rectangle(reading.AnnotatedFrame, reel.Marker, Scalar.Yellow, 2);
+                    }
+                }
+                reading.FamilyProbeLatencyMs = familyMs;
+                reading.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                return reading;
+            }
+        }
         var duskwire=ReadDuskwire(crop,absOffsetX,absOffsetY,scaleFactor*1080,theme,generateDebug);
         if(duskwire is not null || theme==MinigameTheme.Duskwire)
         {

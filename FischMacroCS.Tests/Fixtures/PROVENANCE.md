@@ -377,3 +377,11 @@ The appraisal PNGs are cropped from the user's local Moosewood Appraiser session
 - appraisal-poisoned-held records the winning Poisoned Driftwood under overlapping NPC dialogue.
 
 Assets/Workflows/appraise-*.png contains text crops from these observations. The Poisoned reference was captured again after closing the NPC dialogue. The full desktop images are excluded from the release source.
+
+`wishkeeper`: Santa's Wishkeeper reel-region crops at (968, 1013) on a
+3440×1369 viewport, frames 86, 100, 113, 118, 124, 131, 145 and 148 of
+`session_20261217_174613_857_719285f7f856415d85c17fe4297b76d2`. They cover the
+bar at the left stop, the bar moving under its snow cap, the marker over the
+bar and the reel sliding away (148). The installed reader found no bar on
+frames 72–147 of this attempt and ended it Unknown. The new reader measures
+the bar and marker on every retained frame from 86 through 147.
