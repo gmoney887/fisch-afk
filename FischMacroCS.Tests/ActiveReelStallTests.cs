@@ -60,7 +60,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{if(clock.Timestamp>30000) engine.Stop();};
         engine.Start();
-        try {await engine.Completion.WaitAsync(TimeSpan.FromSeconds(30));}
+        try {await engine.Completion.WaitAsync(HostTimeout.Seconds(30));}
         finally {engine.Stop();}
         Assert.True(recovered.HasValue,$"No recovery after reel ended: clock={clock.Timestamp}, pause={engine.PauseReason}");
         Assert.InRange(recovered!.Value-disappeared!.Value,0,10000);
@@ -117,7 +117,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{if(clock.Timestamp>75000 || frozen && engine.WatchdogRecoveryCount>0) engine.Stop();};
         engine.Start();
-        try {await engine.Completion.WaitAsync(TimeSpan.FromSeconds(60));}
+        try {await engine.Completion.WaitAsync(HostTimeout.Seconds(60));}
         finally {engine.Stop();foreach(var sample in samples) sample.Pixels.Dispose();}
         Assert.True(entered.HasValue);
         Assert.False(input.Held);

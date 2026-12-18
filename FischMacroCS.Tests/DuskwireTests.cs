@@ -159,7 +159,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{if(clock.Timestamp>65000)engine.Stop();};
         engine.Start();
-        try {await engine.Completion.WaitAsync(TimeSpan.FromSeconds(45));}
+        try {await engine.Completion.WaitAsync(HostTimeout.Seconds(45));}
         finally {engine.Stop();}
         Assert.NotNull(entered);
         Assert.Equal(!frozen,survived);Assert.Equal(frozen,stalled);Assert.False(input.Held);
@@ -186,7 +186,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{if(clock.Timestamp>10000)engine.Stop();};
         engine.Start();
-        try {await engine.Completion.WaitAsync(TimeSpan.FromSeconds(30));}
+        try {await engine.Completion.WaitAsync(HostTimeout.Seconds(30));}
         finally {engine.Stop();}
         Assert.True(acted,"Worker never controlled the measured Duskwire bar");
         Assert.False(input.Held);

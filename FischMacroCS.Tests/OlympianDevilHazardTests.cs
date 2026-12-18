@@ -120,6 +120,7 @@ public class OlympianDevilHazardTests(Xunit.Abstractions.ITestOutputHelper outpu
     [InlineData("frame_00000540.png")]
     [InlineData("frame_00000612.png")]
     [InlineData("frame_00000626.png")]
+    [Trait("Category", "Latency")]
     public void ScanCostsAboutAsMuchAsTheLaserScan(string name)
     {
         // Same 5ms share of the 25ms observation budget as the laser scan; on
@@ -128,7 +129,7 @@ public class OlympianDevilHazardTests(Xunit.Abstractions.ITestOutputHelper outpu
         double laser = P95(() => ReelLaserDetector.Find(crop, 968, 1013, 1369));
         double hazard = P95(() => OlympianHazardDetector.Find(crop, 968, 1013, 1369));
         output.WriteLine($"{name}: hazard p95={hazard:F3}ms, laser p95={laser:F3}ms");
-        Assert.True(hazard <= Math.Max(5, 2 * laser), $"Hazard scan p95={hazard:F3}ms, laser p95={laser:F3}ms");
+        Assert.True(hazard <= Math.Max(LatencyBudget.Ms(5), 2 * laser), $"Hazard scan p95={hazard:F3}ms, laser p95={laser:F3}ms");
     }
 
     // Saved layout: capture 968..2472, playable rail roughly 1030..2410.

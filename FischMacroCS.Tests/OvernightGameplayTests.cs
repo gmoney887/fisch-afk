@@ -137,7 +137,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick = () => { if (clock.Timestamp > 15000) engine.Stop(); };
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(40)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(40)); }
         finally { engine.Stop(); }
         Assert.True(resumed, $"States {string.Join(',', states.Distinct())}; pause {engine.PauseReason}");
         Assert.Single(casts);

@@ -106,7 +106,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{if(clock.Timestamp>clippingAfterMs+10000)engine.Stop();};
         engine.Start();
-        try {await engine.Completion.WaitAsync(TimeSpan.FromSeconds(40));}
+        try {await engine.Completion.WaitAsync(HostTimeout.Seconds(40));}
         finally {engine.Stop();}
         Assert.False(abandoned,"The recorded visible bar was abandoned during the clipped capture.");
         Assert.True(completed && clippedSeen && measurements>=5,$"completed={completed}; clipped measurements={measurements}");
@@ -148,7 +148,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{if(clock.Timestamp>10000 || entered.HasValue && clock.Timestamp-entered.Value>2500)engine.Stop();};
         engine.Start();
-        try {await engine.Completion.WaitAsync(TimeSpan.FromSeconds(30));}
+        try {await engine.Completion.WaitAsync(HostTimeout.Seconds(30));}
         finally {engine.Stop();}
         if(stopDuringRelease)
         {

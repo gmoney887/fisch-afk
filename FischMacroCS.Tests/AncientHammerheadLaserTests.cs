@@ -83,6 +83,7 @@ public class AncientHammerheadLaserTests(Xunit.Abstractions.ITestOutputHelper ou
     }
 
     [Fact]
+    [Trait("Category", "Latency")]
     public void WarningScanFitsTheActiveReelLatencyBudget()
     {
         using var frame = Frame(613);
@@ -98,7 +99,7 @@ public class AncientHammerheadLaserTests(Xunit.Abstractions.ITestOutputHelper ou
         times.Sort();
         double p95=times[(int)Math.Ceiling(times.Count*.95)-1];
         output.WriteLine($"Original613 pulse scan: p95={p95:F3}ms, samples={times.Count}");
-        Assert.True(p95<=5,$"Pulse scan p95={p95:F3}ms exceeds its5ms share of the existing25ms observation budget.");
+        Assert.True(p95<=LatencyBudget.Ms(5),$"Pulse scan p95={p95:F3}ms exceeds its5ms (x{LatencyBudget.Scale}) share of the existing25ms observation budget.");
     }
 
     [Theory]
@@ -201,7 +202,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{if(clock.Timestamp>6000 || reelAt.HasValue && clock.Timestamp-reelAt.Value>1800)engine.Stop();};
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(40)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(40)); }
         finally { engine.Stop(); }
         Assert.NotEmpty(targets);
         Assert.All(targets, edge=>Assert.True(edge<1645, $"Control bar would enter pulse: right edge {edge}"));

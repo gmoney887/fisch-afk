@@ -44,6 +44,9 @@ public class Settings
 
     // Autonomous Self-Healing Watchdog
     public bool EnableWatchdogRecovery { get; set; } = true;
+    // Opt-in: after the fishing view changes or drifts, tap movement keys in short, verified
+    // steps to line the saved post-catch view back up. Off by default until accepted live.
+    public bool EnableReturnToSpot { get; set; } = false;
     public int WatchdogStallTimeoutSeconds { get; set; } = 50;
 
     public bool EnableShakeClicks { get; set; } = true;

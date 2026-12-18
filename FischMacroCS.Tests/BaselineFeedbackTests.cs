@@ -106,7 +106,7 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick=()=>{Advance();if(clock.Timestamp>20000)engine.Stop();};
         engine.Start();
-        try{await engine.Completion.WaitAsync(TimeSpan.FromSeconds(20));}
+        try{await engine.Completion.WaitAsync(HostTimeout.Seconds(20));}
         finally{engine.Stop();}
         string path=Path.Combine(Path.GetTempPath(),$"baseline126-centering-{string.Concat(profile.Where(char.IsLetterOrDigit))}-{cadence}-w{width}-force{forceScale}-delay{responseDelayMs}-{Guid.NewGuid():N}.csv");
         File.WriteAllLines(path,trace);

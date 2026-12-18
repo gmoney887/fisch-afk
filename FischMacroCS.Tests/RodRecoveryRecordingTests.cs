@@ -102,7 +102,7 @@ public partial class FishingEngineReplayTests
         engine.OnTelemetry += t => t.Dispose();
         clock.Tick = () => { if (clock.Timestamp > 15000) { expired = true; engine.Stop(); } };
         engine.Start();
-        try { await engine.Completion.WaitAsync(TimeSpan.FromSeconds(30)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(30)); }
         finally { engine.Stop(); }
         Assert.False(expired, "Recovery stranded the rod after deselecting it");
         Assert.True(queued);
