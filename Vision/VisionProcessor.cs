@@ -1067,6 +1067,16 @@ public class VisionProcessor
 
     private static Rect? FindReelProgress(Mat crop, int offsetY, double viewportHeight, bool glorp, bool fillOnly)
     {
+        var found = FindReelProgress(crop, offsetY, viewportHeight, glorp, fillOnly, 210);
+        if (found.HasValue || glorp) return found;
+        // Bright snow/haze scenery (V 200-215) behind the meter joins the
+        // 210+ mask into one tall blob that fails the thickness check. The
+        // white fill itself is saturated at 255, so retry with only that.
+        return FindReelProgress(crop, offsetY, viewportHeight, false, fillOnly, 240);
+    }
+
+    private static Rect? FindReelProgress(Mat crop, int offsetY, double viewportHeight, bool glorp, bool fillOnly, int minValue)
+    {
         int top = Math.Max(0, (int)(viewportHeight * .90) - offsetY);
         int bottom = Math.Min(crop.Height, (int)(viewportHeight * .94) - offsetY);
         if (bottom <= top) return null;
@@ -1077,7 +1087,7 @@ public class VisionProcessor
         if (glorp)
             Cv2.InRange(hsv, new Scalar(25, 40, 90), new Scalar(65, 255, 255), mask);
         else
-            Cv2.InRange(hsv, new Scalar(0, 0, 210), new Scalar(179, 40, 255), mask);
+            Cv2.InRange(hsv, new Scalar(0, 0, minValue), new Scalar(179, 40, 255), mask);
         if (fillOnly)
         {
             // Remove broken one-pixel meter outlines before validating the
@@ -1115,7 +1125,7 @@ public class VisionProcessor
                 && solidity >= .8)
                 return box;
         }
-        return !fillOnly ? FindReelProgress(crop, offsetY, viewportHeight, glorp, true) : null;
+        return !fillOnly ? FindReelProgress(crop, offsetY, viewportHeight, glorp, true, minValue) : null;
     }
 
     private static Rect? DetectInlineReelFish(Mat crop, int offsetY, double height)
