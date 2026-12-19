@@ -187,6 +187,31 @@ public class ReelProgressWatchTests
     }
 
     [Fact]
+    public void WinningBackGroundBelowTheEarlyHighRenewsTheDeadline()
+    {
+        // Olympian fights: the fish drags the meter down, then the player wins
+        // it back without passing the early high before the reel timeout.
+        var clock=new Clock();var watch=new ReelProgressWatch(clock);watch.Reset();
+        watch.Observe(.20);
+        clock.Timestamp=1000; Assert.False(watch.Observe(.15));
+        clock.Timestamp=1250; Assert.False(watch.Observe(.15));
+        clock.Timestamp=30000; Assert.False(watch.Observe(.17));
+        clock.Timestamp=30250; Assert.True(watch.Observe(.171));
+        clock.Timestamp=60000; Assert.False(watch.IsStalled(35000));
+    }
+
+    [Fact]
+    public void OneShortReadingCannotFakeARegain()
+    {
+        // A slash splitting the fill for one frame must not become a baseline.
+        var clock=new Clock();var watch=new ReelProgressWatch(clock);watch.Reset();
+        watch.Observe(.20);
+        clock.Timestamp=1000; Assert.False(watch.Observe(.12));
+        for(int i=0;i<10;i++){clock.Timestamp=2000+i*250;Assert.False(watch.Observe(.20));}
+        clock.Timestamp=36000; Assert.True(watch.IsStalled(35000));
+    }
+
+    [Fact]
     public void SceneChangeCannotPreemptAdvancingReelButStillRecoversWithoutProgress()
     {
         var clock=new Clock();var view=new FishingViewSafety(clock);
