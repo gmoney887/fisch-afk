@@ -252,6 +252,41 @@ internal sealed class AppraisalVision : IDisposable
                 _notes.Add($"weight line at {weight}");
                 baseName = NameAbove(frame, box, weight);
             }
+            // OCR can miss the Kg line too. Find "Kg" by its shape in a centred column below the
+            // NPC's options, and read the name above a weight line centred on the screen there.
+            if (baseName == null)
+            {
+                int centre = _width / 2 - box.X;
+                var column = new Rect(centre - H(.12), frame.Height / 5, H(.24), frame.Height - frame.Height / 5)
+                    & new Rect(0, 0, frame.Width, frame.Height);
+                using var columnRegion = new Mat(frame, column);
+                // First a closer read of just that column: the small Kg line reads better enlarged.
+                var near = _reader.Read(columnRegion, 3, _cancellation)
+                    .Select(l => l.Select(w => w with { Bounds = new Rect(w.Bounds.X + column.X, w.Bounds.Y + column.Y, w.Bounds.Width, w.Bounds.Height) }).ToArray())
+                    .ToArray();
+                Note("column ocr", near);
+                baseName = NameBelow(frame, box, near.Concat(lines));
+                if (baseName == null && WeightLine(near, box) is Rect closer)
+                {
+                    _notes.Add($"weight line (column) at {closer}");
+                    weightLine ??= closer;
+                    baseName = NameAbove(frame, box, closer);
+                }
+            }
+            if (baseName == null)
+            {
+                int centre = _width / 2 - box.X;
+                var column = new Rect(centre - H(.12), frame.Height / 5, H(.24), frame.Height - frame.Height / 5)
+                    & new Rect(0, 0, frame.Width, frame.Height);
+                using var columnRegion = new Mat(frame, column);
+                if (Match(columnRegion, "weight", everyWidth: true) is Rect k)
+                {
+                    var line = new Rect(centre - k.Width * 3 / 2, column.Y + k.Y, k.Width * 3, k.Height);
+                    _notes.Add($"Kg shape at {new Rect(column.X + k.X, column.Y + k.Y, k.Width, k.Height)}, weight line {line}");
+                    weightLine ??= line;
+                    baseName = NameAbove(frame, box, line);
+                }
+            }
         }
         if (baseName is not Rect name)
             return Fail($"did not find \"{_item}\" centred under your character");
@@ -287,6 +322,12 @@ internal sealed class AppraisalVision : IDisposable
             kg = new Rect(w.Right - kgWidth, w.Y, kgWidth, w.Height);
             _notes.Add($"Kg from the OCR weight line {w}");
         }
+        else if ((!remembered || _rememberedKg == null) && WeightUnder(frame, box, name) is Rect read)
+        {
+            int kgWidth = (int)Math.Round(read.Height * _templates["weight"].Width / (double)_templates["weight"].Height);
+            kg = new Rect(read.Right - kgWidth, read.Y, kgWidth, read.Height);
+            _notes.Add($"Kg from a close read under the name {read}");
+        }
         else if (remembered && _rememberedKg is Rect lastKg)
         {
             kg = lastKg;
@@ -306,12 +347,13 @@ internal sealed class AppraisalVision : IDisposable
         using var strip = new Mat(frame, modifierBox);
         var modifier = ReadModifier(strip, scale);
         if (modifier.Reading == AppraisalReading.Target) return modifier;
-        // Full-size name: there is no mutation line, whatever the strip shows.
-        if (textScale / scale is >= .94 and <= 1.07)
-            return new(AppraisalReading.Other, _item);
+        // Full-size name: there is no mutation line, whatever the strip shows. The name's
+        // measured height includes its outline when it was found in a cleaned band, so this
+        // ratio is only a hint: the coloured-ink look below runs either way.
+        bool fullSize = textScale / scale is >= .94 and <= 1.07;
         if (modifier.Reading == AppraisalReading.Unreadable)
-            return Fail($"a word on the mutation line looks like \"{_mutation}\" but did not read cleanly");
-        if (textScale / scale < .94)
+            return fullSize ? new(AppraisalReading.Other, _item)
+                : Fail($"a word on the mutation line looks like \"{_mutation}\" but did not read cleanly");
         {
             // Coloured mutation text can sit underneath the white NPC dialogue. Isolate
             // saturated ink and look once more for the wanted mutation before calling it another.
@@ -324,8 +366,11 @@ internal sealed class AppraisalVision : IDisposable
             Cv2.CvtColor(ink, isolated, ColorConversionCodes.GRAY2BGR);
             var coloured = ReadModifier(isolated, scale);
             if (coloured.Reading == AppraisalReading.Target) return coloured;
-            if (coloured.Reading == AppraisalReading.Unreadable)
+            if (coloured.Reading == AppraisalReading.Unreadable && !fullSize)
                 return Fail($"a word on the mutation line looks like \"{_mutation}\" but did not read cleanly");
+            // A centred line of known modifiers right above the name outweighs the size hint.
+            if (fullSize && modifier.Name.Length <= _item.Length && coloured.Name.Length <= _item.Length)
+                return new(AppraisalReading.Other, _item);
             if (coloured.Name.Length > modifier.Name.Length) return coloured;
         }
         return modifier;
@@ -338,12 +383,12 @@ internal sealed class AppraisalVision : IDisposable
     }
 
     // Finds the item's name among OCR lines read from a region at (dx, dy) inside the held box.
-    private Rect? FindName(AppraisalTextReader.Word[][] lines, Rect box, int dx, int dy)
+    private Rect? FindName(AppraisalTextReader.Word[][] lines, Rect box, int dx, int dy, bool loose = false)
     {
         Rect? found = null;
         foreach (var row in lines.Concat(Rows(lines)))
         {
-            if (!AppraisalWorkflow.NameMatches(string.Join(" ", row.Select(w => w.Text)), _item)) continue;
+            if (!AppraisalWorkflow.NameMatches(string.Join(" ", row.Select(w => w.Text)), _item, loose)) continue;
             var bounds = row[0].Bounds;
             foreach (var word in row.Skip(1)) bounds |= word.Bounds;
             // The [AFK] tag's brackets stand taller than the name. Size the name by its own words.
@@ -367,12 +412,19 @@ internal sealed class AppraisalVision : IDisposable
     {
         Rect? best = null;
         foreach (var line in lines)
-            foreach (var word in line)
+            // OCR can split the line at its decimal point ("1" | ".5Kg"): also try runs of words.
+            for (int first = 0; first < line.Length; first++)
             {
-                var b = word.Bounds;
-                if (!WeightText.IsMatch(word.Text) || Math.Abs(box.X + b.X + b.Width / 2 - _width / 2) > Math.Max(b.Height, b.Width / 2))
-                    continue;
-                if (best is not Rect r || b.Bottom > r.Bottom) best = b;
+                string text = "";
+                var b = line[first].Bounds;
+                for (int last = first; last < line.Length && last < first + 3; last++)
+                {
+                    text += line[last].Text;
+                    b |= line[last].Bounds;
+                    if (!WeightText.IsMatch(text) || Math.Abs(box.X + b.X + b.Width / 2 - _width / 2) > Math.Max(b.Height, b.Width / 2))
+                        continue;
+                    if (best is not Rect r || b.Bottom > r.Bottom) best = b;
+                }
             }
         return best;
     }
@@ -385,16 +437,72 @@ internal sealed class AppraisalVision : IDisposable
         int bandWidth = Math.Min(frame.Width, Math.Max(weight.Width * 8, H(.2)));
         var band = new Rect(weight.X + weight.Width / 2 - bandWidth / 2, weight.Top - bandHeight, bandWidth, bandHeight)
             & new Rect(0, 0, frame.Width, frame.Height);
+        return NameInBand(frame, box, band, Math.Clamp(60.0 / weight.Height, 1.5, 4));
+    }
+
+    // The centred modifier line ("Shiny Sparkling Alpha") sits right on top of the name: when
+    // neither the name nor the Kg line reads, look for the name just under it.
+    private Rect? NameBelow(Mat frame, Rect box, IEnumerable<AppraisalTextReader.Word[]> lines)
+    {
+        foreach (var row in Rows(lines))
+        {
+            var r = row[0].Bounds;
+            foreach (var w in row.Skip(1)) r |= w.Bounds;
+            if (Math.Abs(box.X + r.X + r.Width / 2 - _width / 2) > r.Height * 2) continue;
+            var reading = AppraisalWorkflow.Identify(string.Join(" ", row.Select(w => w.Text)), "", _mutation);
+            if (reading.Reading == AppraisalReading.Unreadable || reading.Name.Trim().Length == 0) continue;
+            int bandWidth = Math.Min(frame.Width, Math.Max(r.Width * 3 / 2, H(.2)));
+            var band = new Rect(r.X + r.Width / 2 - bandWidth / 2, r.Bottom, bandWidth, r.Height * 3)
+                & new Rect(0, 0, frame.Width, frame.Height);
+            _notes.Add($"modifier line at {r}: {reading.Name}");
+            if (NameInBand(frame, box, band, Math.Clamp(90.0 / r.Height, 1.5, 4)) is Rect name) return name;
+        }
+        return null;
+    }
+
+    // The small white "18.1Kg" can vanish into bright snow for a plain read. Read the band under
+    // the name enlarged, plain and with the background removed several ways.
+    private Rect? WeightUnder(Mat frame, Rect box, Rect name)
+    {
+        var band = new Rect(name.X, name.Bottom, name.Width, Math.Max(12, name.Height)) & new Rect(0, 0, frame.Width, frame.Height);
         if (band.Width < 8 || band.Height < 8) return null;
         using var region = new Mat(frame, band);
-        double scale = Math.Clamp(60.0 / weight.Height, 1.5, 4);
+        foreach (var (label, variant) in NameVariants(region).Prepend(("plain", region.Clone())))
+        {
+            using (variant)
+            using (var padded = new Mat())
+            {
+                Cv2.CopyMakeBorder(variant, padded, 8, 8, 8, 8, BorderTypes.Replicate);
+                var lines = _reader.Read(padded, 4, _cancellation)
+                    .Select(l => l.Select(w => w with { Bounds = new Rect(w.Bounds.X + band.X - 8, w.Bounds.Y + band.Y - 8, w.Bounds.Width, w.Bounds.Height) }).ToArray())
+                    .ToArray();
+                Note("weight " + label, lines);
+                if (WeightLine(lines, box) is Rect found) return found;
+                // Right under the name, a centred word ending in "Kg" is the weight line even
+                // when its digits come back garbled ("fÅR1åkg").
+                foreach (var word in lines.SelectMany(l => l))
+                {
+                    var b = word.Bounds;
+                    if (word.Text.Length >= 3 && word.Text.EndsWith("kg", StringComparison.OrdinalIgnoreCase) &&
+                        Math.Abs(box.X + b.X + b.Width / 2 - _width / 2) <= Math.Max(b.Height, b.Width / 2))
+                        return b;
+                }
+            }
+        }
+        return null;
+    }
+
+    private Rect? NameInBand(Mat frame, Rect box, Rect band, double scale)
+    {
+        if (band.Width < 8 || band.Height < 8) return null;
+        using var region = new Mat(frame, band);
         foreach (var (label, variant) in NameVariants(region))
         {
             using (variant)
             {
                 var lines = _reader.Read(variant, scale, _cancellation);
                 Note("name " + label, lines);
-                if (FindName(lines, box, band.X, band.Y) is Rect name) return name;
+                if (FindName(lines, box, band.X, band.Y, loose: true) is Rect name) return name;
             }
         }
         return null;

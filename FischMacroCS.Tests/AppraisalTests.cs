@@ -62,6 +62,29 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
         });
     }
 
+    // Garret's 11:32 and 11:42 looks, read cold: OCR missed the purple name, and at 11:32 the
+    // Kg line too. The name is found from the split Kg line ("1" | ".5Kg") or from the modifier
+    // line above it. Local captures only; the test runs where they are present.
+    [Theory]
+    [InlineData("20261220-113211")]
+    [InlineData("20261220-114257")]
+    public async Task FindsNameOnFirstLookWithoutOcrOfIt(string capture)
+    {
+        string file = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "FischAFKPro", "appraisal-debug", capture, "held.png");
+        if (!System.IO.File.Exists(file)) return;
+        using var held = Cv2.ImRead(file);
+        using var screen = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(40));
+        using (var target = new Mat(screen, new Rect(1200, 657, held.Width, held.Height))) held.CopyTo(target);
+        await Task.Run(() =>
+        {
+            using var vision = new AppraisalVision(3440, 1369, "Frozen Pike", "Frozen", r => new Mat(screen, r), default);
+            var result = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine(note);
+            Assert.Equal(AppraisalReading.Other, result.Reading);
+        });
+    }
+
     private sealed class Clock : IClock
     {
         public long Timestamp { get; private set; }
