@@ -403,6 +403,43 @@ internal sealed class AppraisalVision : IDisposable
         yield return ("inverted", inverted);
     }
 
+    // The modifier line's cream ink (a pale warm yellow, dimmer where the dialogue's backdrop
+    // covers it), black on white. The NPC's white dialogue, drawn over the line when the camera
+    // is close, is unsaturated and drops out; so do glow patches, far larger than a letter.
+    // The dialogue's list numbers are cream too but have no black outline: keep only cream
+    // ink next to the dark outline every billboard letter has.
+    internal static Mat Cream(Mat region, int minValue = 120, int minSat = 20, int maxSat = 170, int outline = 5)
+    {
+        using var hsv = new Mat();
+        Cv2.CvtColor(region, hsv, ColorConversionCodes.BGR2HSV);
+        using var cream = new Mat();
+        Cv2.InRange(hsv, new Scalar(10, minSat, minValue), new Scalar(45, maxSat, 255), cream);
+        if (outline > 0)
+        {
+            using var dark = new Mat();
+            Cv2.InRange(hsv, new Scalar(0, 0, 0), new Scalar(180, 255, 80), dark);
+            using var kernel = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(outline, outline));
+            Cv2.Dilate(dark, dark, kernel);
+            Cv2.BitwiseAnd(cream, dark, cream);
+        }
+        using var labels = new Mat();
+        using var stats = new Mat();
+        using var centroids = new Mat();
+        int count = Cv2.ConnectedComponentsWithStats(cream, labels, stats, centroids);
+        using var letters = new Mat(cream.Size(), MatType.CV_8UC1, Scalar.All(255));
+        for (int i = 1; i < count; i++)
+        {
+            int w = stats.At<int>(i, (int)ConnectedComponentsTypes.Width), h = stats.At<int>(i, (int)ConnectedComponentsTypes.Height);
+            if (stats.At<int>(i, (int)ConnectedComponentsTypes.Area) < 3 || h > region.Height * .85 || w > region.Height * 1.4) continue;
+            using var piece = new Mat();
+            Cv2.Compare(labels, i, piece, CmpTypes.EQ);
+            letters.SetTo(Scalar.All(0), piece);
+        }
+        var bgr = new Mat();
+        Cv2.CvtColor(letters, bgr, ColorConversionCodes.GRAY2BGR);
+        return bgr;
+    }
+
     // OCR can return one billboard line as several lines when a tag splits it. Rejoin words
     // that share a row, left to right.
     internal static List<AppraisalTextReader.Word[]> Rows(IEnumerable<AppraisalTextReader.Word[]> lines)
@@ -432,7 +469,7 @@ internal sealed class AppraisalVision : IDisposable
         AppraisalResult best = new(AppraisalReading.Unreadable);
         var words = new List<AppraisalTextReader.Word>();
         var plain = strip.Clone();
-        foreach (var (label, image) in NameVariants(strip).Prepend(("plain", plain)))
+        foreach (var (label, image) in NameVariants(strip).Prepend(("cream", Cream(strip))).Prepend(("plain", plain)))
         {
             using (image)
             using (var padded = new Mat())
@@ -442,7 +479,12 @@ internal sealed class AppraisalVision : IDisposable
                 int pad = Math.Max(4, strip.Height / 2);
                 if (label == "plain") Cv2.CopyMakeBorder(image, padded, pad, pad, pad, pad, BorderTypes.Replicate);
                 else Cv2.CopyMakeBorder(image, padded, pad, pad, pad, pad, BorderTypes.Constant, Scalar.All(255));
-                foreach (var line in _reader.Read(padded, Math.Clamp(2.5 / scale, 2, 4), _cancellation))
+                double ocrScale = Math.Clamp(2.5 / scale, 2, 4);
+                var reads = _reader.Read(padded, ocrScale, _cancellation).AsEnumerable();
+                // The cream pass is the one that sees past the dialogue; Windows OCR guesses its
+                // half-covered letters differently at each size, so give it a second size.
+                if (label == "cream") reads = reads.Concat(_reader.Read(padded, ocrScale * .75, _cancellation));
+                foreach (var line in reads)
                 {
                     Note("mutation " + label, new[] { line });
                     var center = (line[0].Bounds.Left + line[^1].Bounds.Right) / 2 - pad;
@@ -470,6 +512,16 @@ internal sealed class AppraisalVision : IDisposable
     // Every position must resolve, and a near-miss of the wanted mutation anywhere stops it.
     private AppraisalResult Combine(List<AppraisalTextReader.Word> words)
     {
+        // A pass that runs two words together ("hint*parktmg") would bridge two positions into
+        // one and let either word stand for both. Leave out any word that spans the centres of
+        // two other words lying side by side.
+        static int Mid(AppraisalTextReader.Word w) => w.Bounds.X + w.Bounds.Width / 2;
+        words = words.Where(word =>
+        {
+            var inside = words.Where(o => !ReferenceEquals(o, word) && o.Bounds.Width < word.Bounds.Width &&
+                Mid(o) > word.Bounds.Left && Mid(o) < word.Bounds.Right).ToList();
+            return !inside.Any(a => inside.Any(b => a.Bounds.Right <= Mid(b) && Mid(a) < b.Bounds.Left));
+        }).ToList();
         var groups = new List<List<AppraisalTextReader.Word>>();
         foreach (var word in words.OrderBy(w => w.Bounds.X))
         {

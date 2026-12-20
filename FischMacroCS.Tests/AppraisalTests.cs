@@ -14,6 +14,17 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
         string? folder = Environment.GetEnvironmentVariable("APPRAISAL_PROBE");
         if (string.IsNullOrEmpty(folder)) return;
         using var window = Cv2.ImRead(System.IO.Path.Combine(folder, "window.png"));
+        // window.png is captured after the failed look, so it can show a later frame. Replay
+        // the exact held.png that was read, in its place on the window, when it was saved.
+        string heldFile = System.IO.Path.Combine(folder, "held.png");
+        if (System.IO.File.Exists(heldFile))
+        {
+            using var held = Cv2.ImRead(heldFile);
+            int h(double f) => (int)Math.Round(window.Height * f);
+            var box = new Rect(window.Width / 2 - h(.38), h(.48), held.Width, held.Height);
+            if (box.Right <= window.Width && box.Bottom <= window.Height)
+                using (var target = new Mat(window, box)) held.CopyTo(target);
+        }
         await Task.Run(() =>
         {
             using var vision = new AppraisalVision(window.Width, window.Height,
@@ -109,6 +120,9 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
     [InlineData("Sh'iny S F Ing", AppraisalReading.Unreadable)]
     [InlineData("Shiny Poisonad", AppraisalReading.Unreadable)]
     [InlineData("1.", AppraisalReading.Unreadable)]
+    [InlineData("Shiny Sparldi:jg", AppraisalReading.Other)]
+    [InlineData("Shiny Poisxdi:jg", AppraisalReading.Unreadable)]
+    [InlineData("Shiny Spa", AppraisalReading.Unreadable)]
     internal void RecognizesWholeMutation(string modifiers, AppraisalReading expected) =>
         Assert.Equal(expected, AppraisalWorkflow.Identify(modifiers, "Driftwood", "poisoned").Reading);
 
@@ -119,6 +133,25 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
         using var screen = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(40));
         using var crop = Cv2.ImRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", "appraisal-frozen-pike-glow.png"));
         using (var target = new Mat(screen, new Rect(1580, 737, crop.Width, crop.Height))) crop.CopyTo(target);
+        await Task.Run(() =>
+        {
+            using var vision = new AppraisalVision(3440, 1369, "Frozen Pike", "Frozen", r => new Mat(screen, r), default);
+            var result = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine(note);
+            Assert.Equal(new AppraisalResult(AppraisalReading.Other, "Shiny Sparkling Frozen Pike"), result);
+        });
+    }
+
+    [Fact]
+    public async Task ReadsModifierLineUnderTheNpcDialogue()
+    {
+        // Close camera: the NPC's cream "3." and white "["Nevermind."]" lie across "Shiny Sparkling".
+        // The crop is kept out of the repository; the test runs where the file is present.
+        string file = System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", "appraisal-frozen-pike-glow-2.png");
+        if (!System.IO.File.Exists(file)) return;
+        using var screen = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(40));
+        using var crop = Cv2.ImRead(file);
+        using (var target = new Mat(screen, new Rect(1537, 771, crop.Width, crop.Height))) crop.CopyTo(target);
         await Task.Run(() =>
         {
             using var vision = new AppraisalVision(3440, 1369, "Frozen Pike", "Frozen", r => new Mat(screen, r), default);
