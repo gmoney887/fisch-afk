@@ -428,8 +428,9 @@ internal sealed class AppraisalVision : IDisposable
     {
         // Glowing or coloured mutation text can drop words in a plain read. Read the strip
         // clean several ways; any sighting of the wanted mutation wins, otherwise keep the
-        // fullest list of known modifiers.
+        // fullest list of known modifiers, also assembled word by word across the reads.
         AppraisalResult best = new(AppraisalReading.Unreadable);
+        var words = new List<AppraisalTextReader.Word>();
         var plain = strip.Clone();
         foreach (var (label, image) in NameVariants(strip).Prepend(("plain", plain)))
         {
@@ -451,10 +452,50 @@ internal sealed class AppraisalVision : IDisposable
                     if (reading.Reading == AppraisalReading.Other &&
                         (best.Reading != AppraisalReading.Other || reading.Name.Length > best.Name.Length))
                         best = reading;
+                    words.AddRange(line);
                 }
             }
         }
+        var combined = Combine(words);
+        if (combined.Reading == AppraisalReading.Target) return combined;
+        if (combined.Reading == AppraisalReading.Other && (best.Reading != AppraisalReading.Other || combined.Name.Length > best.Name.Length))
+        {
+            _notes.Add("mutation combined: " + combined.Name);
+            best = combined;
+        }
         return best;
+    }
+
+    // Each word position read by any pass: the first reading there that names one modifier.
+    // Every position must resolve, and a near-miss of the wanted mutation anywhere stops it.
+    private AppraisalResult Combine(List<AppraisalTextReader.Word> words)
+    {
+        var groups = new List<List<AppraisalTextReader.Word>>();
+        foreach (var word in words.OrderBy(w => w.Bounds.X))
+        {
+            int middle = word.Bounds.X + word.Bounds.Width / 2;
+            var group = groups.FirstOrDefault(g => g.Any(o => middle > o.Bounds.Left && middle < o.Bounds.Right ||
+                o.Bounds.X + o.Bounds.Width / 2 > word.Bounds.Left && o.Bounds.X + o.Bounds.Width / 2 < word.Bounds.Right));
+            if (group == null) groups.Add(group = new());
+            group.Add(word);
+        }
+        if (groups.Count == 0) return new(AppraisalReading.Unreadable);
+        var names = new List<string>();
+        foreach (var group in groups.OrderBy(g => g.Min(w => w.Bounds.X)))
+        {
+            string? name = null;
+            foreach (var word in group)
+            {
+                var one = AppraisalWorkflow.Identify(word.Text, "", _mutation);
+                if (one.Reading == AppraisalReading.Target) return AppraisalWorkflow.Identify(word.Text, _item, _mutation);
+                if (one.Reading == AppraisalReading.Unreadable && AppraisalWorkflow.NearMutation(word.Text, _mutation))
+                    return new(AppraisalReading.Unreadable);
+                if (one.Reading == AppraisalReading.Other && name == null && one.Name.Trim().Length > 0) name = one.Name.Trim();
+            }
+            if (name == null) return new(AppraisalReading.Unreadable);
+            names.Add(name);
+        }
+        return AppraisalWorkflow.Identify(string.Join(" ", names), _item, _mutation);
     }
     // Saves the last unreadable held-item look (and the whole window) on this PC only, so a
     // failed run can be diagnosed. Returns the folder, or null when there is nothing to save.
