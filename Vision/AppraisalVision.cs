@@ -272,7 +272,7 @@ internal sealed class AppraisalVision : IDisposable
         return found;
     }
 
-    private static readonly Regex WeightText = new(@"^\d[\d.,:;'ilIoO]*\s*K\s*[gq9]$", RegexOptions.IgnoreCase);
+    private static readonly Regex WeightText = new(@"^\d[\d.,:;'ilIoO]*\s*K\s*[gq9]?$", RegexOptions.IgnoreCase);
 
     // The held item's "21.2Kg" line: OCR text ending in Kg, centred on the screen.
     private Rect? WeightLine(AppraisalTextReader.Word[][] lines, Rect box)
