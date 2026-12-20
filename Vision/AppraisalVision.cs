@@ -315,6 +315,12 @@ internal sealed class AppraisalVision : IDisposable
             return bgr;
         }
 
+        // White fill inside a coloured outline: bright and unsaturated, unlike a yellow glow.
+        using (var white = new Mat())
+        {
+            Cv2.InRange(hsv, new Scalar(0, 0, 205), new Scalar(180, 55, 255), white);
+            yield return ("white", Ink(white));
+        }
         // The fill's own hue: the commonest saturated hue in the middle of the band, which the
         // glow behind the name (another hue, or near-white) does not share.
         using var saturated = new Mat();
