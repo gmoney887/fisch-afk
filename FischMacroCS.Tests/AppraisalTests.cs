@@ -108,6 +108,22 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
     internal void RecognizesWholeMutation(string modifiers, AppraisalReading expected) =>
         Assert.Equal(expected, AppraisalWorkflow.Identify(modifiers, "Driftwood", "poisoned").Reading);
 
+    [Fact]
+    public async Task ReadsGlowingStyledNameAndItsModifiers()
+    {
+        // A purple "Frozen Pike" on a yellow Shiny glow, zoomed out, under the NPC's options.
+        using var screen = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(40));
+        using var crop = Cv2.ImRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", "appraisal-frozen-pike-glow.png"));
+        using (var target = new Mat(screen, new Rect(1580, 737, crop.Width, crop.Height))) crop.CopyTo(target);
+        await Task.Run(() =>
+        {
+            using var vision = new AppraisalVision(3440, 1369, "Frozen Pike", "Frozen", r => new Mat(screen, r), default);
+            var result = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine(note);
+            Assert.Equal(new AppraisalResult(AppraisalReading.Other, "Shiny Sparkling Frozen Pike"), result);
+        });
+    }
+
     [Theory]
     [InlineData("Frozen Pike", true)]
     [InlineData("frozen pike", true)]
