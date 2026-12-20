@@ -162,7 +162,52 @@ internal sealed class AppraisalVision : IDisposable
     }
     private bool Driftwood => _item.Equals("Driftwood", StringComparison.OrdinalIgnoreCase);
 
+    // The player stands still while appraising, so the name billboard stays where it was first
+    // found. Remember it (and its pixels, to confirm the same item is still held) so later looks
+    // skip the slow full OCR, which can also miss a styled name under the NPC's dialogue.
+    private Rect? _rememberedName;
+    private Mat? _rememberedNamePixels;
+    private Rect? _rememberedKg;
+    private bool _rememberedCrop;
+
+    internal void Remember(Mat frame, Rect name, bool matchedCrop = false, Rect? kg = null)
+    {
+        _rememberedName = name;
+        if (kg != null) _rememberedKg = kg;
+        _rememberedCrop = matchedCrop;
+        _rememberedNamePixels?.Dispose();
+        using var crop = new Mat(frame, name);
+        _rememberedNamePixels = new Mat();
+        Cv2.CvtColor(crop, _rememberedNamePixels, ColorConversionCodes.BGR2GRAY);
+    }
+
+    // Finds the remembered name near where it was. Null when it is no longer there.
+    private Rect? RememberedName(Mat frame)
+    {
+        if (_rememberedName is not Rect name || _rememberedNamePixels == null) return null;
+        int margin = Math.Max(4, name.Height / 2);
+        var area = new Rect(name.X - margin, name.Y - margin, name.Width + 2 * margin, name.Height + 2 * margin)
+            & new Rect(0, 0, frame.Width, frame.Height);
+        if (area.Width < name.Width || area.Height < name.Height) return null;
+        using var region = new Mat(frame, area);
+        using var gray = new Mat();
+        Cv2.CvtColor(region, gray, ColorConversionCodes.BGR2GRAY);
+        using var scores = new Mat();
+        Cv2.MatchTemplate(gray, _rememberedNamePixels, scores, TemplateMatchModes.CCoeffNormed);
+        Cv2.MinMaxLoc(scores, out _, out double score, out _, out var at);
+        _notes.Add($"remembered name score {score:0.###}");
+        return score >= .5 ? new Rect(area.X + at.X, area.Y + at.Y, name.Width, name.Height) : null;
+    }
+
     internal AppraisalResult Held()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = ReadHeld();
+        _notes.Add($"Held() took {watch.ElapsedMilliseconds} ms");
+        return result;
+    }
+
+    private AppraisalResult ReadHeld()
     {
         var box = Clip(_width / 2 - H(.38), H(.48), H(.76), H(.30));
         using var frame = _capture(box);
@@ -177,10 +222,24 @@ internal sealed class AppraisalVision : IDisposable
             return new(AppraisalReading.Unreadable);
         }
         Rect? baseName = null, weightLine = null;
-        bool matchedCrop = Driftwood && (baseName = Match(frame, "held-driftwood")).HasValue;
-        if (Driftwood && !matchedCrop)
+        bool matchedCrop = false, remembered = false;
+        if (_rememberedName != null)
+        {
+            // A new modifier can resize the name; then look for it afresh below.
+            baseName = RememberedName(frame);
+            if (baseName != null)
+            {
+                _notes.Add("using remembered name position");
+                matchedCrop = _rememberedCrop;
+                remembered = true;
+            }
+            else _notes.Add("remembered name not seen; reading the whole box");
+        }
+        if (!remembered)
+            matchedCrop = Driftwood && (baseName = Match(frame, "held-driftwood")).HasValue;
+        if (!remembered && Driftwood && !matchedCrop)
             matchedCrop = (baseName = Match(frame, "held-driftwood-mutated")).HasValue;
-        if (!matchedCrop)
+        if (!remembered && !matchedCrop)
         {
             var lines = _reader.Read(frame, 1.5, _cancellation);
             Note("name ocr", lines);
@@ -199,6 +258,7 @@ internal sealed class AppraisalVision : IDisposable
         _notes.Add($"name at {name}");
         if (Math.Abs(box.X + name.X + name.Width / 2 - _width / 2) > name.Height * .65)
             return Fail($"\"{_item}\" was not centred");
+        if (!remembered) Remember(frame, name, matchedCrop);
 
         var above = new Rect(0, Math.Max(0, name.Top - H(.085)), frame.Width, Math.Min(name.Top, H(.085)));
         if (above.Height > 0)
@@ -227,7 +287,14 @@ internal sealed class AppraisalVision : IDisposable
             kg = new Rect(w.Right - kgWidth, w.Y, kgWidth, w.Height);
             _notes.Add($"Kg from the OCR weight line {w}");
         }
+        else if (remembered && _rememberedKg is Rect lastKg)
+        {
+            kg = lastKg;
+            _notes.Add($"using remembered Kg at {kg}");
+        }
         else return Fail("did not find the Kg weight under the name");
+        // Kg is in weightRegion coordinates; keep it to stand in when a later look misses it.
+        _rememberedKg = kg;
 
         double scale = kg.Width / (double)_templates["weight"].Width;
         // The Driftwood reference is a lower-half crop. OCR returns the full glyph height.
@@ -520,6 +587,13 @@ internal sealed class AppraisalVision : IDisposable
                     words.AddRange(line);
                 }
             }
+            // Speed: the plain and cream reads settle most looks. Run the slower clean-ups only
+            // when they read nothing, or something that looked close to the wanted mutation.
+            if (label == "cream" && !nearMiss && words.Count > 0)
+            {
+                _notes.Add("mutation: stopped after plain + cream");
+                break;
+            }
         }
         if (nearMiss)
         {
@@ -597,6 +671,7 @@ internal sealed class AppraisalVision : IDisposable
 
     public void Dispose()
     {
+        _rememberedNamePixels?.Dispose();
         _lastHeld?.Dispose();
         _lastChoice?.Dispose();
         foreach (var mat in _templates.Values.Concat(_scaled.Values)) mat.Dispose();

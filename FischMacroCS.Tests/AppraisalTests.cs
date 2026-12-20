@@ -33,6 +33,32 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
             var result = vision.Held();
             foreach (var note in vision.Notes) output.WriteLine(note);
             output.WriteLine($"RESULT: {result}");
+            // A second look, as after a roll: it uses the remembered name position when the first found it.
+            var again = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine("2nd: " + note);
+            output.WriteLine($"RESULT 2nd: {again}");
+        });
+    }
+
+    // Garret's 11:32 look after a paid roll: OCR missed the purple "Frozen Pike" under the NPC's
+    // options. The name's position, remembered from the look before paying, still reads the
+    // mutation line. The capture stays on this PC; the test runs where it is present.
+    [Fact]
+    public async Task ReadsAfterRollFromRememberedNamePosition()
+    {
+        string folder = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "FischAFKPro", "appraisal-debug", "20261220-113211");
+        if (!System.IO.File.Exists(System.IO.Path.Combine(folder, "held.png"))) return;
+        using var held = Cv2.ImRead(System.IO.Path.Combine(folder, "held.png"));
+        using var screen = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(40));
+        using (var target = new Mat(screen, new Rect(1200, 657, held.Width, held.Height))) held.CopyTo(target);
+        await Task.Run(() =>
+        {
+            using var vision = new AppraisalVision(3440, 1369, "Frozen Pike", "Frozen", r => new Mat(screen, r), default);
+            vision.Remember(held, new Rect(398, 141, 249, 36), kg: new Rect(529, 195, 18, 12));
+            var result = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine(note);
+            Assert.Equal(AppraisalReading.Other, result.Reading);
         });
     }
 
@@ -126,6 +152,7 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
     [InlineData("Shiny Sparkling Alpria", AppraisalReading.Other)]
     [InlineData("Shiny Poisone", AppraisalReading.Unreadable)]
     [InlineData("Alpha", AppraisalReading.Other)]
+    [InlineData("Shiny Sparklin 4'lpha", AppraisalReading.Other)]
     internal void RecognizesWholeMutation(string modifiers, AppraisalReading expected) =>
         Assert.Equal(expected, AppraisalWorkflow.Identify(modifiers, "Driftwood", "poisoned").Reading);
 
@@ -142,6 +169,11 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
             var result = vision.Held();
             foreach (var note in vision.Notes) output.WriteLine(note);
             Assert.Equal(new AppraisalResult(AppraisalReading.Other, "Shiny Sparkling Frozen Pike"), result);
+            // The next look reuses the name's position and reads the same.
+            var again = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine("2nd: " + note);
+            Assert.Contains("using remembered name position", vision.Notes);
+            Assert.Equal(result, again);
         });
     }
 
@@ -161,6 +193,11 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
             var result = vision.Held();
             foreach (var note in vision.Notes) output.WriteLine(note);
             Assert.Equal(new AppraisalResult(AppraisalReading.Other, "Shiny Sparkling Frozen Pike"), result);
+            // The next look reuses the name's position and reads the same.
+            var again = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine("2nd: " + note);
+            Assert.Contains("using remembered name position", vision.Notes);
+            Assert.Equal(result, again);
         });
     }
 
