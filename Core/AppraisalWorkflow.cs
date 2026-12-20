@@ -164,8 +164,10 @@ internal static class AppraisalWorkflow
             if (!ReadEquipped(recheck: true)) return Status("Equipped item changed or became unreadable.");
             if (current.Reading == AppraisalReading.Target) return Status($"Found {current.Name}.");
             // The fee changes from roll to roll; only the choice itself must still be open.
-            var latest = choice();
-            if (latest == null) return Status("The Appraiser's “Can you appraise it again?” choice closed.");
+            // One OCR pass can miss the line under the NPC's own text; give it a few looks.
+            AppraisalQuote? latest = null;
+            if (!Wait(() => (latest = choice()).HasValue))
+                return Status("The Appraiser's “Can you appraise it again?” choice closed.");
             long fee = latest.Value.Cost;
 
             cancellation.ThrowIfCancellationRequested();

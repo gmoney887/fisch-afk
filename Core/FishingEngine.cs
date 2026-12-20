@@ -777,8 +777,7 @@ public class FishingEngine : IDisposable
             CaptureRegion, _operationCancellation);
         string outcome = AppraisalWorkflow.Run(vision.Held, vision.Balance, vision.Choice, Click, Delay, _clock,
             _operationCancellation, limit, progress);
-        if (outcome.Contains("unreadable", StringComparison.OrdinalIgnoreCase) ||
-            outcome.Contains("Could not read the equipped", StringComparison.Ordinal))
+        if (!outcome.Contains("Found ", StringComparison.Ordinal) && !outcome.Contains("Roll limit reached", StringComparison.Ordinal))
         {
             string? saved = vision.SaveProblem(AppDataPaths.FilePath(Path.Combine("appraisal-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss"))));
             if (vision.LastProblem.Length > 0) outcome += $" Last look: {vision.LastProblem}.";

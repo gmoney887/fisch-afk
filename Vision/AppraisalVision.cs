@@ -124,23 +124,39 @@ internal sealed class AppraisalVision : IDisposable
         fixedPosition.GetArray(out byte[] pixels);
         return new AppraisalBalance(fixedPosition.Width, pixels, inkCount);
     }
+    private Mat? _lastChoice;
+    private readonly List<string> _choiceNotes = new();
+
     internal AppraisalQuote? Choice()
     {
-        var box = Clip(_width / 2 - H(.04), H(.425), H(.98), H(.11));
+        var box = Clip(_width / 2 - H(.06), H(.40), H(1.0), H(.16));
         using var frame = _capture(box);
-        foreach (var line in _reader.Read(frame, Math.Clamp(1800.0 / _height, 1, 3), _cancellation))
+        _lastChoice?.Dispose();
+        _lastChoice = frame.Clone();
+        _choiceNotes.Clear();
+        _choiceNotes.Add($"choice box {box}");
+        var lines = _reader.Read(frame, Math.Clamp(1800.0 / _height, 1, 3), _cancellation);
+        foreach (var line in lines)
         {
             string text = string.Join(" ", line.Select(w => w.Text));
-            if (!text.Contains("Can you app", StringComparison.OrdinalIgnoreCase) ||
-                !text.Contains("it again", StringComparison.OrdinalIgnoreCase) || Amount(text) is not long cost || cost <= 0)
+            _choiceNotes.Add("choice ocr: " + string.Join(" | ", line.Select(w => $"{w.Text}@{w.Bounds}")));
+            // The NPC's previous sentence can sit behind this option, so match loosely:
+            // the line that says "apprais..." and "again", not "How does 'appraising' work?".
+            string flat = text.ToLowerInvariant();
+            if (!flat.Contains("apprais") || !(flat.Contains("again") || flat.Contains("agai") || flat.Contains("gain")) ||
+                flat.Contains("work") || flat.Contains("how"))
                 continue;
-            var word = line.FirstOrDefault(w => w.Text.Equals("you", StringComparison.OrdinalIgnoreCase));
+            long cost = Amount(text) ?? 0;
+            var word = line.FirstOrDefault(w => w.Text.Contains("apprais", StringComparison.OrdinalIgnoreCase))
+                ?? line.FirstOrDefault(w => w.Text.Equals("you", StringComparison.OrdinalIgnoreCase));
             Rect? phrase = word?.Bounds ?? Match(frame, "again") ?? Match(frame, "again-large");
             if (phrase is not Rect r) continue;
             using var glyph = new Mat(frame, r);
             var snap = new VisionProcessor().DynamicUISnapWithStatus(glyph, r.Width / 2, r.Height / 2,
                 VisionProcessor.UIColorType.WhiteText, r.Height);
-            if (snap.Found) return new AppraisalQuote(new Point(box.X + r.X + snap.Pt.X, box.Y + r.Y + snap.Pt.Y), cost);
+            var point = snap.Found ? new Point(r.X + snap.Pt.X, r.Y + snap.Pt.Y) : new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+            _choiceNotes.Add($"choice at {point}, cost {cost}");
+            return new AppraisalQuote(new Point(box.X + point.X, box.Y + point.Y), cost);
         }
         return null;
     }
@@ -571,8 +587,9 @@ internal sealed class AppraisalVision : IDisposable
         {
             Directory.CreateDirectory(folder);
             Cv2.ImWrite(Path.Combine(folder, "held.png"), _lastHeld);
+            if (_lastChoice != null) Cv2.ImWrite(Path.Combine(folder, "choice.png"), _lastChoice);
             using (var whole = _capture(Clip(0, 0, _width, _height))) Cv2.ImWrite(Path.Combine(folder, "window.png"), whole);
-            File.WriteAllLines(Path.Combine(folder, "notes.txt"), _notes.Prepend($"item \"{_item}\", mutation \"{_mutation}\""));
+            File.WriteAllLines(Path.Combine(folder, "notes.txt"), _notes.Concat(_choiceNotes).Prepend($"item \"{_item}\", mutation \"{_mutation}\""));
             return folder;
         }
         catch (Exception) { return null; }
@@ -581,6 +598,7 @@ internal sealed class AppraisalVision : IDisposable
     public void Dispose()
     {
         _lastHeld?.Dispose();
+        _lastChoice?.Dispose();
         foreach (var mat in _templates.Values.Concat(_scaled.Values)) mat.Dispose();
     }
 }
