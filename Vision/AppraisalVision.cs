@@ -19,6 +19,7 @@ internal sealed class AppraisalVision : IDisposable
     private readonly List<string> _notes = new();
     private Mat? _lastHeld;
     internal string LastProblem { get; private set; } = "";
+    internal IReadOnlyList<string> Notes => _notes;
 
     internal AppraisalVision(int width, int height, string item, string mutation, Func<Rect, Mat> capture, CancellationToken cancellation)
     {
@@ -163,22 +164,14 @@ internal sealed class AppraisalVision : IDisposable
         if (!matchedCrop)
         {
             var lines = _reader.Read(frame, 1.5, _cancellation);
-            foreach (var line in lines)
-                _notes.Add("name ocr: " + string.Join(" | ", line.Select(w => $"{w.Text}@{w.Bounds}")));
-            foreach (var row in lines.Concat(Rows(lines)))
+            Note("name ocr", lines);
+            baseName = FindName(lines, box, 0, 0);
+            // Styled names (purple on a glow, for example) can be invisible to Windows OCR even
+            // when the small white Kg line under them reads fine. Find the name from that line.
+            if (baseName == null && WeightLine(lines, box) is Rect weight)
             {
-                if (!AppraisalWorkflow.NameMatches(string.Join(" ", row.Select(w => w.Text)), _item)) continue;
-                var bounds = row[0].Bounds;
-                foreach (var word in row.Skip(1)) bounds |= word.Bounds;
-                // The [AFK] tag's brackets stand taller than the name. Size the name by its own words.
-                var clear = row.Where(w => !w.Text.Contains("AFK", StringComparison.OrdinalIgnoreCase)).ToArray();
-                if (clear.Length > 0 && clear.Length < row.Length)
-                {
-                    int top = clear.Min(w => w.Bounds.Top), bottom = clear.Max(w => w.Bounds.Bottom);
-                    bounds = new Rect(bounds.X, top, bounds.Width, bottom - top);
-                }
-                if (Math.Abs(box.X + bounds.X + bounds.Width / 2 - _width / 2) <= bounds.Height * .5)
-                    baseName = bounds;
+                _notes.Add($"weight line at {weight}");
+                baseName = NameAbove(frame, box, weight);
             }
         }
         if (baseName is not Rect name)
@@ -235,6 +228,132 @@ internal sealed class AppraisalVision : IDisposable
         return Fail("the name is larger than expected for its weight line");
     }
 
+    private void Note(string label, IEnumerable<AppraisalTextReader.Word[]> lines)
+    {
+        foreach (var line in lines)
+            _notes.Add(label + ": " + string.Join(" | ", line.Select(w => $"{w.Text}@{w.Bounds}")));
+    }
+
+    // Finds the item's name among OCR lines read from a region at (dx, dy) inside the held box.
+    private Rect? FindName(AppraisalTextReader.Word[][] lines, Rect box, int dx, int dy)
+    {
+        Rect? found = null;
+        foreach (var row in lines.Concat(Rows(lines)))
+        {
+            if (!AppraisalWorkflow.NameMatches(string.Join(" ", row.Select(w => w.Text)), _item)) continue;
+            var bounds = row[0].Bounds;
+            foreach (var word in row.Skip(1)) bounds |= word.Bounds;
+            // The [AFK] tag's brackets stand taller than the name. Size the name by its own words.
+            var clear = row.Where(w => !w.Text.Contains("AFK", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (clear.Length > 0 && clear.Length < row.Length)
+            {
+                int top = clear.Min(w => w.Bounds.Top), bottom = clear.Max(w => w.Bounds.Bottom);
+                bounds = new Rect(bounds.X, top, bounds.Width, bottom - top);
+            }
+            bounds = new Rect(bounds.X + dx, bounds.Y + dy, bounds.Width, bounds.Height);
+            if (Math.Abs(box.X + bounds.X + bounds.Width / 2 - _width / 2) <= bounds.Height * .5)
+                found = bounds;
+        }
+        return found;
+    }
+
+    private static readonly Regex WeightText = new(@"^\d[\d.,:;'ilIoO]*\s*K\s*[gq9]$", RegexOptions.IgnoreCase);
+
+    // The held item's "21.2Kg" line: OCR text ending in Kg, centred on the screen.
+    private Rect? WeightLine(AppraisalTextReader.Word[][] lines, Rect box)
+    {
+        Rect? best = null;
+        foreach (var line in lines)
+            foreach (var word in line)
+            {
+                var b = word.Bounds;
+                if (!WeightText.IsMatch(word.Text) || Math.Abs(box.X + b.X + b.Width / 2 - _width / 2) > Math.Max(b.Height, b.Width / 2))
+                    continue;
+                if (best is not Rect r || b.Bottom > r.Bottom) best = b;
+            }
+        return best;
+    }
+
+    // Reads the band just above the weight line with the glow and colour removed several ways,
+    // and returns the item's name if one of them shows it.
+    private Rect? NameAbove(Mat frame, Rect box, Rect weight)
+    {
+        int bandHeight = Math.Max(weight.Height * 4, 12);
+        int bandWidth = Math.Min(frame.Width, Math.Max(weight.Width * 8, H(.2)));
+        var band = new Rect(weight.X + weight.Width / 2 - bandWidth / 2, weight.Top - bandHeight, bandWidth, bandHeight)
+            & new Rect(0, 0, frame.Width, frame.Height);
+        if (band.Width < 8 || band.Height < 8) return null;
+        using var region = new Mat(frame, band);
+        double scale = Math.Clamp(60.0 / weight.Height, 1.5, 4);
+        foreach (var (label, variant) in NameVariants(region))
+        {
+            using (variant)
+            {
+                var lines = _reader.Read(variant, scale, _cancellation);
+                Note("name " + label, lines);
+                if (FindName(lines, box, band.X, band.Y) is Rect name) return name;
+            }
+        }
+        return null;
+    }
+
+    // Black text on white, from the name's coloured fill, its light outline, or its dark edge.
+    internal static IEnumerable<(string, Mat)> NameVariants(Mat region)
+    {
+        using var hsv = new Mat();
+        Cv2.CvtColor(region, hsv, ColorConversionCodes.BGR2HSV);
+        using var gray = new Mat();
+        Cv2.CvtColor(region, gray, ColorConversionCodes.BGR2GRAY);
+
+        Mat Ink(Mat mask)
+        {
+            using var cleaned = new Mat();
+            Cv2.MorphologyEx(mask, cleaned, MorphTypes.Open, Cv2.GetStructuringElement(MorphShapes.Rect, new Size(2, 2)));
+            Cv2.BitwiseNot(cleaned, cleaned);
+            var bgr = new Mat();
+            Cv2.CvtColor(cleaned, bgr, ColorConversionCodes.GRAY2BGR);
+            return bgr;
+        }
+
+        // The fill's own hue: the commonest saturated hue in the middle of the band, which the
+        // glow behind the name (another hue, or near-white) does not share.
+        using var saturated = new Mat();
+        Cv2.InRange(hsv, new Scalar(0, 90, 70), new Scalar(180, 255, 255), saturated);
+        var hist = new int[180];
+        hsv.GetArray(out Vec3b[] pixels);
+        saturated.GetArray(out byte[] mask);
+        for (int i = 0; i < pixels.Length; i++)
+            if (mask[i] != 0) hist[pixels[i].Item0]++;
+        int peak = Array.IndexOf(hist, hist.Max());
+        if (hist[peak] > 0)
+        {
+            using var fill = new Mat();
+            using var wrapped = new Mat();
+            Cv2.InRange(hsv, new Scalar(Math.Max(0, peak - 12), 70, 50), new Scalar(Math.Min(179, peak + 12), 255, 255), fill);
+            if (peak - 12 < 0) { Cv2.InRange(hsv, new Scalar(180 + peak - 12, 70, 50), new Scalar(180, 255, 255), wrapped); Cv2.BitwiseOr(fill, wrapped, fill); }
+            if (peak + 12 > 179) { Cv2.InRange(hsv, new Scalar(0, 70, 50), new Scalar(peak + 12 - 180, 255, 255), wrapped); Cv2.BitwiseOr(fill, wrapped, fill); }
+            yield return ("fill", Ink(fill));
+        }
+        using (var any = new Mat())
+        {
+            Cv2.InRange(hsv, new Scalar(0, 90, 50), new Scalar(180, 255, 255), any);
+            yield return ("saturated", Ink(any));
+        }
+        using (var dark = new Mat())
+        {
+            Cv2.Threshold(gray, dark, 0, 255, ThresholdTypes.BinaryInv | ThresholdTypes.Otsu);
+            yield return ("dark", Ink(dark));
+        }
+        using (var light = new Mat())
+        {
+            Cv2.Threshold(gray, light, 0, 255, ThresholdTypes.Binary | ThresholdTypes.Otsu);
+            yield return ("light", Ink(light));
+        }
+        var inverted = new Mat();
+        Cv2.BitwiseNot(region, inverted);
+        yield return ("inverted", inverted);
+    }
+
     // OCR can return one billboard line as several lines when a tag splits it. Rejoin words
     // that share a row, left to right.
     internal static List<AppraisalTextReader.Word[]> Rows(IEnumerable<AppraisalTextReader.Word[]> lines)
@@ -260,7 +379,7 @@ internal sealed class AppraisalVision : IDisposable
     {
         foreach (var line in _reader.Read(strip, Math.Clamp(2 / scale, 1, 3), _cancellation))
         {
-            _notes.Add("mutation ocr: " + string.Join(" | ", line.Select(w => $"{w.Text}@{w.Bounds}")));
+            Note("mutation ocr", new[] { line });
             var center = (line[0].Bounds.Left + line[^1].Bounds.Right) / 2;
             if (Math.Abs(center - strip.Width / 2) > 9 * scale) continue;
             var reading = AppraisalWorkflow.Identify(string.Join(" ", line.Select(w => w.Text)), _item, _mutation);

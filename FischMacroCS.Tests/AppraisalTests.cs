@@ -4,8 +4,27 @@ using OpenCvSharp;
 
 namespace FischMacroCS.Tests;
 
-public class AppraisalTests
+public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    // Replays a saved appraisal-debug window.png: set APPRAISAL_PROBE to its folder, plus
+    // APPRAISAL_PROBE_ITEM and APPRAISAL_PROBE_MUTATION. Does nothing otherwise.
+    [Fact]
+    public async Task ProbeSavedAppraisal()
+    {
+        string? folder = Environment.GetEnvironmentVariable("APPRAISAL_PROBE");
+        if (string.IsNullOrEmpty(folder)) return;
+        using var window = Cv2.ImRead(System.IO.Path.Combine(folder, "window.png"));
+        await Task.Run(() =>
+        {
+            using var vision = new AppraisalVision(window.Width, window.Height,
+                Environment.GetEnvironmentVariable("APPRAISAL_PROBE_ITEM") ?? "",
+                Environment.GetEnvironmentVariable("APPRAISAL_PROBE_MUTATION") ?? "", r => new Mat(window, r), default);
+            var result = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine(note);
+            output.WriteLine($"RESULT: {result}");
+        });
+    }
+
     private sealed class Clock : IClock
     {
         public long Timestamp { get; private set; }
