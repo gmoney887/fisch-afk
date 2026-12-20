@@ -34,7 +34,6 @@ internal static class AppraisalWorkflow
         // Glowing billboard text comes back with a dropped or swapped letter ("Spar•kbn.g").
         // A word close to one known modifier counts as that modifier, unless it is anywhere
         // near the wanted mutation: then nothing is concluded and no roll is paid for.
-        string want = Letters(mutation);
         var named = new List<string>();
         foreach (string word in words)
         {
@@ -42,7 +41,7 @@ internal static class AppraisalWorkflow
             if (letters.Length == 0) continue;
             string? exact = Modifiers.FirstOrDefault(m => m.Equals(letters, StringComparison.OrdinalIgnoreCase));
             if (exact != null && letters == Letters(word.Trim('.', ',', '"', '\'', '[', ']'))) { named.Add(exact); continue; }
-            if (want.Length > 0 && Distance(letters, want) <= want.Length / 3 + 1) return new(AppraisalReading.Unreadable);
+            if (NearMutation(word, mutation)) return new(AppraisalReading.Unreadable);
             var close = Modifiers.Select(m => (m, d: Distance(letters, m.ToLowerInvariant())))
                 .Where(c => c.d <= c.m.Length / 4).OrderBy(c => c.d).ToArray();
             if (close.Length == 0 || (close.Length > 1 && close[1].d == close[0].d)) return new(AppraisalReading.Unreadable);
@@ -51,6 +50,12 @@ internal static class AppraisalWorkflow
         // Stray marks alone ("1.", "•") are no reading of the line.
         if (words.Length > 0 && named.Count == 0) return new(AppraisalReading.Unreadable);
         return new(AppraisalReading.Other, string.Join(" ", named.Append(item)));
+    }
+
+    internal static bool NearMutation(string word, string mutation)
+    {
+        string letters = Letters(word), want = Letters(mutation);
+        return letters.Length > 0 && want.Length > 0 && Distance(letters, want) <= want.Length / 3 + 1;
     }
 
     private static string Letters(string text) => new(text.Where(char.IsLetter).Select(char.ToLowerInvariant).ToArray());
