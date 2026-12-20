@@ -330,6 +330,34 @@ internal sealed class AppraisalVision : IDisposable
             return bgr;
         }
 
+        // Pale tinted fill (cream, light blue) inside a dark outline, away from the strongly
+        // saturated glow: keep letter-sized pieces only, so glow patches and the dark
+        // outline drop out.
+        using (var tint = new Mat())
+        using (var dark = new Mat())
+        {
+            Cv2.InRange(hsv, new Scalar(0, 20, 140), new Scalar(180, 200, 255), tint);
+            Cv2.InRange(hsv, new Scalar(0, 0, 0), new Scalar(180, 255, 80), dark);
+            Cv2.BitwiseNot(dark, dark);
+            Cv2.BitwiseAnd(tint, dark, tint);
+            using var labels = new Mat();
+            using var stats = new Mat();
+            using var centroids = new Mat();
+            int count = Cv2.ConnectedComponentsWithStats(tint, labels, stats, centroids);
+            var letters = new Mat(tint.Size(), MatType.CV_8UC1, Scalar.All(255));
+            for (int i = 1; i < count; i++)
+            {
+                int w = stats.At<int>(i, (int)ConnectedComponentsTypes.Width), h = stats.At<int>(i, (int)ConnectedComponentsTypes.Height);
+                if (stats.At<int>(i, (int)ConnectedComponentsTypes.Area) < 2 || h > region.Height * .75 || w > region.Height * 1.4) continue;
+                using var piece = new Mat();
+                Cv2.Compare(labels, i, piece, CmpTypes.EQ);
+                letters.SetTo(Scalar.All(0), piece);
+            }
+            var bgr = new Mat();
+            Cv2.CvtColor(letters, bgr, ColorConversionCodes.GRAY2BGR);
+            letters.Dispose();
+            yield return ("tinted", bgr);
+        }
         // White fill inside a coloured outline: bright and unsaturated, unlike a yellow glow.
         using (var white = new Mat())
         {
@@ -413,7 +441,7 @@ internal sealed class AppraisalVision : IDisposable
                 int pad = Math.Max(4, strip.Height / 2);
                 if (label == "plain") Cv2.CopyMakeBorder(image, padded, pad, pad, pad, pad, BorderTypes.Replicate);
                 else Cv2.CopyMakeBorder(image, padded, pad, pad, pad, pad, BorderTypes.Constant, Scalar.All(255));
-                foreach (var line in _reader.Read(padded, Math.Clamp(2 / scale, 1, 3), _cancellation))
+                foreach (var line in _reader.Read(padded, Math.Clamp(2.5 / scale, 2, 4), _cancellation))
                 {
                     Note("mutation " + label, new[] { line });
                     var center = (line[0].Bounds.Left + line[^1].Bounds.Right) / 2 - pad;
