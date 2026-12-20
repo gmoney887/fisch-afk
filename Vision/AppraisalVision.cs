@@ -406,11 +406,17 @@ internal sealed class AppraisalVision : IDisposable
         foreach (var (label, image) in NameVariants(strip).Prepend(("plain", plain)))
         {
             using (image)
+            using (var padded = new Mat())
             {
-                foreach (var line in _reader.Read(image, Math.Clamp(2 / scale, 1, 3), _cancellation))
+                // Windows OCR returns nothing for a line that fills its image edge to edge.
+                // Give the strip a margin; the binarised variants are black on white.
+                int pad = Math.Max(4, strip.Height / 2);
+                if (label == "plain") Cv2.CopyMakeBorder(image, padded, pad, pad, pad, pad, BorderTypes.Replicate);
+                else Cv2.CopyMakeBorder(image, padded, pad, pad, pad, pad, BorderTypes.Constant, Scalar.All(255));
+                foreach (var line in _reader.Read(padded, Math.Clamp(2 / scale, 1, 3), _cancellation))
                 {
                     Note("mutation " + label, new[] { line });
-                    var center = (line[0].Bounds.Left + line[^1].Bounds.Right) / 2;
+                    var center = (line[0].Bounds.Left + line[^1].Bounds.Right) / 2 - pad;
                     if (Math.Abs(center - strip.Width / 2) > 9 * scale) continue;
                     var reading = AppraisalWorkflow.Identify(string.Join(" ", line.Select(w => w.Text)), _item, _mutation);
                     if (reading.Reading == AppraisalReading.Target) return reading;
