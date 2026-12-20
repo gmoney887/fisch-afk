@@ -69,7 +69,7 @@ internal static class AppraisalWorkflow
 
     private static string Letters(string text) => new(text.Where(char.IsLetter).Select(char.ToLowerInvariant).ToArray());
 
-    private static int Distance(string a, string b)
+    internal static int Distance(string a, string b)
     {
         var row = Enumerable.Range(0, b.Length + 1).ToArray();
         for (int i = 1; i <= a.Length; i++)
@@ -90,13 +90,17 @@ internal static class AppraisalWorkflow
     // name can come back from OCR as "Froz[AFK]Pike" or split around the tag. Accept a
     // reading made of the item's own start and end with only the tag (and its brackets)
     // in between. A bare suffix such as "Pike" for "Frozen Pike" is never accepted.
-    internal static bool NameMatches(string reading, string item)
+    internal static bool NameMatches(string reading, string item, bool loose = false)
     {
         static string Letters(string text) => new(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
         string want = Letters(item);
         if (want.Length == 0) return false;
         string raw = Letters(reading);
         if (raw == want) return true;
+        // Read from a cleaned band right above the Kg line, a styled name can lose a letter or
+        // two ("Frozeh Pike", "IFrozen PikÄ"). There, accept about one slip per eight letters.
+        if (loose && want.Length >= 6 && Distance(raw, want) <= Math.Max(1, want.Length / 8 + 1) - (want.Length < 8 ? 1 : 0))
+            return true;
         int tag = raw.IndexOf("afk", StringComparison.Ordinal);
         if (tag < 0 || want.Contains("afk", StringComparison.Ordinal)) return false;
         string seen = raw.Remove(tag, 3);
