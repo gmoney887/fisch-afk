@@ -123,6 +123,7 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
     [InlineData("Shiny Sparldi:jg", AppraisalReading.Other)]
     [InlineData("Shiny Poisxdi:jg", AppraisalReading.Unreadable)]
     [InlineData("Shiny Spa", AppraisalReading.Unreadable)]
+    [InlineData("Alpha", AppraisalReading.Other)]
     internal void RecognizesWholeMutation(string modifiers, AppraisalReading expected) =>
         Assert.Equal(expected, AppraisalWorkflow.Identify(modifiers, "Driftwood", "poisoned").Reading);
 

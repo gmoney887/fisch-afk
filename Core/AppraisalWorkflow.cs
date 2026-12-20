@@ -23,7 +23,9 @@ internal static class AppraisalWorkflow
     // Only positively identified modifiers are evidence that another paid roll is appropriate.
     internal static readonly string[] Modifiers = ("Big Giant Shiny Sparkling Mourned Shrouded Crimson Fallen Mythical Abyssal Spirit " +
         "Greedy Boreal Vined Fossilized Scorched Hexed Midas Lunar Electric Glossy Silver Coral Mosaic Frozen Darkened Translucent " +
-        "Negative Amber Albino Poisoned Decayed Bioluminescent Entrenched Gusty Honey Petrified").Split(' ');
+        "Negative Amber Albino Poisoned Decayed Bioluminescent Entrenched Gusty Honey Petrified " +
+        // Seen from the Appraiser in game, though the wiki's table leaves it out.
+        "Alpha").Split(' ');
 
     internal static AppraisalResult Identify(string modifiers, string item, string mutation)
     {
