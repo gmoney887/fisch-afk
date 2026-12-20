@@ -50,7 +50,7 @@ internal sealed class AppraisalVision : IDisposable
         return result;
     }
 
-    private Rect? Match(Mat region, string name)
+    private Rect? Match(Mat region, string name, bool everyWidth = false)
     {
         using var mask = Mask(region, name);
         var source = _templates[name];
@@ -61,6 +61,9 @@ internal sealed class AppraisalVision : IDisposable
         int referenceHeight = name is "again-large" or "held-driftwood-mutated" or "poisoned" ? 1369 : 600;
         foreach (double factor in new[] { 1.0, .98, 1.02, .95, 1.05, .90, 1.10, .85, 1.15, .80, 1.20, .75, 1.25 })
             widths.Add((int)Math.Round(source.Width * _height / referenceHeight * factor));
+        // The Kg line is a world billboard: it shrinks as the camera pulls back.
+        if (everyWidth)
+            for (int w = 8; w <= source.Width * _height / referenceHeight * 1.25; w++) widths.Add(w);
         Rect? best = null;
         double bestScore = .73;
         foreach (int w in widths.Distinct())
@@ -157,7 +160,7 @@ internal sealed class AppraisalVision : IDisposable
             _notes.Add("FAIL: " + why);
             return new(AppraisalReading.Unreadable);
         }
-        Rect? baseName = null;
+        Rect? baseName = null, weightLine = null;
         bool matchedCrop = Driftwood && (baseName = Match(frame, "held-driftwood")).HasValue;
         if (Driftwood && !matchedCrop)
             matchedCrop = (baseName = Match(frame, "held-driftwood-mutated")).HasValue;
@@ -168,7 +171,8 @@ internal sealed class AppraisalVision : IDisposable
             baseName = FindName(lines, box, 0, 0);
             // Styled names (purple on a glow, for example) can be invisible to Windows OCR even
             // when the small white Kg line under them reads fine. Find the name from that line.
-            if (baseName == null && WeightLine(lines, box) is Rect weight)
+            weightLine = WeightLine(lines, box);
+            if (baseName == null && weightLine is Rect weight)
             {
                 _notes.Add($"weight line at {weight}");
                 baseName = NameAbove(frame, box, weight);
@@ -196,7 +200,18 @@ internal sealed class AppraisalVision : IDisposable
             & new Rect(0, 0, frame.Width, frame.Height);
         if (weightBox.Height < 4 || weightBox.Width < 4) return Fail("no room for the weight under the name");
         using var weightRegion = new Mat(frame, weightBox);
-        if (Match(weightRegion, "weight") is not Rect kg) return Fail("did not find the Kg weight under the name");
+        Rect kg;
+        if ((Match(weightRegion, "weight") ?? Match(weightRegion, "weight", everyWidth: true)) is Rect matched) kg = matched;
+        else if (weightLine is Rect w && w.Top >= name.Bottom - 2 && w.Top - name.Bottom < name.Height * 2 &&
+                 Math.Abs(w.X + w.Width / 2 - (name.X + name.Width / 2)) < name.Height)
+        {
+            // OCR read the Kg line even though the template did not match it. "Kg" is about
+            // as wide as the line is tall, like the template.
+            int kgWidth = (int)Math.Round(w.Height * _templates["weight"].Width / (double)_templates["weight"].Height);
+            kg = new Rect(w.Right - kgWidth, w.Y, kgWidth, w.Height);
+            _notes.Add($"Kg from the OCR weight line {w}");
+        }
+        else return Fail("did not find the Kg weight under the name");
 
         double scale = kg.Width / (double)_templates["weight"].Width;
         // The Driftwood reference is a lower-half crop. OCR returns the full glyph height.
@@ -383,16 +398,29 @@ internal sealed class AppraisalVision : IDisposable
 
     private AppraisalResult ReadModifier(Mat strip, double scale)
     {
-        foreach (var line in _reader.Read(strip, Math.Clamp(2 / scale, 1, 3), _cancellation))
+        // Glowing or coloured mutation text can drop words in a plain read. Read the strip
+        // clean several ways; any sighting of the wanted mutation wins, otherwise keep the
+        // fullest list of known modifiers.
+        AppraisalResult best = new(AppraisalReading.Unreadable);
+        var plain = strip.Clone();
+        foreach (var (label, image) in NameVariants(strip).Prepend(("plain", plain)))
         {
-            Note("mutation ocr", new[] { line });
-            var center = (line[0].Bounds.Left + line[^1].Bounds.Right) / 2;
-            if (Math.Abs(center - strip.Width / 2) > 9 * scale) continue;
-            var reading = AppraisalWorkflow.Identify(string.Join(" ", line.Select(w => w.Text)), _item, _mutation);
-            if (reading.Reading is AppraisalReading.Target or AppraisalReading.Other)
-                return reading;
+            using (image)
+            {
+                foreach (var line in _reader.Read(image, Math.Clamp(2 / scale, 1, 3), _cancellation))
+                {
+                    Note("mutation " + label, new[] { line });
+                    var center = (line[0].Bounds.Left + line[^1].Bounds.Right) / 2;
+                    if (Math.Abs(center - strip.Width / 2) > 9 * scale) continue;
+                    var reading = AppraisalWorkflow.Identify(string.Join(" ", line.Select(w => w.Text)), _item, _mutation);
+                    if (reading.Reading == AppraisalReading.Target) return reading;
+                    if (reading.Reading == AppraisalReading.Other &&
+                        (best.Reading != AppraisalReading.Other || reading.Name.Length > best.Name.Length))
+                        best = reading;
+                }
+            }
         }
-        return new(AppraisalReading.Unreadable);
+        return best;
     }
     // Saves the last unreadable held-item look (and the whole window) on this PC only, so a
     // failed run can be diagnosed. Returns the folder, or null when there is nothing to save.
