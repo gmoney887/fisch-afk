@@ -28,12 +28,48 @@ internal static class AppraisalWorkflow
     internal static AppraisalResult Identify(string modifiers, string item, string mutation)
     {
         string[] words = modifiers.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        string name = string.Join(" ", words.Append(item));
         string padded = " " + string.Join(" ", words) + " ";
         if (padded.Contains(" " + mutation + " ", StringComparison.OrdinalIgnoreCase))
-            return new(AppraisalReading.Target, name);
-        return words.All(w => Modifiers.Contains(w, StringComparer.OrdinalIgnoreCase))
-            ? new(AppraisalReading.Other, name) : new(AppraisalReading.Unreadable);
+            return new(AppraisalReading.Target, string.Join(" ", words.Append(item)));
+        // Glowing billboard text comes back with a dropped or swapped letter ("Spar•kbn.g").
+        // A word close to one known modifier counts as that modifier, unless it is anywhere
+        // near the wanted mutation: then nothing is concluded and no roll is paid for.
+        string want = Letters(mutation);
+        var named = new List<string>();
+        foreach (string word in words)
+        {
+            string letters = Letters(word);
+            if (letters.Length == 0) continue;
+            string? exact = Modifiers.FirstOrDefault(m => m.Equals(letters, StringComparison.OrdinalIgnoreCase));
+            if (exact != null && letters == Letters(word.Trim('.', ',', '"', '\'', '[', ']'))) { named.Add(exact); continue; }
+            if (want.Length > 0 && Distance(letters, want) <= want.Length / 3 + 1) return new(AppraisalReading.Unreadable);
+            var close = Modifiers.Select(m => (m, d: Distance(letters, m.ToLowerInvariant())))
+                .Where(c => c.d <= c.m.Length / 4).OrderBy(c => c.d).ToArray();
+            if (close.Length == 0 || (close.Length > 1 && close[1].d == close[0].d)) return new(AppraisalReading.Unreadable);
+            named.Add(close[0].m);
+        }
+        // Stray marks alone ("1.", "•") are no reading of the line.
+        if (words.Length > 0 && named.Count == 0) return new(AppraisalReading.Unreadable);
+        return new(AppraisalReading.Other, string.Join(" ", named.Append(item)));
+    }
+
+    private static string Letters(string text) => new(text.Where(char.IsLetter).Select(char.ToLowerInvariant).ToArray());
+
+    private static int Distance(string a, string b)
+    {
+        var row = Enumerable.Range(0, b.Length + 1).ToArray();
+        for (int i = 1; i <= a.Length; i++)
+        {
+            int diagonal = row[0];
+            row[0] = i;
+            for (int j = 1; j <= b.Length; j++)
+            {
+                int above = row[j];
+                row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), diagonal + (a[i - 1] == b[j - 1] ? 0 : 1));
+                diagonal = above;
+            }
+        }
+        return row[b.Length];
     }
 
     // Fisch draws the player's own "[AFK]" status tag over the held item's name, so the
