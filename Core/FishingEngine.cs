@@ -775,8 +775,16 @@ public class FishingEngine : IDisposable
         }
         using var vision = new AppraisalVision(_activeGeometry.Width, _activeGeometry.Height, item, mutation,
             CaptureRegion, _operationCancellation);
-        return AppraisalWorkflow.Run(vision.Held, vision.Balance, vision.Choice, Click, Delay, _clock,
+        string outcome = AppraisalWorkflow.Run(vision.Held, vision.Balance, vision.Choice, Click, Delay, _clock,
             _operationCancellation, limit, progress);
+        if (outcome.Contains("unreadable", StringComparison.OrdinalIgnoreCase) ||
+            outcome.Contains("Could not read the equipped", StringComparison.Ordinal))
+        {
+            string? saved = vision.SaveProblem(AppDataPaths.FilePath(Path.Combine("appraisal-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss"))));
+            if (vision.LastProblem.Length > 0) outcome += $" Last look: {vision.LastProblem}.";
+            if (saved != null) outcome += $" Saved what it saw to {saved}.";
+        }
+        return outcome;
     }
 
     public bool ExecuteAquariumClaim(bool recordReplication = true, CancellationToken ct = default)

@@ -15,6 +15,10 @@ internal sealed class AppraisalVision : IDisposable
     private readonly Dictionary<string, Mat> _templates = new();
     private readonly Dictionary<(string, int), Mat> _scaled = new();
     private readonly Dictionary<string, int> _lastWidth = new();
+    // What the last unreadable look at the held item saw, kept for the failure report.
+    private readonly List<string> _notes = new();
+    private Mat? _lastHeld;
+    internal string LastProblem { get; private set; } = "";
 
     internal AppraisalVision(int width, int height, string item, string mutation, Func<Rect, Mat> capture, CancellationToken cancellation)
     {
@@ -142,6 +146,16 @@ internal sealed class AppraisalVision : IDisposable
     {
         var box = Clip(_width / 2 - H(.38), H(.48), H(.76), H(.30));
         using var frame = _capture(box);
+        _notes.Clear();
+        _notes.Add($"window {_width}x{_height}, held box {box}");
+        _lastHeld?.Dispose();
+        _lastHeld = frame.Clone();
+        AppraisalResult Fail(string why)
+        {
+            LastProblem = why;
+            _notes.Add("FAIL: " + why);
+            return new(AppraisalReading.Unreadable);
+        }
         Rect? baseName = null;
         bool matchedCrop = Driftwood && (baseName = Match(frame, "held-driftwood")).HasValue;
         if (Driftwood && !matchedCrop)
@@ -149,6 +163,8 @@ internal sealed class AppraisalVision : IDisposable
         if (!matchedCrop)
         {
             var lines = _reader.Read(frame, 1.5, _cancellation);
+            foreach (var line in lines)
+                _notes.Add("name ocr: " + string.Join(" | ", line.Select(w => $"{w.Text}@{w.Bounds}")));
             foreach (var row in lines.Concat(Rows(lines)))
             {
                 if (!AppraisalWorkflow.NameMatches(string.Join(" ", row.Select(w => w.Text)), _item)) continue;
@@ -165,8 +181,11 @@ internal sealed class AppraisalVision : IDisposable
                     baseName = bounds;
             }
         }
-        if (baseName is not Rect name || Math.Abs(box.X + name.X + name.Width / 2 - _width / 2) > name.Height * .65)
-            return new(AppraisalReading.Unreadable);
+        if (baseName is not Rect name)
+            return Fail($"did not find \"{_item}\" centred under your character");
+        _notes.Add($"name at {name}");
+        if (Math.Abs(box.X + name.X + name.Width / 2 - _width / 2) > name.Height * .65)
+            return Fail($"\"{_item}\" was not centred");
 
         var above = new Rect(0, Math.Max(0, name.Top - H(.085)), frame.Width, Math.Min(name.Top, H(.085)));
         if (above.Height > 0)
@@ -182,16 +201,17 @@ internal sealed class AppraisalVision : IDisposable
         int weightWidth = Math.Min(name.Width, H(.18));
         var weightBox = new Rect(name.X + (name.Width - weightWidth) / 2, name.Bottom, weightWidth, name.Height * 4)
             & new Rect(0, 0, frame.Width, frame.Height);
-        if (weightBox.Height < 4 || weightBox.Width < 4) return new(AppraisalReading.Unreadable);
+        if (weightBox.Height < 4 || weightBox.Width < 4) return Fail("no room for the weight under the name");
         using var weightRegion = new Mat(frame, weightBox);
-        if (Match(weightRegion, "weight") is not Rect kg) return new(AppraisalReading.Unreadable);
+        if (Match(weightRegion, "weight") is not Rect kg) return Fail("did not find the Kg weight under the name");
 
         double scale = kg.Width / (double)_templates["weight"].Width;
         // The Driftwood reference is a lower-half crop. OCR returns the full glyph height.
         double textScale = matchedCrop ? name.Width / (double)_templates["held-driftwood"].Width : name.Height / 31.0;
         var modifierBox = new Rect(frame.Width / 2 - (int)(135 * scale), name.Top - (int)((matchedCrop ? 33 : 26) * scale),
             (int)(270 * scale), (int)(27 * scale)) & new Rect(0, 0, frame.Width, frame.Height);
-        if (modifierBox.Width < 3 || modifierBox.Height < 3) return new(AppraisalReading.Unreadable);
+        if (modifierBox.Width < 3 || modifierBox.Height < 3) return Fail("no room for the mutation line");
+        _notes.Add($"kg at {kg}, scale {scale:0.###}, name scale {textScale:0.###}, ratio {textScale / scale:0.###}, mutation box {modifierBox}");
         using var strip = new Mat(frame, modifierBox);
         var modifier = ReadModifier(strip, scale);
         if (modifier.Reading == AppraisalReading.Target) return modifier;
@@ -209,9 +229,10 @@ internal sealed class AppraisalVision : IDisposable
             Cv2.InRange(hsv, new Scalar(0, 145, 58), new Scalar(180, 255, 255), ink);
             Cv2.BitwiseNot(ink, ink);
             Cv2.CvtColor(ink, isolated, ColorConversionCodes.GRAY2BGR);
-            return ReadModifier(isolated, scale);
+            var coloured = ReadModifier(isolated, scale);
+            return coloured.Reading == AppraisalReading.Unreadable ? Fail("could not read the mutation line above the name") : coloured;
         }
-        return new(AppraisalReading.Unreadable);
+        return Fail("the name is larger than expected for its weight line");
     }
 
     // OCR can return one billboard line as several lines when a tag splits it. Rejoin words
@@ -239,6 +260,7 @@ internal sealed class AppraisalVision : IDisposable
     {
         foreach (var line in _reader.Read(strip, Math.Clamp(2 / scale, 1, 3), _cancellation))
         {
+            _notes.Add("mutation ocr: " + string.Join(" | ", line.Select(w => $"{w.Text}@{w.Bounds}")));
             var center = (line[0].Bounds.Left + line[^1].Bounds.Right) / 2;
             if (Math.Abs(center - strip.Width / 2) > 9 * scale) continue;
             var reading = AppraisalWorkflow.Identify(string.Join(" ", line.Select(w => w.Text)), _item, _mutation);
@@ -247,8 +269,25 @@ internal sealed class AppraisalVision : IDisposable
         }
         return new(AppraisalReading.Unreadable);
     }
+    // Saves the last unreadable held-item look (and the whole window) on this PC only, so a
+    // failed run can be diagnosed. Returns the folder, or null when there is nothing to save.
+    internal string? SaveProblem(string folder)
+    {
+        if (_lastHeld == null) return null;
+        try
+        {
+            Directory.CreateDirectory(folder);
+            Cv2.ImWrite(Path.Combine(folder, "held.png"), _lastHeld);
+            using (var whole = _capture(Clip(0, 0, _width, _height))) Cv2.ImWrite(Path.Combine(folder, "window.png"), whole);
+            File.WriteAllLines(Path.Combine(folder, "notes.txt"), _notes.Prepend($"item \"{_item}\", mutation \"{_mutation}\""));
+            return folder;
+        }
+        catch (Exception) { return null; }
+    }
+
     public void Dispose()
     {
+        _lastHeld?.Dispose();
         foreach (var mat in _templates.Values.Concat(_scaled.Values)) mat.Dispose();
     }
 }
