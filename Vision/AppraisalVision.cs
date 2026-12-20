@@ -148,11 +148,19 @@ internal sealed class AppraisalVision : IDisposable
             matchedCrop = (baseName = Match(frame, "held-driftwood-mutated")).HasValue;
         if (!matchedCrop)
         {
-            foreach (var line in _reader.Read(frame, 1.5, _cancellation))
+            var lines = _reader.Read(frame, 1.5, _cancellation);
+            foreach (var row in lines.Concat(Rows(lines)))
             {
-                if (!string.Join(" ", line.Select(w => w.Text)).Equals(_item, StringComparison.OrdinalIgnoreCase)) continue;
-                var bounds = line[0].Bounds;
-                foreach (var word in line.Skip(1)) bounds |= word.Bounds;
+                if (!AppraisalWorkflow.NameMatches(string.Join(" ", row.Select(w => w.Text)), _item)) continue;
+                var bounds = row[0].Bounds;
+                foreach (var word in row.Skip(1)) bounds |= word.Bounds;
+                // The [AFK] tag's brackets stand taller than the name. Size the name by its own words.
+                var clear = row.Where(w => !w.Text.Contains("AFK", StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (clear.Length > 0 && clear.Length < row.Length)
+                {
+                    int top = clear.Min(w => w.Bounds.Top), bottom = clear.Max(w => w.Bounds.Bottom);
+                    bounds = new Rect(bounds.X, top, bounds.Width, bottom - top);
+                }
                 if (Math.Abs(box.X + bounds.X + bounds.Width / 2 - _width / 2) <= bounds.Height * .5)
                     baseName = bounds;
             }
@@ -204,6 +212,27 @@ internal sealed class AppraisalVision : IDisposable
             return ReadModifier(isolated, scale);
         }
         return new(AppraisalReading.Unreadable);
+    }
+
+    // OCR can return one billboard line as several lines when a tag splits it. Rejoin words
+    // that share a row, left to right.
+    internal static List<AppraisalTextReader.Word[]> Rows(IEnumerable<AppraisalTextReader.Word[]> lines)
+    {
+        var rows = new List<List<AppraisalTextReader.Word>>();
+        foreach (var word in lines.SelectMany(l => l).OrderBy(w => w.Bounds.Top + w.Bounds.Height / 2))
+        {
+            int middle = word.Bounds.Top + word.Bounds.Height / 2;
+            var row = rows.FirstOrDefault(r =>
+            {
+                int top = r.Min(w => w.Bounds.Top), bottom = r.Max(w => w.Bounds.Bottom);
+                int height = bottom - top;
+                return middle > top && middle < bottom && r.Any(w =>
+                    word.Bounds.Left - w.Bounds.Right < height * 2 && w.Bounds.Left - word.Bounds.Right < height * 2);
+            });
+            if (row == null) rows.Add(row = new());
+            row.Add(word);
+        }
+        return rows.Select(r => r.OrderBy(w => w.Bounds.X).ToArray()).ToList();
     }
 
     private AppraisalResult ReadModifier(Mat strip, double scale)
