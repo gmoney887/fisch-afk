@@ -36,6 +36,31 @@ internal static class AppraisalWorkflow
             ? new(AppraisalReading.Other, name) : new(AppraisalReading.Unreadable);
     }
 
+    // Fisch draws the player's own "[AFK]" status tag over the held item's name, so the
+    // name can come back from OCR as "Froz[AFK]Pike" or split around the tag. Accept a
+    // reading made of the item's own start and end with only the tag (and its brackets)
+    // in between. A bare suffix such as "Pike" for "Frozen Pike" is never accepted.
+    internal static bool NameMatches(string reading, string item)
+    {
+        static string Letters(string text) => new(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        string want = Letters(item);
+        if (want.Length == 0) return false;
+        string raw = Letters(reading);
+        if (raw == want) return true;
+        int tag = raw.IndexOf("afk", StringComparison.Ordinal);
+        if (tag < 0 || want.Contains("afk", StringComparison.Ordinal)) return false;
+        string seen = raw.Remove(tag, 3);
+        if (seen == want) return true;
+        int prefix = 0;
+        while (prefix < seen.Length && prefix < want.Length && seen[prefix] == want[prefix]) prefix++;
+        int suffix = 0;
+        while (suffix < seen.Length - prefix && suffix < want.Length - prefix &&
+               seen[^(suffix + 1)] == want[^(suffix + 1)]) suffix++;
+        // Up to two stray glyphs are the tag's brackets read as letters ("l", "I", "1").
+        return prefix >= 2 && suffix >= 2 && seen.Length - prefix - suffix <= 2 &&
+               prefix + suffix >= Math.Max(4, (want.Length + 1) / 2);
+    }
+
     internal static string Run(Func<AppraisalResult> held, Func<AppraisalBalance?> balance, Func<AppraisalQuote?> choice,
         Action<Point> click, Action<int> delay, IClock clock, CancellationToken cancellation, int limit, Action<string> progress)
     {

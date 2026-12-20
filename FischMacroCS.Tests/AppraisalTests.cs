@@ -90,6 +90,35 @@ public class AppraisalTests
         Assert.Equal(expected, AppraisalWorkflow.Identify(modifiers, "Driftwood", "poisoned").Reading);
 
     [Theory]
+    [InlineData("Frozen Pike", true)]
+    [InlineData("frozen pike", true)]
+    [InlineData("Froz[AFK]Pike", true)]
+    [InlineData("Fro [AFK] Pike", true)]
+    [InlineData("FrozlAFKlPike", true)]
+    [InlineData("[AFK] Frozen Pike", true)]
+    [InlineData("Pike", false)]
+    [InlineData("[AFK] Pike", false)]
+    [InlineData("Frozen", false)]
+    [InlineData("Froz[AFK]Carp", false)]
+    [InlineData("Frozen Pike Big", false)]
+    public void ReadsItemNameThroughAfkTag(string reading, bool expected) =>
+        Assert.Equal(expected, AppraisalWorkflow.NameMatches(reading, "Frozen Pike"));
+
+    [Fact]
+    public void RejoinsNameSplitAroundAfkTag()
+    {
+        var lines = new[]
+        {
+            new[] { new AppraisalTextReader.Word("Fro", new Rect(100, 52, 40, 30)) },
+            new[] { new AppraisalTextReader.Word("[AFK]", new Rect(138, 46, 60, 40)) },
+            new[] { new AppraisalTextReader.Word("Pike", new Rect(196, 50, 50, 32)) },
+            new[] { new AppraisalTextReader.Word("22.9Kg", new Rect(140, 110, 60, 20)) },
+        };
+        var row = Assert.Single(AppraisalVision.Rows(lines), r => r.Length == 3);
+        Assert.True(AppraisalWorkflow.NameMatches(string.Join(" ", row.Select(w => w.Text)), "Frozen Pike"));
+    }
+
+    [Theory]
     [InlineData("target", 3)]
     [InlineData("already-target", 0)]
     [InlineData("unreadable", 1)]
