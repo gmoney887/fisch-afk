@@ -223,13 +223,15 @@ internal sealed class AppraisalVision : IDisposable
         using var strip = new Mat(frame, modifierBox);
         var modifier = ReadModifier(strip, scale);
         if (modifier.Reading == AppraisalReading.Target) return modifier;
+        // Full-size name: there is no mutation line, whatever the strip shows.
         if (textScale / scale is >= .94 and <= 1.07)
             return new(AppraisalReading.Other, _item);
+        if (modifier.Reading == AppraisalReading.Unreadable)
+            return Fail($"a word on the mutation line looks like \"{_mutation}\" but did not read cleanly");
         if (textScale / scale < .94)
         {
-            if (modifier.Reading == AppraisalReading.Other) return modifier;
             // Coloured mutation text can sit underneath the white NPC dialogue. Isolate
-            // saturated ink before asking Windows to read the same label a second time.
+            // saturated ink and look once more for the wanted mutation before calling it another.
             using var hsv = new Mat();
             using var ink = new Mat();
             using var isolated = new Mat();
@@ -238,9 +240,12 @@ internal sealed class AppraisalVision : IDisposable
             Cv2.BitwiseNot(ink, ink);
             Cv2.CvtColor(ink, isolated, ColorConversionCodes.GRAY2BGR);
             var coloured = ReadModifier(isolated, scale);
-            return coloured.Reading == AppraisalReading.Unreadable ? Fail("could not read the mutation line above the name") : coloured;
+            if (coloured.Reading == AppraisalReading.Target) return coloured;
+            if (coloured.Reading == AppraisalReading.Unreadable)
+                return Fail($"a word on the mutation line looks like \"{_mutation}\" but did not read cleanly");
+            if (coloured.Name.Length > modifier.Name.Length) return coloured;
         }
-        return Fail("the name is larger than expected for its weight line");
+        return modifier;
     }
 
     private void Note(string label, IEnumerable<AppraisalTextReader.Word[]> lines)
@@ -464,9 +469,11 @@ internal sealed class AppraisalVision : IDisposable
     private AppraisalResult ReadModifier(Mat strip, double scale)
     {
         // Glowing or coloured mutation text can drop words in a plain read. Read the strip
-        // clean several ways; any sighting of the wanted mutation wins, otherwise keep the
-        // fullest list of known modifiers, also assembled word by word across the reads.
-        AppraisalResult best = new(AppraisalReading.Unreadable);
+        // clean several ways. Any sighting of the wanted mutation, in any line any pass reads,
+        // wins; any near-miss of it concludes nothing. Otherwise it is another result, named by
+        // the fullest list of known modifiers read, also assembled word by word across reads.
+        AppraisalResult best = new(AppraisalReading.Other, _item);
+        bool nearMiss = false;
         var words = new List<AppraisalTextReader.Word>();
         var plain = strip.Clone();
         foreach (var (label, image) in NameVariants(strip).Prepend(("cream", Cream(strip))).Prepend(("plain", plain)))
@@ -487,20 +494,25 @@ internal sealed class AppraisalVision : IDisposable
                 foreach (var line in reads)
                 {
                     Note("mutation " + label, new[] { line });
-                    var center = (line[0].Bounds.Left + line[^1].Bounds.Right) / 2 - pad;
-                    if (Math.Abs(center - strip.Width / 2) > 9 * scale) continue;
                     var reading = AppraisalWorkflow.Identify(string.Join(" ", line.Select(w => w.Text)), _item, _mutation);
                     if (reading.Reading == AppraisalReading.Target) return reading;
-                    if (reading.Reading == AppraisalReading.Other &&
-                        (best.Reading != AppraisalReading.Other || reading.Name.Length > best.Name.Length))
-                        best = reading;
+                    if (reading.Reading == AppraisalReading.Unreadable) { nearMiss = true; continue; }
+                    // Only a centred line, the billboard's own, names the result.
+                    var center = (line[0].Bounds.Left + line[^1].Bounds.Right) / 2 - pad;
+                    if (Math.Abs(center - strip.Width / 2) > 9 * scale) continue;
+                    if (reading.Name.Length > best.Name.Length) best = reading;
                     words.AddRange(line);
                 }
             }
         }
+        if (nearMiss)
+        {
+            _notes.Add($"near-miss of \"{_mutation}\" on the mutation line");
+            return new(AppraisalReading.Unreadable);
+        }
         var combined = Combine(words);
         if (combined.Reading == AppraisalReading.Target) return combined;
-        if (combined.Reading == AppraisalReading.Other && (best.Reading != AppraisalReading.Other || combined.Name.Length > best.Name.Length))
+        if (combined.Reading == AppraisalReading.Other && combined.Name.Length > best.Name.Length)
         {
             _notes.Add("mutation combined: " + combined.Name);
             best = combined;
@@ -508,8 +520,9 @@ internal sealed class AppraisalVision : IDisposable
         return best;
     }
 
-    // Each word position read by any pass: the first reading there that names one modifier.
-    // Every position must resolve, and a near-miss of the wanted mutation anywhere stops it.
+    // Names another result from the word positions read by any pass: the first reading at
+    // each that names one modifier. Every position must resolve, or the line's own reading
+    // names the result instead.
     private AppraisalResult Combine(List<AppraisalTextReader.Word> words)
     {
         // A pass that runs two words together ("hint*parktmg") would bridge two positions into

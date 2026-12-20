@@ -33,9 +33,10 @@ internal static class AppraisalWorkflow
         string padded = " " + string.Join(" ", words) + " ";
         if (padded.Contains(" " + mutation + " ", StringComparison.OrdinalIgnoreCase))
             return new(AppraisalReading.Target, string.Join(" ", words.Append(item)));
-        // Glowing billboard text comes back with a dropped or swapped letter ("Spar•kbn.g").
-        // A word close to one known modifier counts as that modifier, unless it is anywhere
-        // near the wanted mutation: then nothing is concluded and no roll is paid for.
+        // The only question is whether the wanted mutation is on the line. A word anywhere
+        // near it (a dropped or swapped letter, or its first letters with the rest hidden)
+        // concludes nothing, so no roll is paid for. Any other word, known or not, means "not
+        // the one we want"; known modifiers, also read loosely ("Spar•kbn.g"), name the result.
         var named = new List<string>();
         foreach (string word in words)
         {
@@ -55,12 +56,9 @@ internal static class AppraisalWorkflow
             if (prefixed.Length == 1) { named.Add(prefixed[0]); continue; }
             var close = Modifiers.Select(m => (m, d: Distance(letters, m.ToLowerInvariant())))
                 .Where(c => c.d <= c.m.Length / 4).OrderBy(c => c.d).ToArray();
-            if (close.Length == 0 || (close.Length > 1 && close[1].d == close[0].d)) return new(AppraisalReading.Unreadable);
-            named.Add(close[0].m);
+            if (close.Length == 1 || (close.Length > 1 && close[1].d > close[0].d)) named.Add(close[0].m);
         }
-        // Stray marks alone ("1.", "•") are no reading of the line.
-        if (words.Length > 0 && named.Count == 0) return new(AppraisalReading.Unreadable);
-        return new(AppraisalReading.Other, string.Join(" ", named.Append(item)));
+        return new(AppraisalReading.Other, string.Join(" ", named.Append(item)).Trim());
     }
 
     internal static bool NearMutation(string word, string mutation)
@@ -132,10 +130,11 @@ internal static class AppraisalWorkflow
         }
 
         AppraisalResult current = default;
-        // Glowing billboards read cleanly only on some frames. A reading counts once it has been
-        // seen twice in this wait (not necessarily in a row), or once when it repeats the
-        // reading already confirmed.
-        bool ReadEquipped(AppraisalResult? expected = null)
+        // Glowing billboards read cleanly only on some frames. After a roll a reading counts once
+        // it has been seen twice in this wait (not necessarily in a row), so a billboard still
+        // showing the old result is not taken for the new one. The check just before paying
+        // only asks that the item is still there and still not the one we want.
+        bool ReadEquipped(bool recheck = false)
         {
             var seen = new HashSet<AppraisalResult>();
             return Wait(() =>
@@ -143,7 +142,7 @@ internal static class AppraisalWorkflow
                 current = held();
                 if (current.Reading == AppraisalReading.Target) return true;
                 if (current.Reading != AppraisalReading.Other) return false;
-                return current == expected || !seen.Add(current);
+                return recheck || !seen.Add(current);
             });
         }
 
@@ -162,11 +161,11 @@ internal static class AppraisalWorkflow
             AppraisalQuote? quote = null;
             if (!Wait(() => (quote = choice()).HasValue))
                 return Status("Open the Appraiser's “Can you appraise it again?” choice with the fee visible.");
-            var settled = current;
-            if (!ReadEquipped(settled)) return Status("Equipped item changed or became unreadable.");
+            if (!ReadEquipped(recheck: true)) return Status("Equipped item changed or became unreadable.");
             if (current.Reading == AppraisalReading.Target) return Status($"Found {current.Name}.");
+            // The fee changes from roll to roll; only the choice itself must still be open.
             var latest = choice();
-            if (latest == null || latest.Value.Cost != quote!.Value.Cost) return Status("Appraisal choice or fee changed.");
+            if (latest == null) return Status("The Appraiser's “Can you appraise it again?” choice closed.");
             long fee = latest.Value.Cost;
 
             cancellation.ThrowIfCancellationRequested();

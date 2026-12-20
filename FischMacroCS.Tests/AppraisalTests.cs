@@ -117,12 +117,14 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
     [InlineData("Pois0ned", AppraisalReading.Unreadable)]
     [InlineData("Unpoisoned", AppraisalReading.Unreadable)]
     [InlineData("Shiny Spar•kbn.g", AppraisalReading.Other)]
-    [InlineData("Sh'iny S F Ing", AppraisalReading.Unreadable)]
+    [InlineData("Sh'iny S F Ing", AppraisalReading.Other)]
     [InlineData("Shiny Poisonad", AppraisalReading.Unreadable)]
-    [InlineData("1.", AppraisalReading.Unreadable)]
+    [InlineData("1.", AppraisalReading.Other)]
     [InlineData("Shiny Sparldi:jg", AppraisalReading.Other)]
     [InlineData("Shiny Poisxdi:jg", AppraisalReading.Unreadable)]
-    [InlineData("Shiny Spa", AppraisalReading.Unreadable)]
+    [InlineData("Shiny Spa", AppraisalReading.Other)]
+    [InlineData("Shiny Sparkling Alpria", AppraisalReading.Other)]
+    [InlineData("Shiny Poisone", AppraisalReading.Unreadable)]
     [InlineData("Alpha", AppraisalReading.Other)]
     internal void RecognizesWholeMutation(string modifiers, AppraisalReading expected) =>
         Assert.Equal(expected, AppraisalWorkflow.Identify(modifiers, "Driftwood", "poisoned").Reading);
@@ -198,6 +200,7 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
     [InlineData("limit", 2)]
     [InlineData("cancel", 1)]
     [InlineData("stale", 1)]
+    [InlineData("fee", 3)]
 
     public void RequiresFreshResultBeforeSpendingAgain(string scenario, int expectedClicks)
     {
@@ -214,7 +217,7 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
             return new(8, ink, 1);
         }
         string Run() => AppraisalWorkflow.Run(() => scenario == "already-target" || clicks == 3 ? target : plain, Balance,
-            () => new AppraisalQuote(new Point(3, 5), 3), _ =>
+            () => new AppraisalQuote(new Point(3, 5), scenario == "fee" ? 3 + clicks * 7 + (int)(clock.Timestamp % 5) : 3), _ =>
             {
                 clicks++;
                 if (scenario == "cancel") stop.Cancel();
@@ -226,7 +229,7 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
             string outcome = Run();
             Assert.Contains(scenario switch
             {
-                "target" or "already-target" => "Found Poisoned Driftwood",
+                "target" or "already-target" or "fee" => "Found Poisoned Driftwood",
                 "unreadable" => "cash counter",
                 "limit" => "Roll limit reached",
 
