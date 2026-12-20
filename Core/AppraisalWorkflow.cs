@@ -23,7 +23,7 @@ internal static class AppraisalWorkflow
     // Only positively identified modifiers are evidence that another paid roll is appropriate.
     internal static readonly string[] Modifiers = ("Big Giant Shiny Sparkling Mourned Shrouded Crimson Fallen Mythical Abyssal Spirit " +
         "Greedy Boreal Vined Fossilized Scorched Hexed Midas Lunar Electric Glossy Silver Coral Mosaic Frozen Darkened Translucent " +
-        "Negative Amber Albino Poisoned Decayed").Split(' ');
+        "Negative Amber Albino Poisoned Decayed Bioluminescent Entrenched Gusty Honey Petrified").Split(' ');
 
     internal static AppraisalResult Identify(string modifiers, string item, string mutation)
     {
@@ -42,6 +42,15 @@ internal static class AppraisalWorkflow
             string? exact = Modifiers.FirstOrDefault(m => m.Equals(letters, StringComparison.OrdinalIgnoreCase));
             if (exact != null && letters == Letters(word.Trim('.', ',', '"', '\'', '[', ']'))) { named.Add(exact); continue; }
             if (NearMutation(word, mutation)) return new(AppraisalReading.Unreadable);
+            // The NPC's dialogue can hide a long modifier's tail ("Sparldi:jy"). Its clean first
+            // four letters and about its length then name it, if they name only one modifier
+            // and do not begin the wanted mutation.
+            string start = Letters(mutation);
+            if (start.Length > 0 && letters.StartsWith(start[..Math.Min(4, start.Length)], StringComparison.Ordinal))
+                return new(AppraisalReading.Unreadable);
+            var prefixed = letters.Length < 6 ? [] : Modifiers.Where(m => m.Length >= 6 &&
+                letters.StartsWith(m[..4], StringComparison.OrdinalIgnoreCase) && Math.Abs(letters.Length - m.Length) <= 2).ToArray();
+            if (prefixed.Length == 1) { named.Add(prefixed[0]); continue; }
             var close = Modifiers.Select(m => (m, d: Distance(letters, m.ToLowerInvariant())))
                 .Where(c => c.d <= c.m.Length / 4).OrderBy(c => c.d).ToArray();
             if (close.Length == 0 || (close.Length > 1 && close[1].d == close[0].d)) return new(AppraisalReading.Unreadable);
@@ -121,16 +130,18 @@ internal static class AppraisalWorkflow
         }
 
         AppraisalResult current = default;
-        bool ReadEquipped()
+        // Glowing billboards read cleanly only on some frames. A reading counts once it has been
+        // seen twice in this wait (not necessarily in a row), or once when it repeats the
+        // reading already confirmed.
+        bool ReadEquipped(AppraisalResult? expected = null)
         {
-            AppraisalResult previous = default;
+            var seen = new HashSet<AppraisalResult>();
             return Wait(() =>
             {
                 current = held();
                 if (current.Reading == AppraisalReading.Target) return true;
-                bool stable = current.Reading == AppraisalReading.Other && current == previous;
-                previous = current;
-                return stable;
+                if (current.Reading != AppraisalReading.Other) return false;
+                return current == expected || !seen.Add(current);
             });
         }
 
@@ -149,7 +160,8 @@ internal static class AppraisalWorkflow
             AppraisalQuote? quote = null;
             if (!Wait(() => (quote = choice()).HasValue))
                 return Status("Open the Appraiser's “Can you appraise it again?” choice with the fee visible.");
-            if (!ReadEquipped()) return Status("Equipped item changed or became unreadable.");
+            var settled = current;
+            if (!ReadEquipped(settled)) return Status("Equipped item changed or became unreadable.");
             if (current.Reading == AppraisalReading.Target) return Status($"Found {current.Name}.");
             var latest = choice();
             if (latest == null || latest.Value.Cost != quote!.Value.Cost) return Status("Appraisal choice or fee changed.");
