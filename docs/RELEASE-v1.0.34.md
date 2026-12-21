@@ -19,4 +19,4 @@ This release makes Appraise reliable on styled and glowing item names, keeps rol
 
 ## Validation
 
-The appraisal fixes were tested live on a Frozen Pike rolling for Frozen, and against every saved failure capture. The volcano reel fix is validated against recorded Skeletal Leviathan reels (time with the fish outside the bar dropped from 47% to 29% on the lost reel) and needs more live time. Recorded-frame tests validate detection and workflow regressions; they do not guarantee a successful catch for every rod or encounter.
+The appraisal fixes were tried live on a Frozen Pike rolling for Frozen, and every saved failure capture from those runs now reads correctly; a long live roll to the wanted mutation has not been confirmed yet. The volcano reel fix is validated against recorded Skeletal Leviathan reels (time with the fish outside the bar dropped from 47% to 29% on the lost reel) and needs more live time. Recorded-frame tests validate detection and workflow regressions; they do not guarantee a successful catch for every rod or encounter.
