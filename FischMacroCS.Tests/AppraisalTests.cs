@@ -4,8 +4,87 @@ using OpenCvSharp;
 
 namespace FischMacroCS.Tests;
 
-public class AppraisalTests
+public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    // Replays a saved appraisal-debug window.png: set APPRAISAL_PROBE to its folder, plus
+    // APPRAISAL_PROBE_ITEM and APPRAISAL_PROBE_MUTATION. Does nothing otherwise.
+    [Fact]
+    public async Task ProbeSavedAppraisal()
+    {
+        string? folder = Environment.GetEnvironmentVariable("APPRAISAL_PROBE");
+        if (string.IsNullOrEmpty(folder)) return;
+        using var window = Cv2.ImRead(System.IO.Path.Combine(folder, "window.png"));
+        // window.png is captured after the failed look, so it can show a later frame. Replay
+        // the exact held.png that was read, in its place on the window, when it was saved.
+        string heldFile = System.IO.Path.Combine(folder, "held.png");
+        if (System.IO.File.Exists(heldFile))
+        {
+            using var held = Cv2.ImRead(heldFile);
+            int h(double f) => (int)Math.Round(window.Height * f);
+            var box = new Rect(window.Width / 2 - h(.38), h(.48), held.Width, held.Height);
+            if (box.Right <= window.Width && box.Bottom <= window.Height)
+                using (var target = new Mat(window, box)) held.CopyTo(target);
+        }
+        await Task.Run(() =>
+        {
+            using var vision = new AppraisalVision(window.Width, window.Height,
+                Environment.GetEnvironmentVariable("APPRAISAL_PROBE_ITEM") ?? "",
+                Environment.GetEnvironmentVariable("APPRAISAL_PROBE_MUTATION") ?? "", r => new Mat(window, r), default);
+            var result = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine(note);
+            output.WriteLine($"RESULT: {result}");
+            // A second look, as after a roll: it uses the remembered name position when the first found it.
+            var again = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine("2nd: " + note);
+            output.WriteLine($"RESULT 2nd: {again}");
+        });
+    }
+
+    // Garret's 11:32 look after a paid roll: OCR missed the purple "Frozen Pike" under the NPC's
+    // options. The name's position, remembered from the look before paying, still reads the
+    // mutation line. The capture stays on this PC; the test runs where it is present.
+    [Fact]
+    public async Task ReadsAfterRollFromRememberedNamePosition()
+    {
+        string folder = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "FischAFKPro", "appraisal-debug", "20261220-113211");
+        if (!System.IO.File.Exists(System.IO.Path.Combine(folder, "held.png"))) return;
+        using var held = Cv2.ImRead(System.IO.Path.Combine(folder, "held.png"));
+        using var screen = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(40));
+        using (var target = new Mat(screen, new Rect(1200, 657, held.Width, held.Height))) held.CopyTo(target);
+        await Task.Run(() =>
+        {
+            using var vision = new AppraisalVision(3440, 1369, "Frozen Pike", "Frozen", r => new Mat(screen, r), default);
+            vision.Remember(held, new Rect(398, 141, 249, 36), kg: new Rect(529, 195, 18, 12));
+            var result = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine(note);
+            Assert.Equal(AppraisalReading.Other, result.Reading);
+        });
+    }
+
+    // Garret's 11:32 and 11:42 looks, read cold: OCR missed the purple name, and at 11:32 the
+    // Kg line too. The name is found from the split Kg line ("1" | ".5Kg") or from the modifier
+    // line above it. Local captures only; the test runs where they are present.
+    [Theory]
+    [InlineData("20261220-113211")]
+    [InlineData("20261220-114257")]
+    public async Task FindsNameOnFirstLookWithoutOcrOfIt(string capture)
+    {
+        string file = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "FischAFKPro", "appraisal-debug", capture, "held.png");
+        if (!System.IO.File.Exists(file)) return;
+        using var held = Cv2.ImRead(file);
+        using var screen = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(40));
+        using (var target = new Mat(screen, new Rect(1200, 657, held.Width, held.Height))) held.CopyTo(target);
+        await Task.Run(() =>
+        {
+            using var vision = new AppraisalVision(3440, 1369, "Frozen Pike", "Frozen", r => new Mat(screen, r), default);
+            var result = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine(note);
+            Assert.Equal(AppraisalReading.Other, result.Reading);
+        });
+    }
+
     private sealed class Clock : IClock
     {
         public long Timestamp { get; private set; }
@@ -86,8 +165,93 @@ public class AppraisalTests
     [InlineData("Shiny Poisoned", AppraisalReading.Target)]
     [InlineData("Pois0ned", AppraisalReading.Unreadable)]
     [InlineData("Unpoisoned", AppraisalReading.Unreadable)]
+    [InlineData("Shiny Spar•kbn.g", AppraisalReading.Other)]
+    [InlineData("Sh'iny S F Ing", AppraisalReading.Other)]
+    [InlineData("Shiny Poisonad", AppraisalReading.Unreadable)]
+    [InlineData("1.", AppraisalReading.Other)]
+    [InlineData("Shiny Sparldi:jg", AppraisalReading.Other)]
+    [InlineData("Shiny Poisxdi:jg", AppraisalReading.Unreadable)]
+    [InlineData("Shiny Spa", AppraisalReading.Other)]
+    [InlineData("Shiny Sparkling Alpria", AppraisalReading.Other)]
+    [InlineData("Shiny Poisone", AppraisalReading.Unreadable)]
+    [InlineData("Alpha", AppraisalReading.Other)]
+    [InlineData("Shiny Sparklin 4'lpha", AppraisalReading.Other)]
     internal void RecognizesWholeMutation(string modifiers, AppraisalReading expected) =>
         Assert.Equal(expected, AppraisalWorkflow.Identify(modifiers, "Driftwood", "poisoned").Reading);
+
+    [Fact]
+    public async Task ReadsGlowingStyledNameAndItsModifiers()
+    {
+        // A purple "Frozen Pike" on a yellow Shiny glow, zoomed out, under the NPC's options.
+        using var screen = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(40));
+        using var crop = Cv2.ImRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", "appraisal-frozen-pike-glow.png"));
+        using (var target = new Mat(screen, new Rect(1580, 737, crop.Width, crop.Height))) crop.CopyTo(target);
+        await Task.Run(() =>
+        {
+            using var vision = new AppraisalVision(3440, 1369, "Frozen Pike", "Frozen", r => new Mat(screen, r), default);
+            var result = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine(note);
+            Assert.Equal(new AppraisalResult(AppraisalReading.Other, "Shiny Sparkling Frozen Pike"), result);
+            // The next look reuses the name's position and reads the same.
+            var again = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine("2nd: " + note);
+            Assert.Contains("using remembered name position", vision.Notes);
+            Assert.Equal(result, again);
+        });
+    }
+
+    [Fact]
+    public async Task ReadsModifierLineUnderTheNpcDialogue()
+    {
+        // Close camera: the NPC's cream "3." and white "["Nevermind."]" lie across "Shiny Sparkling".
+        // The crop is kept out of the repository; the test runs where the file is present.
+        string file = System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", "appraisal-frozen-pike-glow-2.png");
+        if (!System.IO.File.Exists(file)) return;
+        using var screen = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(40));
+        using var crop = Cv2.ImRead(file);
+        using (var target = new Mat(screen, new Rect(1537, 771, crop.Width, crop.Height))) crop.CopyTo(target);
+        await Task.Run(() =>
+        {
+            using var vision = new AppraisalVision(3440, 1369, "Frozen Pike", "Frozen", r => new Mat(screen, r), default);
+            var result = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine(note);
+            Assert.Equal(new AppraisalResult(AppraisalReading.Other, "Shiny Sparkling Frozen Pike"), result);
+            // The next look reuses the name's position and reads the same.
+            var again = vision.Held();
+            foreach (var note in vision.Notes) output.WriteLine("2nd: " + note);
+            Assert.Contains("using remembered name position", vision.Notes);
+            Assert.Equal(result, again);
+        });
+    }
+
+    [Theory]
+    [InlineData("Frozen Pike", true)]
+    [InlineData("frozen pike", true)]
+    [InlineData("Froz[AFK]Pike", true)]
+    [InlineData("Fro [AFK] Pike", true)]
+    [InlineData("FrozlAFKlPike", true)]
+    [InlineData("[AFK] Frozen Pike", true)]
+    [InlineData("Pike", false)]
+    [InlineData("[AFK] Pike", false)]
+    [InlineData("Frozen", false)]
+    [InlineData("Froz[AFK]Carp", false)]
+    [InlineData("Frozen Pike Big", false)]
+    public void ReadsItemNameThroughAfkTag(string reading, bool expected) =>
+        Assert.Equal(expected, AppraisalWorkflow.NameMatches(reading, "Frozen Pike"));
+
+    [Fact]
+    public void RejoinsNameSplitAroundAfkTag()
+    {
+        var lines = new[]
+        {
+            new[] { new AppraisalTextReader.Word("Fro", new Rect(100, 52, 40, 30)) },
+            new[] { new AppraisalTextReader.Word("[AFK]", new Rect(138, 46, 60, 40)) },
+            new[] { new AppraisalTextReader.Word("Pike", new Rect(196, 50, 50, 32)) },
+            new[] { new AppraisalTextReader.Word("22.9Kg", new Rect(140, 110, 60, 20)) },
+        };
+        var row = Assert.Single(AppraisalVision.Rows(lines), r => r.Length == 3);
+        Assert.True(AppraisalWorkflow.NameMatches(string.Join(" ", row.Select(w => w.Text)), "Frozen Pike"));
+    }
 
     [Theory]
     [InlineData("target", 3)]
@@ -96,6 +260,7 @@ public class AppraisalTests
     [InlineData("limit", 2)]
     [InlineData("cancel", 1)]
     [InlineData("stale", 1)]
+    [InlineData("fee", 3)]
 
     public void RequiresFreshResultBeforeSpendingAgain(string scenario, int expectedClicks)
     {
@@ -112,7 +277,7 @@ public class AppraisalTests
             return new(8, ink, 1);
         }
         string Run() => AppraisalWorkflow.Run(() => scenario == "already-target" || clicks == 3 ? target : plain, Balance,
-            () => new AppraisalQuote(new Point(3, 5), 3), _ =>
+            () => new AppraisalQuote(new Point(3, 5), scenario == "fee" ? 3 + clicks * 7 + (int)(clock.Timestamp % 5) : 3), _ =>
             {
                 clicks++;
                 if (scenario == "cancel") stop.Cancel();
@@ -124,7 +289,7 @@ public class AppraisalTests
             string outcome = Run();
             Assert.Contains(scenario switch
             {
-                "target" or "already-target" => "Found Poisoned Driftwood",
+                "target" or "already-target" or "fee" => "Found Poisoned Driftwood",
                 "unreadable" => "cash counter",
                 "limit" => "Roll limit reached",
 

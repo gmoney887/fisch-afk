@@ -61,31 +61,67 @@ internal static class RandomRodReelDetector
                 body.Height < height * .042 || body.Height > height * .085 ||
                 Math.Abs(body.Y + body.Height / 2.0 - marker.Y - marker.Height / 2.0) > height * .023 ||
                 Cv2.ContourArea(contour) < body.Width * body.Height * .74) continue;
-            if (HasOutwardArrow(black, body))
+            if (HasOutwardArrow(hsv, body, marker))
                 return new(body with { Y = body.Y + top }, marker with { Y = marker.Y + top });
         }
         return null;
     }
 
-    private static bool HasOutwardArrow(Mat black, Rect body)
+    private static bool HasOutwardArrow(Mat hsv, Rect body, Rect marker)
     {
-        using var interior = new Mat(black, body);
+        using var bodyHsv = new Mat(hsv, body);
+        using var interior = new Mat();
+        // Use a slightly looser V ceiling inside the bright white / escaped red body
+        // so thin anti-aliased arrow strokes survive downscaling on narrow bars.
+        Cv2.InRange(bodyHsv, Scalar.All(0), new Scalar(179, 255, 30), interior);
+        int clearLeft = Math.Max(0, marker.Left - body.Left - 1);
+        int clearRight = Math.Min(body.Width, marker.Right - body.Left + 1);
+        if (clearRight > clearLeft)
+        {
+            using var strip = interior.ColRange(clearLeft, clearRight);
+            strip.SetTo(Scalar.Black);
+        }
         Cv2.FindContours(interior, out Point[][] contours, out _, RetrievalModes.List, ContourApproximationModes.ApproxSimple);
+        double minHeight = Math.Max(6.0, body.Height * .18);
         foreach (var contour in contours)
         {
             var r = Cv2.BoundingRect(contour);
-            if (r.Height < body.Height * .31 || r.Height > body.Height * .78 ||
-                r.Width < r.Height * .85 || r.Width > r.Height * 1.18 ||
+            if (r.Height < minHeight || r.Height > body.Height * .78 ||
                 Math.Abs(r.Y + r.Height / 2.0 - body.Height / 2.0) > body.Height * .16 ||
                 Math.Min(r.Left, body.Width - r.Right) > body.Height * 1.1) continue;
+            bool onRightSide = r.X + r.Width / 2.0 >= body.Width / 2.0;
             using var glyph = new Mat(interior, r);
-            using var normalized = new Mat();
-            Cv2.Resize(glyph, normalized, RightArrow.Value.Size(), 0, 0, InterpolationFlags.Linear);
-            if (r.X + r.Width / 2 < body.Width / 2) Cv2.Flip(normalized, normalized, FlipMode.Y);
-            using var score = new Mat();
-            Cv2.MatchTemplate(normalized, RightArrow.Value, score, TemplateMatchModes.CCoeffNormed);
-            Cv2.MinMaxLoc(score, out _, out double confidence);
-            if (confidence >= .72) return true;
+            if (r.Width >= r.Height * .85 && r.Width <= r.Height * 1.18)
+            {
+                using var normalized = new Mat();
+                Cv2.Resize(glyph, normalized, RightArrow.Value.Size(), 0, 0, InterpolationFlags.Linear);
+                if (!onRightSide) Cv2.Flip(normalized, normalized, FlipMode.Y);
+                using var score = new Mat();
+                Cv2.MatchTemplate(normalized, RightArrow.Value, score, TemplateMatchModes.CCoeffNormed);
+                Cv2.MinMaxLoc(score, out _, out double confidence);
+                if (confidence >= .72) return true;
+            }
+            else if (r.Width >= r.Height * .45 && r.Width < r.Height * .85)
+            {
+                bool clippedLeft = clearRight > 0 && clearRight <= body.Width && Math.Abs(r.Left - clearRight) <= 2;
+                bool clippedRight = clearLeft > 0 && clearLeft < body.Width && Math.Abs(r.Right - clearLeft) <= 2;
+                if (clippedLeft == clippedRight) continue;
+                using var oriented = new Mat();
+                if (onRightSide) glyph.CopyTo(oriented);
+                else Cv2.Flip(glyph, oriented, FlipMode.Y);
+                bool clippedOnLeft = onRightSide ? clippedLeft : clippedRight;
+                int arrowWidth = RightArrow.Value.Width;
+                int subWidth = Math.Clamp((int)Math.Round(arrowWidth * (r.Width / (double)r.Height)), 8, arrowWidth);
+                using var normalized = new Mat();
+                Cv2.Resize(oriented, normalized, new Size(subWidth, RightArrow.Value.Height), 0, 0, InterpolationFlags.Linear);
+                using var templateSlice = new Mat(RightArrow.Value, clippedOnLeft
+                    ? new Rect(arrowWidth - subWidth, 0, subWidth, RightArrow.Value.Height)
+                    : new Rect(0, 0, subWidth, RightArrow.Value.Height));
+                using var score = new Mat();
+                Cv2.MatchTemplate(normalized, templateSlice, score, TemplateMatchModes.CCoeffNormed);
+                Cv2.MinMaxLoc(score, out _, out double confidence);
+                if (confidence >= .78) return true;
+            }
         }
         return false;
     }
