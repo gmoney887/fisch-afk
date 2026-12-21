@@ -385,3 +385,13 @@ bar at the left stop, the bar moving under its snow cap, the marker over the
 bar and the reel sliding away (148). The installed reader found no bar on
 frames 72–147 of this attempt and ended it Unknown. The new reader measures
 the bar and marker on every retained frame from 86 through 147.
+
+`bright-meter`: reel-region crops at (968, 1013) on a 3440×1369 viewport from
+2026-12-19: frames 1800, 1850 and 1890 of
+`session_20261219_162425_789_b1d72f0e168a4f0b8c6cbca132fe5b2e` and frames 2318,
+2380 and 3000 of `session_20261219_162911_626_bafa92bf618d46799e7a69ee8c25bb36`
+(an Olympian Devil fight and a later plain reel). The bright snow/haze backdrop
+around the progress meter reads V 200–215, so the installed 210+ white mask
+merged it with the fill and no progress was measured; 10 of 12 reels in the
+first session ended Unknown or hit the stall timeout. Expected fill widths are the
+240+ white run measured on each crop.
