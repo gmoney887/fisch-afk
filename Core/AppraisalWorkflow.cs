@@ -23,17 +23,96 @@ internal static class AppraisalWorkflow
     // Only positively identified modifiers are evidence that another paid roll is appropriate.
     internal static readonly string[] Modifiers = ("Big Giant Shiny Sparkling Mourned Shrouded Crimson Fallen Mythical Abyssal Spirit " +
         "Greedy Boreal Vined Fossilized Scorched Hexed Midas Lunar Electric Glossy Silver Coral Mosaic Frozen Darkened Translucent " +
-        "Negative Amber Albino Poisoned Decayed").Split(' ');
+        "Negative Amber Albino Poisoned Decayed Bioluminescent Entrenched Gusty Honey Petrified " +
+        // Seen from the Appraiser in game, though the wiki's table leaves it out.
+        "Alpha").Split(' ');
 
     internal static AppraisalResult Identify(string modifiers, string item, string mutation)
     {
         string[] words = modifiers.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        string name = string.Join(" ", words.Append(item));
         string padded = " " + string.Join(" ", words) + " ";
         if (padded.Contains(" " + mutation + " ", StringComparison.OrdinalIgnoreCase))
-            return new(AppraisalReading.Target, name);
-        return words.All(w => Modifiers.Contains(w, StringComparer.OrdinalIgnoreCase))
-            ? new(AppraisalReading.Other, name) : new(AppraisalReading.Unreadable);
+            return new(AppraisalReading.Target, string.Join(" ", words.Append(item)));
+        // The only question is whether the wanted mutation is on the line. A word anywhere
+        // near it (a dropped or swapped letter, or its first letters with the rest hidden)
+        // concludes nothing, so no roll is paid for. Any other word, known or not, means "not
+        // the one we want"; known modifiers, also read loosely ("Spar•kbn.g"), name the result.
+        var named = new List<string>();
+        foreach (string word in words)
+        {
+            string letters = Letters(word);
+            if (letters.Length == 0) continue;
+            string? exact = Modifiers.FirstOrDefault(m => m.Equals(letters, StringComparison.OrdinalIgnoreCase));
+            if (exact != null && letters == Letters(word.Trim('.', ',', '"', '\'', '[', ']'))) { named.Add(exact); continue; }
+            if (NearMutation(word, mutation)) return new(AppraisalReading.Unreadable);
+            // The NPC's dialogue can hide a long modifier's tail ("Sparldi:jy"). Its clean first
+            // four letters and about its length then name it, if they name only one modifier
+            // and do not begin the wanted mutation.
+            string start = Letters(mutation);
+            if (start.Length > 0 && letters.StartsWith(start[..Math.Min(4, start.Length)], StringComparison.Ordinal))
+                return new(AppraisalReading.Unreadable);
+            var prefixed = letters.Length < 6 ? [] : Modifiers.Where(m => m.Length >= 6 &&
+                letters.StartsWith(m[..4], StringComparison.OrdinalIgnoreCase) && Math.Abs(letters.Length - m.Length) <= 2).ToArray();
+            if (prefixed.Length == 1) { named.Add(prefixed[0]); continue; }
+            var close = Modifiers.Select(m => (m, d: Distance(letters, m.ToLowerInvariant())))
+                .Where(c => c.d <= c.m.Length / 4).OrderBy(c => c.d).ToArray();
+            if (close.Length == 1 || (close.Length > 1 && close[1].d > close[0].d)) named.Add(close[0].m);
+        }
+        return new(AppraisalReading.Other, string.Join(" ", named.Append(item)).Trim());
+    }
+
+    internal static bool NearMutation(string word, string mutation)
+    {
+        string letters = Letters(word), want = Letters(mutation);
+        return letters.Length > 0 && want.Length > 0 && Distance(letters, want) <= want.Length / 3 + 1;
+    }
+
+    private static string Letters(string text) => new(text.Where(char.IsLetter).Select(char.ToLowerInvariant).ToArray());
+
+    internal static int Distance(string a, string b)
+    {
+        var row = Enumerable.Range(0, b.Length + 1).ToArray();
+        for (int i = 1; i <= a.Length; i++)
+        {
+            int diagonal = row[0];
+            row[0] = i;
+            for (int j = 1; j <= b.Length; j++)
+            {
+                int above = row[j];
+                row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), diagonal + (a[i - 1] == b[j - 1] ? 0 : 1));
+                diagonal = above;
+            }
+        }
+        return row[b.Length];
+    }
+
+    // Fisch draws the player's own "[AFK]" status tag over the held item's name, so the
+    // name can come back from OCR as "Froz[AFK]Pike" or split around the tag. Accept a
+    // reading made of the item's own start and end with only the tag (and its brackets)
+    // in between. A bare suffix such as "Pike" for "Frozen Pike" is never accepted.
+    internal static bool NameMatches(string reading, string item, bool loose = false)
+    {
+        static string Letters(string text) => new(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        string want = Letters(item);
+        if (want.Length == 0) return false;
+        string raw = Letters(reading);
+        if (raw == want) return true;
+        // Read from a cleaned band right above the Kg line, a styled name can lose a letter or
+        // two ("Frozeh Pike", "IFrozen PikÄ"). There, accept about one slip per eight letters.
+        if (loose && want.Length >= 6 && Distance(raw, want) <= Math.Max(1, want.Length / 8 + 1) - (want.Length < 8 ? 1 : 0))
+            return true;
+        int tag = raw.IndexOf("afk", StringComparison.Ordinal);
+        if (tag < 0 || want.Contains("afk", StringComparison.Ordinal)) return false;
+        string seen = raw.Remove(tag, 3);
+        if (seen == want) return true;
+        int prefix = 0;
+        while (prefix < seen.Length && prefix < want.Length && seen[prefix] == want[prefix]) prefix++;
+        int suffix = 0;
+        while (suffix < seen.Length - prefix && suffix < want.Length - prefix &&
+               seen[^(suffix + 1)] == want[^(suffix + 1)]) suffix++;
+        // Up to two stray glyphs are the tag's brackets read as letters ("l", "I", "1").
+        return prefix >= 2 && suffix >= 2 && seen.Length - prefix - suffix <= 2 &&
+               prefix + suffix >= Math.Max(4, (want.Length + 1) / 2);
     }
 
     internal static string Run(Func<AppraisalResult> held, Func<AppraisalBalance?> balance, Func<AppraisalQuote?> choice,
@@ -55,16 +134,19 @@ internal static class AppraisalWorkflow
         }
 
         AppraisalResult current = default;
-        bool ReadEquipped()
+        // Glowing billboards read cleanly only on some frames. After a roll a reading counts once
+        // it has been seen twice in this wait (not necessarily in a row), so a billboard still
+        // showing the old result is not taken for the new one. The check just before paying
+        // only asks that the item is still there and still not the one we want.
+        bool ReadEquipped(bool recheck = false)
         {
-            AppraisalResult previous = default;
+            var seen = new HashSet<AppraisalResult>();
             return Wait(() =>
             {
                 current = held();
                 if (current.Reading == AppraisalReading.Target) return true;
-                bool stable = current.Reading == AppraisalReading.Other && current == previous;
-                previous = current;
-                return stable;
+                if (current.Reading != AppraisalReading.Other) return false;
+                return recheck || !seen.Add(current);
             });
         }
 
@@ -83,10 +165,13 @@ internal static class AppraisalWorkflow
             AppraisalQuote? quote = null;
             if (!Wait(() => (quote = choice()).HasValue))
                 return Status("Open the Appraiser's “Can you appraise it again?” choice with the fee visible.");
-            if (!ReadEquipped()) return Status("Equipped item changed or became unreadable.");
+            if (!ReadEquipped(recheck: true)) return Status("Equipped item changed or became unreadable.");
             if (current.Reading == AppraisalReading.Target) return Status($"Found {current.Name}.");
-            var latest = choice();
-            if (latest == null || latest.Value.Cost != quote!.Value.Cost) return Status("Appraisal choice or fee changed.");
+            // The fee changes from roll to roll; only the choice itself must still be open.
+            // One OCR pass can miss the line under the NPC's own text; give it a few looks.
+            AppraisalQuote? latest = null;
+            if (!Wait(() => (latest = choice()).HasValue))
+                return Status("The Appraiser's “Can you appraise it again?” choice closed.");
             long fee = latest.Value.Cost;
 
             cancellation.ThrowIfCancellationRequested();
