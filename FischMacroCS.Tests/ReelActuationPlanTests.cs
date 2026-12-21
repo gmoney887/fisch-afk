@@ -81,6 +81,15 @@ public class ReelActuationPlanTests
             projectedFishLeft: 1872, projectedFishRight: 1875,
             controlVelocity: -593, fishVelocity: 30, aPull: 1100, aFall: 1180));
 
+        // Dec 20 volcano reel (Empyrean Crested Daybreaker): the bar dropped at
+        // -1476 px/s onto a fish 108 px left of center; the edge override released
+        // until the bar blew 450 px past it. The stopping distance must win.
+        Assert.Equal(ReelOverrideAction.BrakeLeft, ReelOverridePolicy.Decide(
+            error: -108, dynDeadzone: 6,
+            targetBarLeft: 1248, targetBarRight: 1526, dynEdgeMargin: 33.4,
+            projectedFishLeft: 1255, projectedFishRight: 1279,
+            controlVelocity: -1492, fishVelocity: -250, aPull: 861, aFall: 544));
+
         // Nov 16 dragon scenario: relative velocity (+179 px/s) is below braking coast threshold, so edge emergency still fires.
         Assert.Equal(ReelOverrideAction.EmergencyRight, ReelOverridePolicy.Decide(
             error: 143, dynDeadzone: 6,
