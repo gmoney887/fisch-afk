@@ -142,12 +142,12 @@ public partial class FishingEngineReplayTests
         return result;
     }
 
-    // Limits sit between the steering before the fix (in brackets) and after it, so a change
-    // that brings back the overshoot fails here. Before: 21:52 47% outside, 5169 px overshoot,
+    // Limits sit just above the steering with ReelOverridePolicy (21:52 28.8%, 3608 px, 119 px;
+    // 21:53 38.2%, 1465 px, 130 px), so a change that brings back the overshoot fails here. Before: 21:52 47% outside, 5169 px overshoot,
     // 169 px mean error; 21:53 46%, 1856 px, 196 px; normal-a 13.6%, 83 px; normal-b 0%, 43 px.
     [Theory]
-    [InlineData("fish-2152.csv", 40.0, 4600.0, 150.0)]
-    [InlineData("fish-2153.csv", 50.0, 1800.0, 185.0)]
+    [InlineData("fish-2152.csv", 33.0, 4100.0, 135.0)]
+    [InlineData("fish-2153.csv", 43.0, 1700.0, 150.0)]
     [InlineData("fish-normal-a.csv", 15.0, 3500.0, 90.0)]
     [InlineData("fish-normal-b.csv", 1.0, 50.0, 50.0)]
     public async Task SteersRecordedReelPaths(string trajectory, double maxOutside, double maxOvershoot, double maxError)
