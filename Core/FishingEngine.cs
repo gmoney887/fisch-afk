@@ -543,6 +543,7 @@ public class FishingEngine : IDisposable
     private void SetRodKinetics(string profileName)
     {
         _activeRodProfile = profileName;
+        _centeringPlan.ResetHoverTrim();
         switch (profileName)
         {
             case "Seraphic":

@@ -1045,7 +1045,33 @@ public class VisionProcessor
             return MeasureBlackReelFill(crop, offsetY, viewportHeight, theme == MinigameTheme.RandomRod ? 8 : 50);
         var fill=FindReelProgress(crop,offsetY,viewportHeight,false,true)
             ?? FindReelProgress(crop,offsetY,viewportHeight,true,true);
-        return fill?.Width/viewportHeight;
+        return fill is { } box ? (box.Width+BurningFillWidth(crop,offsetY,viewportHeight,box))/viewportHeight : null;
+    }
+
+    /// <summary>
+    /// A fire effect fades the leading part of the white fill to orange. Counting
+    /// only the white made progress appear to fall and then pause for up to 2 s.
+    /// Returns the pixels of burning fill directly after the white part.
+    /// </summary>
+    private static int BurningFillWidth(Mat crop, int offsetY, double viewportHeight, Rect white)
+    {
+        int top=Math.Max(0,(int)(viewportHeight*.90)-offsetY)+white.Y;
+        int limit=Math.Min(crop.Width,white.Left+(int)(viewportHeight*.56));
+        if(white.Right>=limit || white.Height<3) return 0;
+        using var ahead=new Mat(crop,new Rect(white.Right,top+1,limit-white.Right,white.Height-2)&new Rect(0,0,crop.Width,crop.Height));
+        if(ahead.Empty()) return 0;
+        using var hsv=new Mat();using var orange=new Mat();
+        Cv2.CvtColor(ahead,hsv,ColorConversionCodes.BGR2HSV);
+        // Bright orange only: snow or haze behind the meter must not extend it.
+        Cv2.InRange(hsv,new Scalar(5,20,150),new Scalar(22,255,255),orange);
+        int end=0,gap=0,allowed=Math.Max(2,(int)Math.Round(viewportHeight*.004));
+        for(int x=0;x<orange.Width && gap<=allowed;x++)
+        {
+            using var column=orange.Col(x);
+            if(Cv2.CountNonZero(column)*2>=orange.Height) { end=x+1; gap=0; }
+            else gap++;
+        }
+        return end;
     }
 
     private static double? MeasureBlackReelFill(Mat crop, int offsetY, double height, int maxValue)
