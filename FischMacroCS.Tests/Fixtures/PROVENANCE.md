@@ -409,6 +409,16 @@ first session ended Unknown or hit the stall timeout. Expected fill widths are t
 `session_20261224_174828_324` (321, 322) and `zoomed-out-*` from `session_20261224_180304_581`
 (44101, 44103). The previous reader returned 100, 81, 100, 100, 69, 60, nothing and nothing for them.
 
+`halibut`: Halibut Harpoon reel-region crops at (968, 1013) on a 3440×1369
+viewport from 2026-12-24. `frame_*` are frames 17, 26, 28, 33 and 47 of
+`session_20261224_200844_904_bb2751649e784d13b786f4533041ba10` (PNG source).
+`play_*` are frames 8 and 40 of
+`session_20261224_200751_367_bfd6bca8e35b4888b8f64defa4c4673b` (JPEG source).
+They cover the "!" disc bright and dim, the harpoons landing, a red slash over
+the marker, a burning progress fill and the marker outside the bar. The gun's
+buttons are drawn from measured colors in `HalibutHarpoonTests` because its
+recorded frames show chat and player names.
+
 ## Covered Shake button, 2026-12-24
 
 `shake_covered.png` is an unmodified 260x200 crop at (1720, 900) of a 3440x1369 live
