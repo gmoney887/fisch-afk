@@ -340,11 +340,11 @@ public class CrateWorkflowTests
         }
     }
 
-    private static (WorkflowResult Result, long Milliseconds) Play(Game game, int limit = 999)
+    private static (WorkflowResult Result, long Milliseconds) Play(Game game, int limit = 999, ICrateObserver? observer = null)
     {
         var clock = new Clock();
         var result = CrateWorkflow.Run(game, () => { clock.Delay(30, default); return new Mat(100, 100, MatType.CV_8UC3, Scalar.Black); },
-            ms => clock.Delay(ms, default), game.Click, game.Key, (text, _) => game.Type(text), default, clock: clock, limit: limit);
+            ms => clock.Delay(ms, default), game.Click, game.Key, (text, _) => game.Type(text), default, clock: clock, limit: limit, observer: observer);
         return (result, clock.Timestamp);
     }
 
@@ -370,6 +370,40 @@ public class CrateWorkflowTests
         Assert.Equal(20, game.Actions.Count(a => a == "type " + CrateWorkflow.StackQuantityRequest));
         // The workflow's own waiting, with a game that reacts at once and 30 ms captures.
         Assert.InRange(milliseconds / 20, 0, 2500);
+    }
+
+    private sealed class Log : ICrateObserver
+    {
+        public readonly List<string> Events = [];
+        public void Confirming(Mat frame) => Events.Add("confirming");
+        public void Opened() => Events.Add("opened");
+        public void Reward(Mat frame) => Events.Add("reward");
+        public void NotOpened() => Events.Add("not opened");
+    }
+
+    [Theory]
+    [InlineData(999)]
+    [InlineData(3)]
+    public void EveryOpenedStackIsShownToTheObserverWithItsReward(int limit)
+    {
+        var log = new Log();
+        Play(WithStacks(3), limit, log);
+        // Each stack: its dialog, then at least two looks at the reward, except with a limit, where the run ends at once.
+        var stacks = string.Join(' ', log.Events).Split("confirming", StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToArray();
+        Assert.Equal(3, stacks.Length);
+        Assert.All(stacks[..2], s => Assert.Equal("opened reward reward", s));
+        Assert.StartsWith("opened reward", stacks[2]);
+    }
+
+    [Fact]
+    public void AnOpeningThatChangedNothingIsTakenBack()
+    {
+        var log = new Log();
+        var game = WithStacks(6);
+        game.OpeningDoesNothing = true;
+        Play(game, observer: log);
+        Assert.Equal(log.Events.Count(e => e == "opened"), log.Events.Count(e => e == "not opened"));
+        Assert.DoesNotContain("reward", log.Events);
     }
 
     [Fact]

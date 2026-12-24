@@ -1505,14 +1505,17 @@ public partial class MainWindow : Window
 
         }
 
-        if (!success && !ct.IsCancellationRequested)
-        {
-            string reason = _engine.PauseReason ?? _engine.LastCrateEvidence
+        bool stopped = ct.IsCancellationRequested;
+        string outcome = success ? "Finished opening crates."
+            : stopped ? "Stopped."
+            : _engine.PauseReason ?? _engine.LastCrateEvidence
                 ?? "Crate opening was not confirmed. Review the local recording for details.";
-            TxtAction.Text = reason;
-            if (!_closing)
-                MessageBox.Show(reason, "Auto Crate Opener", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+        if (!success && !stopped) TxtAction.Text = outcome;
+        if (_closing) return;
+        if (_engine.LastCrateSummary is { } summary)
+            new CrateSummaryDialog(outcome, summary) { Owner = this }.ShowDialog();
+        else if (!success && !stopped)
+            MessageBox.Show(outcome, "Auto Crate Opener", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
 

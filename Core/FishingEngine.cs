@@ -190,6 +190,8 @@ public class FishingEngine : IDisposable
     public string? LastAquariumEvidence { get; private set; }
     public ActionOutcome LastCrateOutcome { get; private set; }
     public string? LastCrateEvidence { get; private set; }
+    /// <summary>Crates and items of the last run, however it ended. Null when it opened nothing.</summary>
+    public string? LastCrateSummary { get; private set; }
 
     private void ValidateGameplay()
     {
@@ -704,7 +706,7 @@ public class FishingEngine : IDisposable
 
     private sealed class RewardReelDetectedException : Exception { }
 
-    private WorkflowResult RunRewardWorkflow(bool aquarium, Action<string>? progress = null, int crateLimit = 1)
+    private WorkflowResult RunRewardWorkflow(bool aquarium, Action<string>? progress = null, int crateLimit = 1, ICrateObserver? crateObserver = null)
     {
         ValidateGameplay();
         int w = _activeGeometry.Width, h = _activeGeometry.Height;
@@ -775,7 +777,7 @@ public class FishingEngine : IDisposable
         }
         return CrateWorkflow.Run(crateVision, CaptureWorkflow, Delay, Click, _input.SendKeyPress, ReplaceText, _operationCancellation,
             message => { SessionLogger.Instance.Log("CRATE-STEP", message); _recorder.RecordEvent("workflow-evidence", new { Workflow = "Crates", Evidence = message }); progress?.Invoke(message); },
-            _clock, crateLimit);
+            _clock, crateLimit, crateObserver);
     }
 
     public string ExecuteAppraisals(string item, string mutation, int limit, Action<string> progress, CancellationToken ct)
@@ -869,7 +871,7 @@ public class FishingEngine : IDisposable
     {
         if (!_coordinator.IsOwner)
         {
-            LastCrateEvidence = null;
+            LastCrateEvidence = LastCrateSummary = null;
             LastCrateOutcome = ActionOutcome.Unknown;
             return RunQueued(() => ExecuteAutoOpenCrates(maxCrateTypes, onProgress, ct), false, ct, demonstration: true);
         }
@@ -880,7 +882,21 @@ public class FishingEngine : IDisposable
         }
         // The saved setting name is retained for compatibility; each opening requests the full selected stack.
         int limit = maxCrateTypes > 0 ? Math.Min(maxCrateTypes, 999) : 999;
-        var result = RunRewardWorkflow(false, onProgress, limit);
+        LastCrateSummary = null;
+        var reader = new Lazy<AppraisalTextReader>();
+        using var tally = new CrateTally((image, scale) => reader.Value.Read(image, scale, CancellationToken.None));
+        WorkflowResult result;
+        try { result = RunRewardWorkflow(false, onProgress, limit, tally); }
+        finally
+        {
+            // Also after Stop or an interruption: the crates opened until then still count.
+            LastCrateSummary = tally.Summary();
+            if (LastCrateSummary != null)
+            {
+                SessionLogger.Instance.Log("CRATES", LastCrateSummary);
+                _recorder.RecordEvent("crate-summary", new { Summary = LastCrateSummary });
+            }
+        }
         LastCrateOutcome = result.Outcome;
         LastCrateEvidence = result.Evidence;
         SessionLogger.Instance.Log("CRATES", result.Evidence);

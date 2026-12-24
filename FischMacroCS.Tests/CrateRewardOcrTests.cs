@@ -1,0 +1,58 @@
+using FischMacroCS.Vision;
+using OpenCvSharp;
+
+namespace FischMacroCS.Tests;
+
+/// <summary>Recorded reward text through the real Windows text recognition.</summary>
+public class CrateRewardOcrTests
+{
+    private static Mat Fixture(string name) => Cv2.ImRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
+
+    private static Mat OnScreen(Mat crop, int x, int y, int height)
+    {
+        using var screen = new Mat(1369, 3440, MatType.CV_8UC3, new Scalar(30, 20, 20));
+        using (var place = new Mat(screen, new Rect(x, y, crop.Width, crop.Height))) crop.CopyTo(place);
+        var scaled = new Mat();
+        Cv2.Resize(screen, scaled, new Size((int)Math.Round(3440 * height / 1369.0), height), 0, 0, InterpolationFlags.Area);
+        return scaled;
+    }
+
+    private static string? Read(Mat frame)
+    {
+        var reader = new AppraisalTextReader();
+        using var region = CrateRewardReader.Notification(frame);
+        var items = CrateRewardReader.ReadNewest(region, frame.Height, (image, scale) => reader.Read(image, scale, default));
+        return items == null ? null : string.Join(", ", items.Select(i => $"{i.Count} {i.Name}"));
+    }
+
+    [Theory]
+    [InlineData("crate_summary_two.png", "2 Worm (Bait)")] // The previous stack's reward is still fading above it.
+    [InlineData("crate_summary_bait.png", "5 Flakes (Bait)")]
+    [InlineData("crate_summary_money.png", "377 C$")]
+    [InlineData("crate_summary_cosmetic.png", "")]
+    public void RecordedRewardsAreRead(string file, string expected)
+    {
+        using var crop = Fixture(file);
+        using var frame = OnScreen(crop, 2824, 930, 1369);
+        Assert.Equal(expected, Read(frame));
+    }
+
+    [Fact]
+    public void ARewardOverBrightSandIsRead()
+    {
+        using var frame = Fixture("crate_ui_16.png");
+        Assert.Equal("5 Seaweed (Bait)", Read(frame));
+    }
+
+    [Theory]
+    [InlineData(1369)]
+    [InlineData(1080)]
+    public void TheRecordedPromptIsRead(int height)
+    {
+        using var crop = Fixture("crate_summary_prompt.png");
+        using var frame = OnScreen(crop, 1570, 600, height);
+        var reader = new AppraisalTextReader();
+        using var prompt = CrateRewardReader.Prompt(frame);
+        Assert.Equal(("Bait Crate", 1), CrateRewardReader.ReadPrompt(prompt, frame.Height, (image, scale) => reader.Read(image, scale, default)));
+    }
+}
