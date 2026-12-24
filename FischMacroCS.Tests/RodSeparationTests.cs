@@ -84,8 +84,7 @@ public class RodSeparationTests
         using var result = Read(new VisionProcessor(), frame);
         string read = $"{width}x{height}: {result.DetectorPath}, bar {result.BarLeft / scale:0}..{result.BarRight / scale:0}, fish {result.FishX / scale:0}";
         Assert.True(result.ResolvedTheme == MinigameTheme.Doomsekkar && result.BarFound && result.FishFound && result.ReelProgressFound, read);
-        // Known: in 16:9 windows the left end reads up to 49 px (5% of the bar) too far left.
-        Assert.True(Math.Abs(result.BarLeft / scale - 1205) <= (scale < 1 ? 50 : 20) && Math.Abs(result.BarRight / scale - 2235) <= 20 &&
+        Assert.True(Math.Abs(result.BarLeft / scale - 1205) <= 20 && Math.Abs(result.BarRight / scale - 2235) <= 20 &&
             Math.Abs(result.FishX / scale - 1723) <= 15, read);
     }
 }
