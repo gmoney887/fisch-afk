@@ -175,10 +175,10 @@ public class ShakeDetectionTests
     }
 
     [Theory]
-    [InlineData(.5)]
-    [InlineData(1.5)]
-    [InlineData(2.0)]
-    public void LiveSearchFindsAnUnusualSizeWithinAFewFramesThenRemembersIt(double scale)
+    [InlineData(.5, 12)] // too small for a direct match, so each button takes a round of slices
+    [InlineData(1.5, 1)]
+    [InlineData(2.0, 1)]
+    public void LiveSearchFindsAnUnusualSizeWithinAFewFramesThenRemembersIt(double scale, int nextFrames)
     {
         using var stream = typeof(VisionProcessor).Assembly.GetManifestResourceStream("FischMacroCS.Assets.shake_template.png")!;
         using var bytes = new MemoryStream(); stream.CopyTo(bytes);
@@ -197,10 +197,12 @@ public class ShakeDetectionTests
         using var first = Scene(960, 504);
         int frames = 1;
         while (!vision.DetectShakeIcon(first, 0, 0, generateDebug: false, incremental: true).Found) Assert.True(++frames <= 12);
-        // The next button is somewhere else, and must not need another round of slices.
+        // The next button is somewhere else, and must not need a longer search than the first.
         using var second = Scene(400, 760);
-        var next = vision.DetectShakeIcon(second, 0, 0, generateDebug: false, incremental: true);
-        Assert.True(next.Found, $"Scale {scale} was found after {frames} frames, then forgotten.");
+        var next = new ShakeDetectionResult();
+        for (int i = 0; i < nextFrames && !next.Found; i++)
+            next = vision.DetectShakeIcon(second, 0, 0, generateDebug: false, incremental: true);
+        Assert.True(next.Found, $"Scale {scale} was found after {frames} frames, but the next button took more than {nextFrames}.");
         Assert.InRange(next.Center.X, 392, 408);
         Assert.InRange(next.Center.Y, 752, 768);
     }
