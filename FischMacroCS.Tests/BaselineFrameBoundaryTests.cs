@@ -23,12 +23,12 @@ public partial class FishingEngineReplayTests
     [InlineData("stop")] [InlineData("focus")] [InlineData("resize")]
     public async Task CenteringReleasesBeforePendingNativeCaptureReturns(string interruption)
     {
-        var clock=new Clock();var desktop=new Desktop();var input=new Input(clock);
+        var clock=new Clock();var desktop=new Desktop {ClientWidth=Desktop.WideWidth};var input=new Input(clock);
         using var pixels=Cv2.ImRead(Path.Combine(AppContext.BaseDirectory,"Fixtures","oath_red_45.png"));
         using var reel=new Mat();double ratio=Desktop.Height/1369.0;
         Cv2.Resize(pixels,reel,new Size((int)Math.Round(pixels.Width*ratio),(int)Math.Round(pixels.Height*ratio)));
         using var frames=new Frames(()=>{
-            var full=new Mat(Desktop.Height,Desktop.Width,MatType.CV_8UC3,Scalar.All(20));
+            var full=new Mat(Desktop.Height,Desktop.WideWidth,MatType.CV_8UC3,Scalar.All(20));
             using var destination=new Mat(full,new Rect((full.Width-reel.Width)/2,(int)Math.Round(1013*ratio),reel.Width,reel.Height));
             reel.CopyTo(destination);return full;
         },clock);
