@@ -408,6 +408,7 @@ Crops at `(968, 1027, 1504, 259)` on a `3440x1369` viewport, frames 235, 236, 23
 
 Frames 299, 380, 388, 391, 394, 396, 397, 398, 399, 401, 402, 418, 438, 440, 446 and 448 use the same crop from `session_20261224_193724_705_21bbc4f49bb74efc83304441e92d9bad` (build 1316fc6). They cover the reel lost to an unpressed parry, with the bar drawn dark while the fish is outside it, the reel over bright water, a second landing spot, a stunned red reel (299), and frames without a reel. `parry_*` 355, 358, 420, 424, 429 and 431 are the same crop from `session_20261224_195447_569` (build 19ff743): the reticle over either end of the bar, and the ball's hit after a live parry (431).
 
+
 `halibut`: Halibut Harpoon reel-region crops at (968, 1013) on a 3440×1369
 viewport from 2026-12-24. `frame_*` are frames 17, 26, 28, 33 and 47 of
 `session_20261224_200844_904_bb2751649e784d13b786f4533041ba10` (PNG source).
@@ -423,6 +424,7 @@ From Garret's 13-stack run, `session_20261224_201355_470_63962ebd70274850a15e734
 `two`, `bait`, `money` and `cosmetic` are the reward rows (2824,930,616,130) of frames 10, 14, 24 and 44, with the game's
 own changelog buttons behind them. `prompt` is the dialog question (1570,600,300,34) of frame 46. No player names or chat.
 
+
 ## Covered Shake button, 2026-12-24
 
 `shake_covered.png` is an unmodified 260x200 crop at (1720, 900) of a 3440x1369 live
@@ -436,3 +438,4 @@ word except "KE". It holds no chat or player names.
 (44101, 44103). The previous reader returned 100, 81, 100, 100, 69, 60, nothing and nothing for them.
 
 `doom_control_195.png`, `doom_control_214.png`, `doom_control_300.png` and `doom_control_335.png` are unchanged reel crops (frames 195, 214, 300, 335) from Doomsekkar session `session_20261224_200324_622_c4bd9bea6236445aa4a685fbf6db9872`, viewport 3440 x 1369, crop origin (968,1013), 1504 x 273. They hold only the reel track and progress meter. The rod has a high Control stat, so its bar is about 1030 px wide; pumpkin bombs cover parts of the bar, its right end runs past the capture, and in frame 300 the bar is dimmed because the fish is outside it. One session and PC, not independent validation.
+

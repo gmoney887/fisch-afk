@@ -91,7 +91,8 @@ public static class HarpoonButtonDetector
         {
             if (shape.Length < 60) continue;
             var disc = Cv2.BoundingRect(shape);
-            if (disc.Width < 24 || disc.Width > scene.Height / 3 || Math.Abs(disc.Width - disc.Height) > Math.Max(2, disc.Width * .08) ||
+            // The scene is 800 px per window height, even when it is only a small piece of the window.
+            if (disc.Width < 24 || disc.Width > 270 || Math.Abs(disc.Width - disc.Height) > Math.Max(2, disc.Width * .08) ||
                 Math.Abs(Cv2.ContourArea(shape) / (Math.PI / 4 * disc.Width * disc.Height) - 1) > .1) continue;
             if (value.Empty()) Cv2.ExtractChannel(hsv, value, 2);
             using var inside = new Mat(value, disc);
