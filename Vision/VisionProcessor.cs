@@ -17,6 +17,8 @@ public class DetectionResult : IDisposable
 
     public bool FishFound { get; set; }
     public bool ReelProgressFound { get; set; }
+    /// <summary>The reel is running, but the game has taken control of the bar away.</summary>
+    public bool ControlStunned { get; set; }
     public bool? CatchNotificationFound { get; set; }
     public bool HasLiveReel => FishFound && (BarFound || ReelProgressFound);
     public MinigameTheme ResolvedTheme { get; set; } = MinigameTheme.Default;
@@ -78,12 +80,13 @@ public class VisionProcessor
     private bool _ordinaryLayoutHint;
     private bool _duskwireHint;
     private bool _randomRodHint;
+    private bool _oppressorHint;
     private Rect? _pointedCaptureHint;
     private Rect? _pointedMeterHint;
     private Size _pointedViewport;
     public Rect GetReelCaptureRegion(Rect ordinary,Size viewport)
     {
-        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=false;_pointedViewport=viewport;}
+        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=false;_pointedViewport=viewport;}
         var region=_pointedCaptureHint is Rect hint?(ordinary|hint)&new Rect(0,0,viewport.Width,viewport.Height):ordinary;
         return _duskwireHint ? new Rect(region.X,region.Y,region.Width,viewport.Height-region.Y) : region;
     }
@@ -139,7 +142,7 @@ public class VisionProcessor
     private MinigameTheme? _lockedTheme;
     private MinigameTheme? _candidateTheme;
     private int _themeMatches;
-    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; }
+    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; }
     private static void MaskBar(Mat hsv, Mat output, MinigameTheme theme)
     {
         switch (theme)
@@ -242,6 +245,12 @@ public class VisionProcessor
                 reading.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 return reading;
             }
+        }
+        if (theme is MinigameTheme.Oppressor or MinigameTheme.AutoCalibrate or MinigameTheme.Default
+            && ReadOppressor(crop, absOffsetX, absOffsetY, scaleFactor * 1080, theme, generateDebug) is { } oppressor)
+        {
+            oppressor.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            return oppressor;
         }
         // Re-prove the acquired pointed layout before scanning other families.
         // A miss still probes Duskwire and ordinary rods on this same frame.
@@ -377,6 +386,45 @@ public class VisionProcessor
         result.FamilyProbeLatencyMs=familyMs;
         result.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         return result;
+    }
+
+    private DetectionResult? ReadOppressor(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
+    {
+        bool selected = theme == MinigameTheme.Oppressor;
+        var observed = OppressorReelDetector.Find(crop, y, height);
+        double? fill = OppressorReelDetector.MeasureFill(crop, y, height);
+        // Bar and blade together identify the rod. After that, either one of the
+        // bar, the meter or the stun keeps the frets away from the other readers.
+        bool acquired = observed is { Blade: not null };
+        bool stunned = !acquired && (_oppressorHint || selected) && OppressorReelDetector.IsStunned(crop, y, height);
+        bool continuing = (_oppressorHint || selected) && (observed.HasValue || fill.HasValue || stunned);
+        if (!acquired && !continuing)
+        {
+            _oppressorHint = false;
+            return selected ? new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor } : null;
+        }
+        _oppressorHint = true;
+        _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+        _pointedCaptureHint = _pointedMeterHint = null;
+        var reading = new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor,
+            ReelProgressFound = fill.HasValue, ControlStunned = stunned, AnnotatedFrame = debug ? crop.Clone() : null };
+        if (observed is not { } reel) return reading;
+        reading.BarFound = true;
+        reading.BarLeft = x + reel.Body.Left;
+        reading.BarRight = x + reel.Body.Right;
+        reading.BarWidth = reel.Body.Width;
+        reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
+        if (reel.Blade is Rect blade)
+        {
+            reading.FishFound = true;
+            reading.FishX = x + blade.X + blade.Width / 2;
+        }
+        if (reading.AnnotatedFrame is { } frame)
+        {
+            Cv2.Rectangle(frame, reel.Body, Scalar.LimeGreen, 2);
+            if (reel.Blade is Rect marker) Cv2.Rectangle(frame, marker, Scalar.Yellow, 2);
+        }
+        return reading;
     }
 
     private DetectionResult ProcessTrackLegacy(Mat crop, int absOffsetX, int absOffsetY, double scaleFactor, MinigameTheme theme, bool generateDebug)
@@ -1041,6 +1089,7 @@ public class VisionProcessor
     public static double? MeasureReelProgressFill(Mat crop, int offsetY, double viewportHeight, MinigameTheme theme=MinigameTheme.Default)
     {
         if(crop.Empty() || viewportHeight<200) return null;
+        if(theme==MinigameTheme.Oppressor) return OppressorReelDetector.MeasureFill(crop, offsetY, viewportHeight);
         if(theme is MinigameTheme.Duskwire or MinigameTheme.RandomRod)
             return MeasureBlackReelFill(crop, offsetY, viewportHeight, theme == MinigameTheme.RandomRod ? 8 : 50);
         var fill=FindReelProgress(crop,offsetY,viewportHeight,false,true)

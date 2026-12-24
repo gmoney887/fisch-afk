@@ -17,7 +17,8 @@ public enum MinigameTheme
     Duskwire,
     Hammyshork,
     RandomRod = 10,
-    Wishkeeper = 11
+    Wishkeeper = 11,
+    Oppressor = 12
 }
 
 public class Settings
