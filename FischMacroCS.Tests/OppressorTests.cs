@@ -102,7 +102,7 @@ public class OppressorTests
             // Nothing here may veto the search for the catch text.
             if (water.DetectorPath == "Oppressor") Assert.Null(water.CatchNotificationFound);
         }
-        // A dark panel alone never identifies the rod.
+        // Frame 299 is a stunned reel; without a readable blade it does not identify the rod.
         using var fresh = Read(new VisionProcessor(), 299);
         Assert.NotEqual(MinigameTheme.Oppressor, fresh.ResolvedTheme);
     }
@@ -142,6 +142,117 @@ public class OppressorTests
             using var crop = Frame(id);
             Assert.Null(OppressorParryDetector.Find(crop, 0, Y, 1369));
         }
+    }
+
+    // Frames parry_*: session_20261224_195447_569, parries that worked live and
+    // then lost the reel, because the ball's hit shakes, tilts and flashes it.
+    private static Mat Parry(int id) => Cv2.ImRead(Path.Combine(AppContext.BaseDirectory,
+        "Fixtures", "oppressor", $"parry_{id:00000000}.png"));
+
+    private static DetectionResult ReadParry(VisionProcessor vision, Mat source, double scale)
+    {
+        using var crop = new Mat();
+        Cv2.Resize(source, crop, new Size(), scale, scale, InterpolationFlags.Area);
+        return vision.ProcessTrack(crop, (int)Math.Round(X * scale), (int)Math.Round(Y * scale), 1369 * scale / 1080, MinigameTheme.AutoCalibrate, false);
+    }
+
+    [Theory]
+    [InlineData(1369)] [InlineData(1080)] [InlineData(720)]
+    public void FollowsTheBarUnderTheBallAndTheReticle(int height)
+    {
+        double scale = height / 1369.0;
+        // 431: the ball hides the left half of a tilted, flashing bar. 420, 424 and
+        // 358: the reticle covers one end.
+        foreach (var (id, left, right) in new[] { (355, 647, 1202), (358, 696, 1251), (420, 408, 964), (424, 251, 806), (429, 243, 799), (431, 301, 857) })
+        {
+            var vision = new VisionProcessor();
+            using (Read(vision, 264, scale)) { }
+            using var source = Parry(id);
+            using var result = ReadParry(vision, source, scale);
+            Assert.True(result.BarFound && result.ResolvedTheme == MinigameTheme.Oppressor &&
+                Math.Abs(result.BarLeft / scale - X - left) <= 9 && Math.Abs(result.BarRight / scale - X - right) <= 9,
+                $"Frame {id} at {height}: {result.DetectorPath}, bar {result.BarLeft / scale - X:0}..{result.BarRight / scale - X:0}");
+        }
+    }
+
+    // Synthetic: only the last of the recorded parries kept its frames, so other
+    // tilts are made by shearing real ones.
+    [Theory]
+    [InlineData(-.02, 0)] [InlineData(-.01, 20)] [InlineData(.01, -12)] [InlineData(.02, 0)]
+    public void FollowsATiltedReel(double slope, int drop)
+    {
+        using var turn = new Mat(2, 3, MatType.CV_64F, Scalar.All(0));
+        turn.Set(0, 0, 1.0); turn.Set(1, 1, 1.0); turn.Set(1, 0, slope); turn.Set(1, 2, drop - slope * 752);
+        foreach (var (id, left, right, fish) in new[] { (264, 472, 1031, 751), (380, 474, 1030, 751), (394, 399, 954, 566), (446, 663, 1212, 881) })
+        {
+            var vision = new VisionProcessor();
+            using (Read(vision, 264)) { }
+            using var source = Frame(id); using var tilted = new Mat();
+            Cv2.WarpAffine(source, tilted, turn, source.Size());
+            using var result = ReadParry(vision, tilted, 1);
+            Assert.True(result.BarFound && result.FishFound && Math.Abs(result.BarLeft - X - left) <= 9 &&
+                Math.Abs(result.BarRight - X - right) <= 9 && Math.Abs(result.FishX - X - fish) <= 8,
+                $"Frame {id}: {result.DetectorPath}, bar {result.BarLeft - X}..{result.BarRight - X}, fish {result.FishX - X}");
+        }
+    }
+
+    [Fact]
+    public void OtherReadersStayOffTheReelWhileItCannotBeRead()
+    {
+        var vision = new VisionProcessor();
+        using (Read(vision, 264)) { }
+        using var blank = new Mat(259, 1504, MatType.CV_8UC3, new Scalar(150, 140, 120));
+        for (int i = 0; i < 20; i++)
+        {
+            using var result = ReadParry(vision, blank, 1);
+            Assert.True(result.DetectorPath == "Oppressor" && !result.BarFound && !result.HasLiveReel);
+            Assert.Null(result.CatchNotificationFound);
+        }
+        VisionProcessor other = new();
+        using var untracked = ReadParry(other, blank, 1);
+        Assert.NotEqual("Oppressor", untracked.DetectorPath);
+    }
+
+    // The recorded spot was 330 px away and closed in 1.45 s; the bar was still 85 px short.
+    [Theory]
+    [InlineData(330)] [InlineData(-330)]
+    public void HurryingReachesTheSpotInTimeWithoutRunningPastIt(double distance)
+    {
+        double Run(bool hurry, out double past)
+        {
+            const double pull = 696, fall = 560; double bar = 0, v = 0, held = 0, reached = double.NaN; past = 0;
+            var plan = new ReelActuationPlan(); bool down = false;
+            for (double ms = 0; ms < 3000; ms += 4)
+            {
+                if (ms % 20 == 0)
+                {
+                    plan.Configure(ms, bar, v, distance, 0, pull, fall, down);
+                    if (hurry) plan.Hurry();
+                    Assert.True(plan.TryDuty(ms, out held));
+                }
+                down = ms % 20 < held * 20;
+                v += (down ? pull : -fall) * .004; bar += v * .004;
+                if (double.IsNaN(reached) && Math.Abs(distance - bar) <= 60) reached = ms;
+                past = Math.Max(past, (bar - distance) * Math.Sign(distance));
+            }
+            return reached;
+        }
+        double fast = Run(true, out double overshoot), slow = Run(false, out _);
+        Assert.True(fast <= 1200 && fast < slow, $"{fast} ms against {slow} ms");
+        Assert.InRange(overshoot, 0, 40);
+    }
+
+    [Fact]
+    public void WaitsForTheReturnedBallOnlyAfterAPress()
+    {
+        var parry = new OppressorParry();
+        Assert.False(parry.AwaitingReturn(0));
+        Assert.True(parry.Observe(1000, new ParryMark(684, 776, true), 400, 960));
+        Assert.False(parry.Observe(1600, null, 400, 960));
+        Assert.True(parry.AwaitingReturn(3400));
+        Assert.False(parry.AwaitingReturn(3600));
+        parry.Reset();
+        Assert.False(parry.AwaitingReturn(1100));
     }
 
     [Fact]
@@ -200,6 +311,52 @@ public class OppressorTests
 
 public partial class FishingEngineReplayTests
 {
+    // What followed two live parries: the hit, then a reel the app cannot read. It
+    // must keep the bar up for the returned ball and stay in the reel.
+    [Theory]
+    [InlineData(35)] [InlineData(70)]
+    public async Task OppressorKeepsHoldingWhileTheHitHidesTheReel(int cadence)
+    {
+        var clock = new Clock { CaptureMs = cadence }; var input = new Input(clock);
+        var desktop = new Desktop { ClientWidth = 3440, ClientHeight = 1369 };
+        string root = Path.Combine(AppContext.BaseDirectory, "Fixtures", "oppressor");
+        (string Name, int Ms)[] script = [("frame_00000264", 900), ("frame_00000346", 500), ("frame_00000348", 400), ("frame_00000235", 200),
+            ("parry_00000431", 300), ("", 1400), ("frame_00000264", 800)];
+        var images = script.Where(s => s.Name != "").Select(s => s.Name).Distinct().ToDictionary(n => n, n => Cv2.ImRead(Path.Combine(root, n + ".png")));
+        long? started = null; string phase = "";
+        using var frames = new Frames(() =>
+        {
+            double elapsed = clock.Timestamp - (started ?? clock.Timestamp), end = 0; phase = script[^1].Name;
+            foreach (var (name, ms) in script) { end += ms; if (elapsed < end) { phase = name; break; } }
+            var full = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(120));
+            if (phase != "") { using var roi = new Mat(full, new Rect(968, 1027, 1504, 259)); images[phase].CopyTo(roi); }
+            return full;
+        }, clock);
+        using var engine = new FishingEngine(new Settings { EnableRecording = false, EnableAutoClaimAquarium = false,
+            EnableAntiAfk = false, EnableWatchdogRecovery = false }, frames, frames, clock: clock, desktop: desktop, hardware: input);
+        int presses = 0, blindDown = 0, blindUp = 0; string? left = null; var trace = new List<string>();
+        input.AfterMouseEvent = flags => { if (flags == (int)FischMacroCS.Native.Win32.MOUSEEVENTF_RIGHTDOWN) presses++; };
+        engine.OnTelemetry += t =>
+        {
+            if (t.State == MacroState.Reeling)
+            {
+                started ??= clock.Timestamp;
+                if (trace.Count == 0 || !trace[^1].EndsWith(t.Action)) trace.Add($"{clock.Timestamp - started} {t.Action}");
+                if (t.Action == "Holding through the parry") { if (input.Held) blindDown++; else blindUp++; }
+            }
+            else if (started.HasValue && t.State != MacroState.Stopped) left ??= $"{t.State} during '{phase}' at {clock.Timestamp - started} ms, {presses} presses: {string.Join(" | ", trace)}";
+            t.Dispose();
+        };
+        clock.Tick = () => { if (started is long s && clock.Timestamp - s > script.Sum(x => x.Ms) - 150 || clock.Timestamp > 20000) engine.Stop(); };
+        engine.Start();
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(30)); }
+        finally { engine.Stop(); foreach (var image in images.Values) image.Dispose(); }
+        Assert.True(started.HasValue, engine.PauseReason);
+        Assert.True(left is null, left);
+        Assert.Equal(1, presses);
+        Assert.True(blindDown > 0 && blindUp > 0, $"held {blindDown}, released {blindUp}");
+        Assert.False(input.Held);
+    }
     // The reel that was lost live: same frames, same order. The bar reaches the
     // spot only after the blade has left it, so it is dark when the spot lights up.
     [Theory]

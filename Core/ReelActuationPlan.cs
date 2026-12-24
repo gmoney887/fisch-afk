@@ -15,6 +15,7 @@ public sealed class ReelActuationPlan
     private double _edgeUntil;
     private double _centerNoise;
     private double _disturbance;
+    private double _positionGain = 1, _brakeShare = 1;
     // Learned correction to the profile's hover balance, px/s^2. Recorded reels
     // (2026-12-22) hover at a 0.50 duty where the Standard profile asks for 0.43,
     // which parked the bar about 22 px left of the fish in every reel. It carries
@@ -37,7 +38,7 @@ public sealed class ReelActuationPlan
         _fishAcceleration = fishAcceleration;
         _disturbance = disturbanceAcceleration;
         _decisionAt = nowMs;
-        _edgeInput = null;
+        _edgeInput = null; _positionGain = _brakeShare = 1;
         _edgeUntil = nowMs + 32; // At most two 16 ms pulses, superseded by each observation.
         _centerNoise = Math.Clamp(barHalfWidth * .006, .5, 2);
         // Include the independently current positions even if an imperfect
@@ -67,6 +68,9 @@ public sealed class ReelActuationPlan
         _down = held;
     }
 
+    /// <summary>Close the distance in a fraction of the usual second, for a spot that must be reached in time.</summary>
+    public void Hurry() { _positionGain = 3; _brakeShare = .6; }
+
     public void KeepEdgeInput(bool held) => _edgeInput = held;
 
     public bool TryDuty(double nowMs, out double duty)
@@ -87,9 +91,9 @@ public sealed class ReelActuationPlan
         // Linear PD alone can demand more velocity than bounded release/pull
         // can stop. Keep its desired relative velocity inside the CURRENT
         // stopping-distance envelope, smoothly tapering to exact 0.0px lock.
-        const double positionGain = 1, velocityGain = 4;
-        double maxSpeed = Math.Sqrt(2.0 * brake * remaining);
-        double relativeTarget = Math.Sign(error) * Math.Min(positionGain * remaining, maxSpeed);
+        const double velocityGain = 4;
+        double maxSpeed = Math.Sqrt(2.0 * brake * _brakeShare * remaining);
+        double relativeTarget = Math.Sign(error) * Math.Min(_positionGain * remaining, maxSpeed);
         double desiredVelocity = Math.Clamp(_fishVelocity + relativeTarget, -1400, 1400);
         // Damped tracking with margin for delayed input response. Current
         // input/force and stopping limits bound every command.

@@ -81,6 +81,10 @@ public class VisionProcessor
     private bool _duskwireHint;
     private bool _randomRodHint;
     private bool _oppressorHint;
+    private int _oppressorWidth, _oppressorMissed;
+    // While the ball hits, the reel can be unreadable for a moment. Its frets
+    // look like fish and bars to the other readers, so keep them off it.
+    private const int OppressorMissesAllowed = 45;
     private Rect? _pointedCaptureHint;
     private Rect? _pointedMeterHint;
     private Size _pointedViewport;
@@ -391,20 +395,25 @@ public class VisionProcessor
     private DetectionResult? ReadOppressor(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
     {
         bool selected = theme == MinigameTheme.Oppressor;
-        var observed = OppressorReelDetector.Find(crop, y, height, _oppressorHint || selected);
+        if (!_oppressorHint) _oppressorWidth = _oppressorMissed = 0;
+        var observed = OppressorReelDetector.Find(crop, y, height, _oppressorHint || selected, _oppressorWidth, out bool wholeBar, out bool shaken);
         double? fill = OppressorReelDetector.MeasureFill(crop, y, height);
         // Bar and blade together identify the rod. After that, the bar, the
         // fretboard or the stun keeps the frets away from the other readers.
         bool acquired = observed is { Blade: not null };
         bool stunned = !acquired && (_oppressorHint || selected) && OppressorReelDetector.IsStunned(crop, y, height);
-        bool neck = observed.HasValue || stunned || (_oppressorHint || selected) && OppressorReelDetector.ShowsNeck(crop, y, height);
+        bool neck = observed.HasValue || stunned || shaken || (_oppressorHint || selected) && OppressorReelDetector.ShowsNeck(crop, y, height);
         bool continuing = (_oppressorHint || selected) && neck;
         if (!acquired && !continuing)
         {
+            if (_oppressorHint && ++_oppressorMissed <= OppressorMissesAllowed)
+                return new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor };
             _oppressorHint = false;
             return selected ? new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor } : null;
         }
         _oppressorHint = true;
+        _oppressorMissed = 0;
+        if (wholeBar && observed is { } full) _oppressorWidth = full.Body.Width;
         _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
         _pointedCaptureHint = _pointedMeterHint = null;
         var reading = new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor,
