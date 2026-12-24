@@ -824,9 +824,7 @@ public partial class FishingEngineReplayTests
             if (state == MacroState.Casting && input.Held && !hideCast)
             {
                 // Synthetic near-full cast bar; real CV and predictive release still execute.
-                Cv2.Rectangle(full, new Rect(full.Width / 2 - 10, 410, 20, 8), new Scalar(40, 220, 60), -1);
-                Cv2.Rectangle(full, new Rect(full.Width / 2 - 5, 418, 10, 310), new Scalar(15, 15, 15), -1);
-                Cv2.Rectangle(full, new Rect(full.Width / 2 - 5, 422, 10, 306), Scalar.White, -1);
+                DrawnCastMeter.Draw(full, new Rect(full.Width / 2 - 7, 410, 13, 318), 98);
             }
             if (state == MacroState.Luring)
             {

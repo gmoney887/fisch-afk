@@ -69,36 +69,8 @@ public class CastBarVisionTests
     [InlineData(0.99)] // 99% fill (peak sweet spot)
     public void DetectCastBarROI_SyntheticCastBar_AccuratelyMeasuresFill(double targetFillRatio)
     {
-        // Programmatically generate a realistic Fisch cast bar:
-        // Frame: 200x350 (Dark ocean backdrop)
-        int frameW = 200;
-        int frameH = 350;
-        using var frame = new Mat(frameH, frameW, MatType.CV_8UC3, new Scalar(30, 25, 20));
-
-        // 1. Draw Green Cap at Y=30, center X=100
-        int capW = 20;
-        int capH = 8;
-        int capX = 100 - capW / 2;
-        int capY = 30;
-        // In Fisch, the cap is vivid green (BGR: 40, 220, 60)
-        Cv2.Rectangle(frame, new Rect(capX, capY, capW, capH), new Scalar(40, 220, 60), -1);
-
-        // 2. Bar column under cap:
-        // Starts at capY + capH = 38
-        // Ends at frameH - 1 = 349
-        int barTopY = capY + capH;
-        int barBottomY = frameH - 1;
-        int totalBarHeight = barBottomY - barTopY;
-        int colW = 10;
-        int colX = 100 - colW / 2;
-
-        // Draw dark container background
-        Cv2.Rectangle(frame, new Rect(colX, barTopY, colW, totalBarHeight), new Scalar(15, 15, 15), -1);
-
-        // 3. Draw White Power Fill rising from the bottom:
-        int fillHeight = (int)Math.Round(totalBarHeight * targetFillRatio);
-        int fillTopY = barBottomY - fillHeight;
-        Cv2.Rectangle(frame, new Rect(colX, fillTopY, colW, fillHeight), new Scalar(255, 255, 255), -1);
+        using var frame = new Mat(350, 200, MatType.CV_8UC3, new Scalar(30, 25, 20));
+        DrawnCastMeter.Draw(frame, new Rect(94, 30, 13, 300), targetFillRatio * 100);
 
         // Execute Detection
         var res = _vision.DetectCastBarROI(frame, 1080, 0, 0, MinigameTheme.Default, false);
@@ -111,28 +83,8 @@ public class CastBarVisionTests
     [Fact]
     public void DetectCastBarROI_ZoomedOutTinyCap_Detected()
     {
-        // Test high-resolution or zoomed out billboard scaling:
-        // Cap size 8x3 pixels
-        int frameW = 200;
-        int frameH = 300;
-        using var frame = new Mat(frameH, frameW, MatType.CV_8UC3, new Scalar(30, 25, 20));
-
-        int capW = 8;
-        int capH = 3;
-        int capX = 100 - capW / 2;
-        int capY = 40;
-        Cv2.Rectangle(frame, new Rect(capX, capY, capW, capH), new Scalar(40, 220, 60), -1);
-
-        int barTopY = capY + capH;
-        int barBottomY = frameH - 1;
-        int totalBarHeight = barBottomY - barTopY;
-        int colW = 4;
-        int colX = 100 - colW / 2;
-
-        // 50% fill
-        int fillHeight = totalBarHeight / 2;
-        int fillTopY = barBottomY - fillHeight;
-        Cv2.Rectangle(frame, new Rect(colX, fillTopY, colW, fillHeight), new Scalar(255, 255, 255), -1);
+        using var frame = new Mat(300, 200, MatType.CV_8UC3, new Scalar(30, 25, 20));
+        DrawnCastMeter.Draw(frame, new Rect(99, 40, 3, 24), 50);
 
         var res = _vision.DetectCastBarROI(frame, 1080, 0, 0, MinigameTheme.Default, false);
 
@@ -205,17 +157,13 @@ public class CastBarVisionTests
     }
 
     [Fact]
-    public void DetectCastBarROI_ZoomedOutSixPixelCapAt1369p_DetectsBar()
+    public void DetectCastBarROI_SixPixelWideMeterAt1369p_DetectsBar()
     {
         using var roi = new Mat(684, 766, MatType.CV_8UC3, new Scalar(30, 25, 20));
-        // 6x6 zoomed-out green cap (6x3 top bar + 1px side legs) above a 3px-wide 84px white column at 1369p
-        Cv2.Rectangle(roi, new Rect(447, 262, 6, 3), new Scalar(120, 235, 95), -1);
-        Cv2.Rectangle(roi, new Rect(447, 265, 1, 3), new Scalar(120, 235, 95), -1);
-        Cv2.Rectangle(roi, new Rect(452, 265, 1, 3), new Scalar(120, 235, 95), -1);
-        Cv2.Rectangle(roi, new Rect(449, 294, 3, 84), new Scalar(245, 245, 245), -1);
+        DrawnCastMeter.Draw(roi, new Rect(447, 262, 6, 116), 74);
 
         var result = _vision.DetectCastBarROI(roi, fullClientH: 1369, generateDebug: false);
         Assert.True(result.Found);
-        Assert.InRange(result.FillPercent, 65.0, 85.0);
+        Assert.InRange(result.FillPercent, 72.0, 76.0);
     }
 }

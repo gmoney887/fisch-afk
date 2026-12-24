@@ -232,24 +232,14 @@ public class MultiResolutionTests
         int centerX = width / 2;
         int barTopY = (int)Math.Round(height * 0.35);
 
-        // Draw green cap
-        double scale = height / 1080.0;
-        int capW = (int)Math.Round(24 * scale);
-        int capH = (int)Math.Round(10 * scale);
-        int capX = centerX - (capW / 2);
-        Cv2.Rectangle(fullFrame, new Rect(capX, barTopY, capW, capH), new Scalar(40, 220, 60), -1);
-
-        // Draw white power fill column
-        int colW = (int)Math.Round(12 * scale);
-        int colH = (int)Math.Round(120 * scale);
-        int colX = centerX - (colW / 2);
-        int colY = barTopY + capH;
-        Cv2.Rectangle(fullFrame, new Rect(colX, colY, colW, colH), new Scalar(255, 255, 255), -1);
+        int barH = (int)Math.Round(120 * height / 1080.0);
+        int barW = (int)Math.Round(barH / 27.0) + 2;
+        DrawnCastMeter.Draw(fullFrame, new Rect(centerX - barW / 2, barTopY, barW, barH), 90);
 
         var res = _vision.DetectCastBar(fullFrame, MinigameTheme.Default, false);
 
         Assert.True(res.Found, $"Overhead cast bar must be detected on {label} ({width}x{height})");
-        Assert.InRange(res.FillPercent, 80.0, 100.0);
+        Assert.InRange(res.FillPercent, 87.0, 93.0);
     }
 
     [Theory]
