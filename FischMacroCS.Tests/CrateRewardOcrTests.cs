@@ -37,6 +37,19 @@ public class CrateRewardOcrTests
         Assert.Equal(expected, Read(frame));
     }
 
+    // The game's own event window shows its text and buttons right behind these rewards.
+    [Theory]
+    [InlineData("crate_summary_overlap_long.png", 805, "4 Shark Head (Bait), 6 Fish Head (Bait), 6 Weird Algae (Bait), 7 Night Shrimp (Bait), " +
+        "3 Instant Catcher (Bait), 9 Super Flakes (Bait), 3 Rapid Catcher (Bait), 4 Squid (Bait), 17 Maggot (Bait)")]
+    [InlineData("crate_summary_overlap_mixed.png", 890, "270 C$, 6 Seaweed (Bait), 3 Bagel (Bait), 1 Carp, 1 Sockeye Salmon, 1 Minnow")]
+    [InlineData("crate_summary_overlap_heading.png", 965, "1 Sturgeon, 1 Amberjack")]
+    public void RewardsOverOtherTextAreRead(string file, int y, string expected)
+    {
+        using var crop = Fixture(file);
+        using var frame = OnScreen(crop, 3090, y, 1369);
+        Assert.Equal(expected, Read(frame));
+    }
+
     [Fact]
     public void ARewardOverBrightSandIsRead()
     {
