@@ -2812,7 +2812,9 @@ public class FishingEngine : IDisposable
                 // recognised; that half-bar dragged the bar estimate far off.
                 // A sudden collapse in width is not trusted until it persists
                 // (a real width change holds; a clipped read does not).
-                if (detect.BarFound && _prevBarWidth > 0 && detect.BarWidth < _prevBarWidth * .85)
+                // A missed Oppressor parry really does shrink the bar to 0.85x.
+                double clippedBar = detect.ResolvedTheme == MinigameTheme.Oppressor ? .8 : .85;
+                if (detect.BarFound && _prevBarWidth > 0 && detect.BarWidth < _prevBarWidth * clippedBar)
                 {
                     if (_narrowBarSinceMs <= 0 || Math.Abs(detect.BarWidth - _narrowBarWidth) > _narrowBarWidth * .05)
                     { _narrowBarSinceMs = observationMs; _narrowBarWidth = detect.BarWidth; }
@@ -3013,12 +3015,15 @@ public class FishingEngine : IDisposable
                 // The Oppressor's spiked ball must be parried: keep the bar over its
                 // landing spot and press the special action when the spot lights up.
                 bool coveringParry = false;
-                if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.Oppressor && detect.BarFound)
+                if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.Oppressor && !detect.ControlStunned)
                 {
                     var mark = OppressorParryDetector.Find(crop!, trackX1, trackY1, winH);
-                    if (_parry.Observe(observationMs, mark, detect.BarLeft, detect.BarRight))
-                        PressSpecialAction(mark!.Value, detect.BarLeft, detect.BarRight);
-                    if (_parry.TryTarget(decisionMs, detect.BarWidth, hasFishTarget ? targetFishX : targetBarCenter, out double coverX))
+                    int spotBarLeft = targetBarLeft, spotBarRight = targetBarRight;
+                    // A brief unread bar must not cost the parry: an unanswered spot
+                    // is a certain miss, so press on the last evidence there is.
+                    if (_parry.Observe(observationMs, mark, spotBarLeft, spotBarRight, hasBarTarget))
+                        PressSpecialAction(mark!.Value, spotBarLeft, spotBarRight);
+                    if (hasBarTarget && _parry.TryTarget(decisionMs, barW, hasFishTarget ? targetFishX : targetBarCenter, out double coverX))
                     { targetFishX = coverX; hasFishTarget = coveringParry = true; }
                 }
                 // Dynamic Bar-Relative Geometry (Calibrated via active Rod Profile)

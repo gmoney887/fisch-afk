@@ -391,13 +391,14 @@ public class VisionProcessor
     private DetectionResult? ReadOppressor(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
     {
         bool selected = theme == MinigameTheme.Oppressor;
-        var observed = OppressorReelDetector.Find(crop, y, height);
+        var observed = OppressorReelDetector.Find(crop, y, height, _oppressorHint || selected);
         double? fill = OppressorReelDetector.MeasureFill(crop, y, height);
-        // Bar and blade together identify the rod. After that, either one of the
-        // bar, the meter or the stun keeps the frets away from the other readers.
+        // Bar and blade together identify the rod. After that, the bar, the
+        // fretboard or the stun keeps the frets away from the other readers.
         bool acquired = observed is { Blade: not null };
         bool stunned = !acquired && (_oppressorHint || selected) && OppressorReelDetector.IsStunned(crop, y, height);
-        bool continuing = (_oppressorHint || selected) && (observed.HasValue || fill.HasValue || stunned);
+        bool neck = observed.HasValue || stunned || (_oppressorHint || selected) && OppressorReelDetector.ShowsNeck(crop, y, height);
+        bool continuing = (_oppressorHint || selected) && neck;
         if (!acquired && !continuing)
         {
             _oppressorHint = false;
@@ -407,7 +408,10 @@ public class VisionProcessor
         _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
         _pointedCaptureHint = _pointedMeterHint = null;
         var reading = new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor,
-            ReelProgressFound = fill.HasValue, ControlStunned = stunned, AnnotatedFrame = debug ? crop.Clone() : null };
+            ReelProgressFound = fill.HasValue && neck, ControlStunned = stunned, AnnotatedFrame = debug ? crop.Clone() : null };
+        // The reel is still up, so there is no catch to look for yet. That search
+        // takes about ten times longer than a frame and outlasts the parry window.
+        if (observed.HasValue || stunned) reading.CatchNotificationFound = false;
         if (observed is not { } reel) return reading;
         reading.BarFound = true;
         reading.BarLeft = x + reel.Body.Left;
