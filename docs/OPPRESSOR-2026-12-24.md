@@ -54,16 +54,36 @@ Seven reels, three Unknown, and no parry was pressed in any of them.
 Guides (fischgame.wiki, fischcalculator.com) add: a new ball every 8-15 s, and a
 miss costs 0.85x Control and 0.88x progress besides the 2 s stun.
 
+## Third live test (build 19ff743, session_20261224_195447_569)
+
+Six reels, three parry presses, two reels counted Unknown.
+
+- **Right click parries, whatever the Special Action Keybind says.** The setting was on
+  Shift. After the third press the ball bounces off with a pale flash and no red (frame
+  431). After the second, progress went from about 53% to about 74% before the
+  returned ball hit two seconds later. So no key setting is needed. This rests on two
+  presses in one session.
+- **The bar was let go after each parry.** The hit shakes, tilts and flashes the reel.
+  The reader lost it, other readers took the frets for fish and bars at about 6-15 looks a
+  second, and the mouse was released, so the returned ball was missed. The neck
+  is now found by its pale top line at any small tilt and turned level before reading.
+  While nothing can be read after a press, the bar hovers and the app stays in the reel.
+- **Too slow to the spot.** Normal centring aims to close a gap in about a second. A
+  spot 330 px away closed in 1.45 s with the bar 85 px short, and no press was made
+  (frames 346-361). Covering a spot now closes at three times that rate.
+- **Reticle over the bar's end.** The hidden end was cut off, so the bar's centre was read
+  up to 90 px wrong. The known width is measured from the visible end instead.
+- Frames after a parry are now kept in recordings. The first two had been rotated out.
 ## Limits
-- Dark-bar parries are not yet tested in a live game. No recording shows a successful parry, so the
-  length of the glow and the right-click press are unproven.
+- Only frames 431 and 432 show the reel right after a parry. Other tilts are tested on sheared
+  copies of real frames. Parrying the returned ball is unproven live.
 - Only one glowing frame and one stunned frame were retained.
 - Rod kinetics stay on the Standard profile. The rod's bar moves 1.3x faster, and
   no retained frames show enough motion to measure it.
-- A changed special action key is not detected.
+- If the game ever stops accepting right click, the key setting would have to be supported.
 
 ## Test results
 
-Full suite: 1,435 passed, 4 skipped, 1 failed. The failure,
+Full suite on the first build (1316fc6): 1,435 passed, 4 skipped, 1 failed. The failure,
 `ChangedViewDuringOrAfterCatchAllowsProductiveFishing(changeAfterCatch: True)`,
 hits its 30 s host timeout on the unchanged base 38bd4b5 as well.

@@ -677,8 +677,9 @@ public class FishingEngine : IDisposable
         }
     }
 
-    // Right click is Fisch's default special action button on PC. Shift is the
-    // other default, but it can also toggle Roblox's shift lock.
+    // Right click works whatever the "Special Action Keybind" setting says: the
+    // 2026-12-24 session parried with it while that setting was on Shift. Shift can
+    // also toggle Roblox's shift lock.
     private void PressSpecialAction(ParryMark mark, int barLeft, int barRight)
     {
         _input.mouse_event((int)Win32.MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
@@ -3061,6 +3062,8 @@ public class FishingEngine : IDisposable
                     double release = (Config.EnableAdaptiveRodDynamics ? _releaseEstimator?.Pull ?? _gravityFallAccel / 1188.0 : _gravityFallAccel / 1188.0) * trackW;
                     _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, targetFishX, dodging || coveringParry ? 0 : _fishVelocity,
                         _estRodPullAccel, release, _isMouseDown, trackLeft: trackX1, trackRight: trackX2, barHalfWidth: barW / 2.0);
+                    // The spot closes in about a second and a half; normal centring needs longer.
+                    if (coveringParry) _centeringPlan.Hurry();
                     _centeringUntil = decisionMs + 250;
                     _nextCenteringPulse = decisionMs + 16;
 
@@ -3155,9 +3158,13 @@ public class FishingEngine : IDisposable
                         }
                     }
                 }
-                else if (hasBarTarget)
+                else if (hasBarTarget || detect.ResolvedTheme == MinigameTheme.Oppressor && !detect.ControlStunned &&
+                    !_catchBannerSeen && _parry.AwaitingReturn(observationMs))
                 {
-                    action = "Searching for Needle...";
+                    // The hit shakes the reel. Hover so the bar stays about where it
+                    // is; letting go drops it to the far left before the ball returns.
+                    if (!hasBarTarget) _lastBarSeenTime = _clock.Timestamp;
+                    action = hasBarTarget ? "Searching for Needle..." : "Holding through the parry";
                     if (GetElapsedMs(_lastPulseTime) >= _pulseDuration)
                     {
                         _pulseState = !_pulseState;

@@ -11,25 +11,126 @@ internal static class OppressorReelDetector
 {
     internal readonly record struct Observation(Rect Body, Rect? Blade);
 
-    internal static Observation? Find(Mat crop, int offsetY, double height, bool tracking = false)
+    /// <param name="fullWidth">The last bar width read with both ends visible, or 0.</param>
+    internal static Observation? Find(Mat crop, int offsetY, double height, bool tracking = false, int fullWidth = 0)
+        => Find(crop, offsetY, height, tracking, fullWidth, out _, out _);
+
+    internal static Observation? Find(Mat crop, int offsetY, double height, bool tracking, int fullWidth, out bool wholeBar, out bool neck)
     {
+        neck = false;
+        var settled = Read(crop, offsetY, height, tracking, false, fullWidth, out wholeBar);
+        if (settled.HasValue || !tracking) return settled;
+        using var level = Straighten(crop, offsetY, height, out _, out _, out _);
+        if (level is null) return null;
+        neck = true;
+        return Read(level, offsetY, height, true, true, fullWidth, out wholeBar);
+    }
+
+    private static Observation? Read(Mat crop, int offsetY, double height, bool tracking, bool flashing, int fullWidth, out bool wholeBar)
+    {
+        wholeBar = false;
         int top = Math.Max(0, (int)(height * .76) - offsetY);
         int bottom = Math.Min(crop.Height, (int)(height * .94) - offsetY);
         if (height < 200 || bottom - top < height * .06) return null;
         using var band = crop.RowRange(top, bottom);
         using var hsv = new Mat();
         Cv2.CvtColor(band, hsv, ColorConversionCodes.BGR2HSV);
-        if ((FindBody(hsv, height) ?? (tracking ? FindDimmedBody(hsv, offsetY + top, height) : null)) is not Rect body) return null;
+        if ((FindBody(hsv, height, flashing ? (int)(height * SettledLine) - offsetY - top : null) ?? (tracking ? FindDimmedBody(hsv, offsetY + top, height) : null)) is not Rect body) return null;
+        body = RestoreHiddenEnd(hsv, body, height, fullWidth, out wholeBar);
         Rect? blade = FindBlade(hsv, body, height);
         return new(body with { Y = body.Y + top }, blade is Rect b ? b with { Y = b.Y + top } : null);
     }
 
-    private static Rect? FindBody(Mat hsv, double height)
+    /// <summary>
+    /// The ball's impact shakes and tilts the whole neck. Finds the pale frame line
+    /// along the top of the black fretboard and returns the crop turned back so the
+    /// line lies where the settled neck has it.
+    /// </summary>
+    internal static Mat? Straighten(Mat crop, int offsetY, double height, out double slope, out double line, out double score)
+    {
+        slope = line = score = 0;
+        int top = Math.Max(0, (int)(height * .775) - offsetY), bottom = Math.Min(crop.Height, (int)(height * .92) - offsetY);
+        if (height < 200 || bottom - top < height * .08) return null;
+        using var band = crop.RowRange(top, bottom);
+        using var hsv = new Mat(); using var pale = new Mat(); using var black = new Mat();
+        Cv2.CvtColor(band, hsv, ColorConversionCodes.BGR2HSV);
+        Cv2.InRange(hsv, new Scalar(100, 35, 85), new Scalar(107, 80, 255), pale);
+        Cv2.InRange(hsv, new Scalar(0, 0, 0), new Scalar(179, 255, 30), black);
+        // Average over blocks across the reel; rows keep their resolution.
+        var size = new Size(Math.Max(1, crop.Width / 16), band.Height);
+        Cv2.Resize(pale, pale, size, 0, 0, InterpolationFlags.Area);
+        Cv2.Resize(black, black, size, 0, 0, InterpolationFlags.Area);
+        int below = Math.Max(3, (int)(height * .008)), thick = Math.Max(1, (int)(height * .010));
+        using var sheared = new Mat(); using var edge = new Mat(); using var rows = new Mat();
+        // A block counts where the line has black right under it.
+        using var smooth = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(1, below));
+        Cv2.Erode(black, black, smooth, new Point(0, 0), 1, BorderTypes.Constant, Scalar.All(0));
+        using var shift = new Mat(2, 3, MatType.CV_64F, Scalar.All(0));
+        shift.Set(0, 0, 1.0); shift.Set(1, 1, 1.0); shift.Set(0, 2, 0.0); shift.Set(1, 2, (double)-thick);
+        using var under = new Mat();
+        Cv2.WarpAffine(black, under, shift, size, InterpolationFlags.Nearest);
+        Cv2.Min(pale, under, edge);
+        for (int step = -10; step <= 10; step++)
+        {
+            double s = step * .005;
+            using var m = new Mat(2, 3, MatType.CV_64F, Scalar.All(0));
+            m.Set(0, 0, 1.0); m.Set(1, 1, 1.0); m.Set(1, 0, -s * crop.Width / size.Width); m.Set(1, 2, s * crop.Width / 2.0);
+            Cv2.WarpAffine(edge, sheared, m, size, InterpolationFlags.Linear);
+            Cv2.Reduce(sheared, rows, ReduceDimension.Column, ReduceTypes.Avg, MatType.CV_32F);
+            Cv2.MinMaxLoc(rows, out _, out double best, out _, out var at);
+            if (best > score) { score = best; slope = s; line = at.Y + top + offsetY; }
+        }
+        score /= 255;
+        if (score < .12) return null;
+        double drop = height * SettledLine - line;
+        using var turn = new Mat(2, 3, MatType.CV_64F, Scalar.All(0));
+        turn.Set(0, 0, 1.0); turn.Set(1, 1, 1.0); turn.Set(1, 0, -slope); turn.Set(1, 2, slope * crop.Width / 2.0 + drop);
+        var level = new Mat();
+        Cv2.WarpAffine(crop, level, turn, crop.Size(), InterpolationFlags.Linear);
+        return level;
+    }
+
+    private const double SettledLine = .8262;
+
+    // The reticle and the ball can cover one end of the bar. The end with black
+    // fretboard beside it is real, so measure the known width from that one.
+    private static Rect RestoreHiddenEnd(Mat hsv, Rect body, double height, int fullWidth, out bool whole)
+    {
+        int top = body.Y + (int)(height * .006), bottom = Math.Min(hsv.Rows, body.Y + (int)(height * .019));
+        int near = (int)Math.Ceiling(height * .003), far = (int)(height * .012);
+        bool Clear(int from, int to)
+        {
+            if (from < 0 || to > hsv.Cols || bottom - top < 3) return false;
+            using var beside = new Mat(hsv, new Rect(from, top, to - from, bottom - top));
+            using var dark = new Mat();
+            Cv2.InRange(beside, new Scalar(0, 0, 0), new Scalar(179, 255, 14), dark);
+            return Cv2.CountNonZero(dark) >= dark.Total() * .8;
+        }
+        bool left = Clear(body.Left - far, body.Left - near), right = Clear(body.Right + near, body.Right + far);
+        whole = left && right;
+        if (left == right || fullWidth <= 0 || body.Width >= fullWidth * .97 || body.Width < fullWidth * .3) return body;
+        var full = left ? body with { Width = fullWidth } : new Rect(body.Right - fullWidth, body.Y, fullWidth, body.Height);
+        // At the end of the neck there is no fretboard left to see; nothing is hidden.
+        double end = hsv.Cols / 2.0 - height * .51;
+        return full.Left >= end && full.Right <= hsv.Cols - end ? full : body;
+    }
+
+    private static Rect? FindBody(Mat hsv, double height, int? flashingLine)
     {
         // Every bar column holds one unbroken run of this steel blue. The parry
         // reticle's tint stays inside the range.
         using var steel = new Mat();
-        Cv2.InRange(hsv, new Scalar(101, 53, 78), new Scalar(106, 74, 172), steel);
+        // A parry makes the bar flash paler; that is only read on a found neck.
+        // The ball's rings and the blade have the same colour, so stay on the neck.
+        if (flashingLine is int line)
+        {
+            int end = Math.Min(hsv.Rows, line + (int)(height * .042));
+            if (line < 1 || end <= line) return null;
+            Cv2.InRange(hsv, new Scalar(101, 38, 75), new Scalar(106, 78, 235), steel);
+            steel.RowRange(0, line).SetTo(Scalar.All(0));
+            if (end < steel.Rows) steel.RowRange(end, steel.Rows).SetTo(Scalar.All(0));
+        }
+        else Cv2.InRange(hsv, new Scalar(101, 53, 78), new Scalar(106, 74, 172), steel);
         using var run = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(1, Math.Max(5, (int)(height * .026))));
         Cv2.MorphologyEx(steel, steel, MorphTypes.Open, run);
         Cv2.FindContours(steel, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
