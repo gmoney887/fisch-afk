@@ -1386,6 +1386,24 @@ public class VisionProcessor
             while (i >= left && kind[i] != 'B') i--;
             return i + 1;
         }
+        // A sliver of vine or track a short gap away from the bar is not its end.
+        int minSegment = Math.Max(3, (int)(height * 0.02));
+        while (true)
+        {
+            int end = found.Left; while (end < found.Right && kind[end] == 'B') end++;
+            if (end - found.Left >= minSegment || end >= found.Right || kind[end] != 'N') break;
+            int next = end; while (next < found.Right && kind[next] == 'N') next++;
+            if (next >= found.Right || kind[next] != 'B') break;
+            found = found with { Left = next };
+        }
+        while (true)
+        {
+            int start = found.Right; while (start > found.Left && kind[start - 1] == 'B') start--;
+            if (found.Right - start >= minSegment || start <= found.Left || kind[start - 1] != 'N') break;
+            int prev = start; while (prev > found.Left && kind[prev - 1] == 'N') prev--;
+            if (prev <= found.Left || kind[prev - 1] != 'B') break;
+            found = found with { Right = prev };
+        }
         int trimmedLeft = TrimLeft(found.Left, found.Right);
         int trimmedRight = TrimRight(trimmedLeft, found.Right);
         if (trimmedRight - trimmedLeft < height * 0.12) return null;
