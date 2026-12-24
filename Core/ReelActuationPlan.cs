@@ -15,9 +15,17 @@ public sealed class ReelActuationPlan
     private double _edgeUntil;
     private double _centerNoise;
     private double _disturbance;
+    // Learned correction to the profile's hover balance, px/s^2. Recorded reels
+    // (2026-12-22) hover at a 0.50 duty where the Standard profile asks for 0.43,
+    // which parked the bar about 22 px left of the fish in every reel. It carries
+    // over between reels, so only the first one has to settle.
+    private double _hoverTrim, _trimmedAt = double.NaN;
+    internal double HoverTrim => _hoverTrim;
     public bool Active => _ready;
 
-    public void Reset() => _ready = false;
+    public void Reset() { _ready = false; _trimmedAt = double.NaN; }
+    /// <summary>Forget the learned balance; it belongs to one rod profile.</summary>
+    public void ResetHoverTrim() { _hoverTrim = 0; _trimmedAt = double.NaN; }
 
     public void Configure(double nowMs, double bar, double velocity, double fish, double fishVelocity,
         double pull, double fall, bool held, double fishAcceleration = 0,
@@ -37,6 +45,20 @@ public sealed class ReelActuationPlan
         _minimumBar = Math.Min(trackLeft + barHalfWidth, bar); _maximumBar = Math.Max(trackRight - barHalfWidth, bar);
         _minimumFish = Math.Min(trackLeft, fish); _maximumFish = Math.Max(trackRight, fish);
         _ready = double.IsFinite(nowMs + bar + velocity + fish + fishVelocity + pull + fall + fishAcceleration + disturbanceAcceleration) && pull > 0 && fall > 0;
+        LearnHover(nowMs, barHalfWidth);
+    }
+
+    private void LearnHover(double nowMs, double barHalfWidth)
+    {
+        double dt = (nowMs - _trimmedAt) / 1000;
+        _trimmedAt = nowMs;
+        if (!_ready || !(dt > 0 && dt <= .1)) return;
+        double error = _fish - _bar;
+        // Only a lasting offset in calm tracking says anything about balance.
+        // Darts, chases and edge recoveries are not steady state.
+        if (Math.Abs(error) > barHalfWidth * .4 || Math.Abs(_velocity - _fishVelocity) > 60 || Math.Abs(_fishVelocity) > 120) return;
+        double limit = .12 * (_pull + _fall);
+        _hoverTrim = Math.Clamp(_hoverTrim + 2.5 * error * dt, -limit, limit);
     }
 
     public void Input(double nowMs, bool held)
@@ -71,7 +93,7 @@ public sealed class ReelActuationPlan
         double desiredVelocity = Math.Clamp(_fishVelocity + relativeTarget, -1400, 1400);
         // Damped tracking with margin for delayed input response. Current
         // input/force and stopping limits bound every command.
-        duty = Math.Clamp((_fall + _fishAcceleration - _disturbance + velocityGain * (desiredVelocity - _velocity)) / (_pull + _fall), 0, 1);
+        duty = Math.Clamp((_fall + _hoverTrim + _fishAcceleration - _disturbance + velocityGain * (desiredVelocity - _velocity)) / (_pull + _fall), 0, 1);
         return true;
     }
 
