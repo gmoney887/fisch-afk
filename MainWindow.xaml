@@ -397,6 +397,14 @@
                             </DockPanel>
                         </Border>
 
+                        <!-- Shown once when the cast power meter can't be read -->
+                        <Border x:Name="BorderCastTimerNotice" Visibility="Collapsed" Background="#2E2410" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="6" Padding="8,4.5" Margin="0,6,0,0">
+                            <DockPanel LastChildFill="True">
+                                <Button x:Name="BtnCloseCastTimerNotice" Click="BtnCloseCastTimerNotice_Click" Content="✕" ToolTip="Dismiss" DockPanel.Dock="Right" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Top"/>
+                                <TextBlock Text="Can't read the cast power meter, so casts are on a timer and may miss Perfect. Try zooming the camera in." FontSize="10" FontWeight="SemiBold" Foreground="#FDE68A" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </DockPanel>
+                        </Border>
+
                         <!-- CATEGORIZED ACTION TOOLBARS -->
                         <StackPanel Margin="0,10,0,0">
                         <Grid Margin="0,0,0,0">

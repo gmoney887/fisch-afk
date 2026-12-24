@@ -36,3 +36,8 @@ when the camera was zoomed out. The climb also differs per cast (0.125 to 0.19 %
 - Zoomed out until the meter has no body left between its borders (about 2 pixels wide), it cannot be read. Those
   casts, and any where the meter never appears, still use the last timed hold.
 - Underwater casts in the recordings showed no meter at all.
+
+## Notice
+
+After three casts in a row on the timer, the app shows one dismissible notice under the title ("Can't read the cast
+power meter…"). It appears at most once while the app is open (`CastTimerNotice`).

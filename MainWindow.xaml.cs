@@ -41,6 +41,7 @@ public partial class MainWindow : Window
 
             _engine = new FishingEngine(_settings);
             _engine.OnTelemetry += Engine_OnTelemetry;
+            _engine.OnCastTimerFallback += Engine_OnCastTimerFallback;
 
             _keyboardHook = new GlobalKeyboardHook();
             _keyboardHook.OnToggle += () => Dispatcher.BeginInvoke(ToggleMacro);
@@ -479,6 +480,12 @@ public partial class MainWindow : Window
         ApplyAfkDisplay();
         _settings.Save();
     }
+
+    private void Engine_OnCastTimerFallback() =>
+        Dispatcher.BeginInvoke(() => BorderCastTimerNotice.Visibility = Visibility.Visible);
+
+    private void BtnCloseCastTimerNotice_Click(object sender, RoutedEventArgs e) =>
+        BorderCastTimerNotice.Visibility = Visibility.Collapsed;
 
     private void Engine_OnTelemetry(TelemetryData t)
     {
@@ -1657,6 +1664,7 @@ public partial class MainWindow : Window
         Win32.UnregisterHotKey(_hwnd, HOTKEY_ID_END);
         _crateCts?.Cancel();
         _engine.OnTelemetry -= Engine_OnTelemetry;
+        _engine.OnCastTimerFallback -= Engine_OnCastTimerFallback;
         // Keep the dispatcher pumping until coordinator callbacks and recorder writes finish.
         if (_diagnosticTask != null)
         {
