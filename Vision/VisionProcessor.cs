@@ -19,6 +19,8 @@ public class DetectionResult : IDisposable
     public bool ReelProgressFound { get; set; }
     /// <summary>The reel is running, but the game has taken control of the bar away.</summary>
     public bool ControlStunned { get; set; }
+    /// <summary>The Oppressor's landing spot in this frame, in client pixels.</summary>
+    public ParryMark? Parry { get; set; }
     public bool? CatchNotificationFound { get; set; }
     public bool HasLiveReel => FishFound && (BarFound || ReelProgressFound);
     public MinigameTheme ResolvedTheme { get; set; } = MinigameTheme.Default;
@@ -407,7 +409,8 @@ public class VisionProcessor
         if (!acquired && !continuing)
         {
             if (_oppressorHint && ++_oppressorMissed <= OppressorMissesAllowed)
-                return new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor };
+                return new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor,
+                    Parry = OppressorParryDetector.Find(crop, x, y, height) };
             _oppressorHint = false;
             return selected ? new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor } : null;
         }
@@ -417,7 +420,8 @@ public class VisionProcessor
         _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
         _pointedCaptureHint = _pointedMeterHint = null;
         var reading = new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor,
-            ReelProgressFound = fill.HasValue && neck, ControlStunned = stunned, AnnotatedFrame = debug ? crop.Clone() : null };
+            ReelProgressFound = fill.HasValue && neck, ControlStunned = stunned,
+            Parry = stunned ? null : OppressorParryDetector.Find(crop, x, y, height), AnnotatedFrame = debug ? crop.Clone() : null };
         // The reel is still up, so there is no catch to look for yet. That search
         // takes about ten times longer than a frame and outlasts the parry window.
         if (observed.HasValue || stunned) reading.CatchNotificationFound = false;

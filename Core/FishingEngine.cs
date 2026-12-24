@@ -3018,12 +3018,11 @@ public class FishingEngine : IDisposable
                 bool coveringParry = false;
                 if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.Oppressor && !detect.ControlStunned)
                 {
-                    var mark = OppressorParryDetector.Find(crop!, trackX1, trackY1, winH);
                     int spotBarLeft = targetBarLeft, spotBarRight = targetBarRight;
                     // A brief unread bar must not cost the parry: an unanswered spot
                     // is a certain miss, so press on the last evidence there is.
-                    if (_parry.Observe(observationMs, mark, spotBarLeft, spotBarRight, hasBarTarget))
-                        PressSpecialAction(mark!.Value, spotBarLeft, spotBarRight);
+                    if (_parry.Observe(observationMs, detect.Parry, spotBarLeft, spotBarRight, hasBarTarget))
+                        PressSpecialAction(detect.Parry!.Value, spotBarLeft, spotBarRight);
                     if (hasBarTarget && _parry.TryTarget(decisionMs, barW, hasFishTarget ? targetFishX : targetBarCenter, out double coverX))
                     { targetFishX = coverX; hasFishTarget = coveringParry = true; }
                 }
