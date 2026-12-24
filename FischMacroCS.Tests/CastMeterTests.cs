@@ -84,11 +84,11 @@ public class CastMeterTests
     }
 
     [Fact]
-    public void TimerNoticeNeedsThreeMissesInARowAndAppearsOnce()
+    public void TimerNoticeNeedsTwoMissesInARowAndAppearsOnce()
     {
         var notice = new CastTimerNotice();
-        bool[] usedTimer = [true, true, false, true, true, true, true, false, true, true, true];
-        Assert.Equal([5], usedTimer.Select((used, i) => (Shown: notice.Observe(used), i)).Where(r => r.Shown).Select(r => r.i));
+        bool[] usedTimer = [true, false, true, true, true, false, true, true];
+        Assert.Equal([3], usedTimer.Select((used, i) => (Shown: notice.Observe(used), i)).Where(r => r.Shown).Select(r => r.i));
     }
 
     [Fact]
