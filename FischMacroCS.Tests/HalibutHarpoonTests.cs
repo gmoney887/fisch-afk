@@ -119,7 +119,7 @@ public class HalibutHarpoonTests
     }
 
     /// <summary>Draws the gun's button from its measured colours: black lettering on an indigo disc, with a bright rim once lit.</summary>
-    private static void DrawButton(Mat scene, Point center, double scale, bool lit)
+    internal static void DrawButton(Mat scene, Point center, double scale, bool lit)
     {
         int R(double r) => (int)Math.Round(r * scale);
         void Disc(double radius, Scalar color) => Cv2.Circle(scene, center, R(radius), color, -1, LineTypes.AntiAlias);
@@ -161,6 +161,15 @@ public class HalibutHarpoonTests
             Assert.True(ready.Center.DistanceTo(lit) < 8);
             Assert.True(Assert.Single(found, b => !b.Ready).Center.DistanceTo(unlit) < 8);
             Assert.NotNull(new HarpoonClickPolicy().Choose(found, 0));
+            // While aiming, the engine only looks at the surroundings of one button.
+            foreach (var button in found)
+            {
+                int reach = (int)Math.Max(180, button.Bounds.Width * 1.6);
+                var region = new Rect(button.Center.X - reach, button.Center.Y - reach, 2 * reach, 2 * reach) & new Rect(0, 0, width, height);
+                using var piece = new Mat(picture, region);
+                var near = Assert.Single(HarpoonButtonDetector.FindAll(piece, new Rect(0, 0, piece.Width, piece.Height), height));
+                Assert.True((near.Center + region.Location).DistanceTo(button.Center) < 6 && near.Ready == button.Ready);
+            }
         }
     }
 
@@ -183,6 +192,33 @@ public class HalibutHarpoonTests
 
 public partial class FishingEngineReplayTests
 {
+    [Theory]
+    [InlineData(true)] [InlineData(false)]
+    public async Task HarpoonAssistPressesTheHalibutGunsBlueButtons(bool lightsUp)
+    {
+        var clock = new Clock();
+        var input = new Input(clock);
+        var at = new Point(1300, 800);
+        bool pointed = false;
+        input.AfterMove = (_, _) => pointed = true;
+        using var frames = new Frames(() =>
+        {
+            var scene = new Mat(Desktop.Height, Desktop.Width, MatType.CV_8UC3, new Scalar(61, 33, 37));
+            HalibutHarpoonTests.DrawButton(scene, at, 1, pointed && lightsUp);
+            return scene;
+        }, clock);
+        using var engine = new FishingEngine(new Settings { EnableRecording = false }, frames, frames, clock: clock, desktop: new Desktop(), hardware: input);
+        engine.OnTelemetry += t => t.Dispose();
+        var presses = new List<(int X, int Y)>();
+        input.AfterDown = (x, y) => { presses.Add((x, y)); engine.Stop(); };
+        clock.Tick = () => { if (clock.Timestamp > 4000) engine.Stop(); };
+        engine.Start(harpoonAssist: true);
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(30)); }
+        finally { engine.Stop(); }
+        Assert.NotEmpty(presses);
+        Assert.InRange(clock.Timestamp, 0, lightsUp ? 700 : 2000); // A lit rim is not waited on.
+    }
+
     // Closed loop like LeviathanSteeringTests: the engine's own presses move the drawn bar.
     // Every 5 s a "!" is up for 1 s and its harpoons land 0.3-0.7 s after it fades.
     [Fact]
