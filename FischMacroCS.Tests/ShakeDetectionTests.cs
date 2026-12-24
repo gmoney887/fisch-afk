@@ -161,5 +161,56 @@ public class ShakeDetectionTests
         Assert.InRange(result.Center.X, x + 31 + 45, x + 31 + 110);
         Assert.InRange(result.Center.Y, y + 47 + 45, y + 47 + 110);
     }
-}
 
+    private static Mat Fixture(string name) => Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
+
+    [Fact]
+    public void LiveSearchFindsAUsualSizedButtonOnItsFirstFrame()
+    {
+        using var frame = Fixture("shake_companion_26.png");
+        var result = new VisionProcessor().DetectShakeIcon(frame, 13, 29, generateDebug: false, incremental: true);
+        Assert.True(result.Found);
+        Assert.InRange(result.Center.X, 2603, 2653);
+        Assert.InRange(result.Center.Y, 479, 529);
+    }
+
+    [Theory]
+    [InlineData(.5)]
+    [InlineData(1.5)]
+    [InlineData(2.0)]
+    public void LiveSearchFindsAnUnusualSizeWithinAFewFramesThenRemembersIt(double scale)
+    {
+        using var stream = typeof(VisionProcessor).Assembly.GetManifestResourceStream("FischMacroCS.Assets.shake_template.png")!;
+        using var bytes = new MemoryStream(); stream.CopyTo(bytes);
+        using var original = Cv2.ImDecode(bytes.ToArray(), ImreadModes.Color);
+        using var text = new Mat();
+        Cv2.Resize(original, text, new Size((int)(original.Width * scale), (int)(original.Height * scale)));
+        using var letters = ObservedGlyphMatcher.Mask(text, ObservedGlyphMatcher.Ink.Shake);
+        Mat Scene(int x, int y)
+        {
+            var frame = new Mat(1009, 1920, MatType.CV_8UC3, new Scalar(100, 55, 30));
+            using var roi = new Mat(frame, new Rect(x - text.Width / 2, y - text.Height / 2, text.Width, text.Height));
+            text.CopyTo(roi, letters);
+            return frame;
+        }
+        var vision = new VisionProcessor();
+        using var first = Scene(960, 504);
+        int frames = 1;
+        while (!vision.DetectShakeIcon(first, 0, 0, generateDebug: false, incremental: true).Found) Assert.True(++frames <= 12);
+        // The next button is somewhere else, and must not need another round of slices.
+        using var second = Scene(400, 760);
+        var next = vision.DetectShakeIcon(second, 0, 0, generateDebug: false, incremental: true);
+        Assert.True(next.Found, $"Scale {scale} was found after {frames} frames, then forgotten.");
+        Assert.InRange(next.Center.X, 392, 408);
+        Assert.InRange(next.Center.Y, 752, 768);
+    }
+
+    [Fact]
+    public void LiveSearchReportsAnInterruptionInsteadOfAMiss()
+    {
+        using var frame = new Mat(1009, 1920, MatType.CV_8UC3, Scalar.All(45));
+        var result = new VisionProcessor().DetectShakeIcon(frame, 0, 0, generateDebug: false, shouldInterrupt: () => true, incremental: true);
+        Assert.True(result.Interrupted);
+        Assert.False(result.Found);
+    }
+}
