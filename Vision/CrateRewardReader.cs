@@ -127,14 +127,14 @@ internal static partial class CrateRewardReader
             if (name == null)
             {
                 var colored = CloseScales.Select(s => Row.Parse(ReadRow(region, middle, Colored, s, unit, read), default).Name).OfType<string>().ToArray();
-                if (bait || names.Count == 0) name = colored.Select(c => Known(c, KnownBaits)).FirstOrDefault(c => c != null);
+                if (bait || names.Count == 0) name = colored.Select(c => Known(c, KnownBaits) ?? (bait ? Known(c, KnownBaits, true) : null)).FirstOrDefault(c => c != null);
                 if (!bait && name == null) name = colored.Where(c => ItemName().IsMatch(c)).GroupBy(c => c).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
             }
             // A bait that is not in the list, unless it is text from behind.
             name ??= bait && !ItemName().IsMatch(agreed ?? "") ? null : agreed;
             if (name == null) return new Item(bait ? "Unread bait" : "Unread item", counts.Count > 0 ? MostCommon(counts) : 1, false);
             // Fish are listed without an amount. Bait always has one.
-            if (!IsBait(name)) return new Item(name, 1);
+            if (!IsBait(name)) return new Item(Known(name, KnownFish) ?? name, 1);
             if (counts.Count == 0 && Amount(region, middle, unit, read) is { } count) counts.Add(count);
             return new Item(name, counts.Count > 0 ? MostCommon(counts) : 1, counts.Count > 0);
         }
@@ -349,14 +349,17 @@ internal static partial class CrateRewardReader
         "Seaweed", "Shark Head", "Shrimp", "Snail", "Snare", "Squid", "Stag Beetle", "Stud Bait", "Super Flakes", "Toxic Jelly Core",
         "Truffle Worm", "Tryhard Worm", "Umbrella", "Weird Algae", "Whale Bait", "Worm" }.Select(n => n + BaitSuffix).ToArray();
 
-    // The one known name that differs in at most a quarter of its letters.
-    private static string? Known(string name, string[] known)
+    // Fish that crates were seen to give. Only used for a name with other text behind it.
+    private static readonly string[] KnownFish = ["Amberjack", "Carp", "Minnow", "Nurse Shark", "Sockeye Salmon", "Sturgeon", "Trout"];
+
+    // The one known name that differs in at most a quarter of its letters, or two fifths if no other name is close.
+    private static string? Known(string name, string[] known, bool loose = false)
     {
         static string Letters(string text) => NotLetters().Replace(text.EndsWith(BaitSuffix, StringComparison.Ordinal) ? text[..^BaitSuffix.Length] : text, "").ToLowerInvariant();
         string letters = Letters(name);
         var nearest = known.Select(k => (Name: k, Letters: Letters(k))).Select(k => (k.Name, k.Letters.Length, Distance: Core.AppraisalWorkflow.Distance(letters, k.Letters)))
             .OrderBy(k => k.Distance).Take(2).ToArray();
-        return nearest[0].Distance <= nearest[0].Length / 4 && nearest[0].Distance < nearest[1].Distance ? nearest[0].Name : null;
+        return nearest[0].Distance <= nearest[0].Length * (loose ? .4 : .25) && nearest[0].Distance + (loose ? 1 : 0) < nearest[1].Distance ? nearest[0].Name : null;
     }
 
     // Recognition adds accents and dots where scenery touches a letter.

@@ -46,3 +46,16 @@ Reported: about 20 seconds per crate, with frequent failures after a few opens. 
 The workflow no longer consults the notification. A stack counts as opened when its verified Yes closes the dialog, and the next look at the inventory, needed anyway for the next stack, must show that the visible stacks changed. Three unchanged inventories in a row stop the run. Crates are picked by occupied cell under the confirmed filter instead of by label. A lost key or click is repeated, and a crate that will not open is skipped and reported.
 
 Still to be confirmed live: the time per stack, and that selecting the quantity with Home, Shift+End is reliable in the game's field (a retry uses the slower clear).
+
+## Summary misreads, 2026-12-24
+
+Garret's 23-stack run (`session_20261224_212849`) reported 88 crates instead of 49, several spellings of
+the same crate, "+185 cs" as an item and two unread stacks. Causes and fixes:
+
+- The prompt's opening bracket was read as one more digit ("x1 [Common" as "x11Common"). The bracket is now
+  required, a view with soft edges is read first, and two readings must agree.
+- "C$" can be read as "cs", which now counts as money.
+- Crate and bait names within a quarter of their letters of one known name are corrected to it. Other names are kept.
+- The game's event window ("Guide Me" / "Are you sure?") shows its text right behind the rewards. Item names
+  are colored and that text is not, so such rows are read one at a time by color. An amount that is still
+  covered counts as 1 and the summary says so. Closing that window before a run avoids this.
