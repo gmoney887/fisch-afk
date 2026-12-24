@@ -408,3 +408,9 @@ first session ended Unknown or hit the stall timeout. Expected fill widths are t
 (180, 181; the second was taken 81 ms after release, so the meter had stopped), `sand-*` from
 `session_20261224_174828_324` (321, 322) and `zoomed-out-*` from `session_20261224_180304_581`
 (44101, 44103). The previous reader returned 100, 81, 100, 100, 69, 60, nothing and nothing for them.
+
+## Covered Shake button, 2026-12-24
+
+`shake_covered.png` is an unmodified 260x200 crop at (1720, 900) of a 3440x1369 live
+luring frame (`session_20261224_201736`, frame 706). A caught-fish popup hides all of the
+word except "KE". It holds no chat or player names.
