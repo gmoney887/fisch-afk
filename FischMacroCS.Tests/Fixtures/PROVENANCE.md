@@ -407,3 +407,13 @@ first session ended Unknown or hit the stall timeout. Expected fill widths are t
 Crops at `(968, 1027, 1504, 259)` on a `3440x1369` viewport, frames 235, 236, 238, 252, 264, 344, 345, 346, 348, 349 and 350 of `session_20261224_174828_324_a3d5d3bb36ad40768f8bcf9c7425de08`. They cover the neck sliding in and out, the still start of a reel, a slash over the blade, the parry reticle open, nearly closed and glowing, the spiked ball, the red stun after a missed parry, and the catch text.
 
 Frames 299, 380, 388, 391, 394, 396, 397, 398, 399, 401, 402, 418, 438, 440, 446 and 448 use the same crop from `session_20261224_193724_705_21bbc4f49bb74efc83304441e92d9bad` (build 1316fc6). They cover the reel lost to an unpressed parry, with the bar drawn dark while the fish is outside it, the reel over bright water, a second landing spot, a stunned red reel (299), and frames without a reel. `parry_*` 355, 358, 420, 424, 429 and 431 are the same crop from `session_20261224_195447_569` (build 19ff743): the reticle over either end of the bar, and the ball's hit after a live parry (431).
+
+`halibut`: Halibut Harpoon reel-region crops at (968, 1013) on a 3440×1369
+viewport from 2026-12-24. `frame_*` are frames 17, 26, 28, 33 and 47 of
+`session_20261224_200844_904_bb2751649e784d13b786f4533041ba10` (PNG source).
+`play_*` are frames 8 and 40 of
+`session_20261224_200751_367_bfd6bca8e35b4888b8f64defa4c4673b` (JPEG source).
+They cover the "!" disc bright and dim, the harpoons landing, a red slash over
+the marker, a burning progress fill and the marker outside the bar. The gun's
+buttons are drawn from measured colors in `HalibutHarpoonTests` because its
+recorded frames show chat and player names.
