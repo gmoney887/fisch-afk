@@ -96,10 +96,131 @@ public class VisionProcessor
         return result;
     }
 
+    // How far the rail may sit from its usual height, as a share of the window.
+    // 3440x1369 and 1920x1009 agree within .002; a 2254x1353 capture is .007 lower.
+    private static readonly double[] ReelShifts = [0, .007, -.007];
+    private double _reelShift;
+    private bool _reelShiftMeasured;
+    private int _nextReelShift;
+    private Size _reelWindow;
+    private (Mat Pixels, double Height)? _bannerContext;
+
+    public ReelLayout GetReelLayout(Size window)
+    {
+        if (_reelWindow != window) { _reelWindow = window; _reelShift = 0; _reelShiftMeasured = false; }
+        return new ReelLayout(window.Width, window.Height, _reelShift);
+    }
+
+    /// <summary>Window region to capture while waiting for, fighting or finishing a reel.</summary>
+    public Rect GetReelCapture(ReelLayout layout) => layout.IsReference
+        ? GetReelCaptureRegion(layout.CaptureRegion, new Size(layout.Width, layout.Height))
+        : (layout.CaptureRegion | GetReelBounds(layout)) & new Rect(0, 0, layout.Width, layout.Height);
+
+    private Rect GetReelBounds(ReelLayout layout)
+    {
+        // Capture hints are kept in detector coordinates.
+        var region = layout.ReelRegion;
+        region.Y = layout.ToReelY(region.Y);
+        region = GetReelCaptureRegion(region, new Size(layout.Width, layout.ToReelY(layout.Height)));
+        region.Y = layout.ToWindowY(region.Y);
+        return region;
+    }
+
+    /// <summary>
+    /// The reel's part of a window capture, with the vertical offset and viewport
+    /// height that every reel detector should be given for it.
+    /// </summary>
+    public (Mat Pixels, int X, int OffsetY, double Height) GetReelView(Mat capture, int x, int y, ReelLayout layout)
+    {
+        if (layout.IsReference) return (new Mat(capture, new Rect(0, 0, capture.Width, capture.Height)), x, y, layout.Height);
+        var region = GetReelBounds(layout) & new Rect(x, y, capture.Width, capture.Height);
+        return (new Mat(capture, new Rect(region.X - x, region.Y - y, region.Width, region.Height)),
+            region.X, layout.ToReelY(region.Y), layout.ReelHeight);
+    }
+
+    /// <summary>
+    /// Reads the reel from a window capture of any shape. While acquiring, a reel
+    /// that is not at the usual height is also looked for slightly above and below.
+    /// </summary>
+    public DetectionResult ProcessReel(Mat capture, int x, int y, Size window, MinigameTheme theme, bool generateDebug, bool acquiring = false)
+    {
+        var layout = GetReelLayout(window);
+        if (layout.IsReference || capture is null || capture.Empty())
+            return ProcessTrack(capture!, x, y, window.Height / 1080.0, theme, generateDebug);
+        var result = ReadReel(capture, x, y, layout, theme, generateDebug);
+        if (!acquiring || result.HasLiveReel && _reelShiftMeasured) return result;
+        if (!result.HasLiveReel)
+        {
+            // One other height per frame keeps the idle cost bounded.
+            var others = ReelShifts.Where(s => s != _reelShift).ToArray();
+            double candidate = others[_nextReelShift++ % others.Length];
+            if (ScoreReel(capture, x, y, new ReelLayout(window.Width, window.Height, candidate), theme) == 0) return result;
+        }
+        // A misplaced layout can read part of a reel. Keep the height that reads the most.
+        double best = ReelShifts.OrderBy(s => s == _reelShift ? 0 : 1)
+            .MaxBy(s => ScoreReel(capture, x, y, new ReelLayout(window.Width, window.Height, s), theme));
+        best = RefineReelShift(capture, x, y, window, best);
+        _reelShiftMeasured = true;
+        if (best == _reelShift) return result;
+        result.Dispose();
+        ResetReelTheme();
+        _reelShift = best;
+        return ReadReel(capture, x, y, GetReelLayout(window), theme, generateDebug);
+    }
+
+    // The white progress fill, when it can be seen, gives the exact height.
+    private static double RefineReelShift(Mat capture, int x, int y, Size window, double shift)
+    {
+        var layout = new ReelLayout(window.Width, window.Height, shift);
+        var view = new VisionProcessor().GetReelView(capture, x, y, layout);
+        using var pixels = view.Pixels;
+        if (FindReelProgress(pixels, view.OffsetY, view.Height, false, true) is not Rect fill) return shift;
+        int stripTop = Math.Max(0, (int)(view.Height * .90) - view.OffsetY);
+        double center = view.OffsetY + stripTop + fill.Y + fill.Height / 2.0;
+        double refined = shift + (center - view.Height * .928) / window.Height;
+        return Math.Abs(refined) <= .014 ? refined : shift;
+    }
+
+    private DetectionResult ReadReel(Mat capture, int x, int y, ReelLayout layout, MinigameTheme theme, bool generateDebug)
+    {
+        var view = GetReelView(capture, x, y, layout);
+        using var pixels = view.Pixels;
+        // Banner text follows the window height, not the reel's size.
+        _bannerContext = (capture, layout.Height);
+        try { return ProcessTrack(pixels, view.X, view.OffsetY, view.Height / 1080.0, theme, generateDebug); }
+        finally { _bannerContext = null; }
+    }
+
+    private static int ScoreReel(Mat capture, int x, int y, ReelLayout layout, MinigameTheme theme)
+    {
+        // A separate reader: hints from one height must not steer another.
+        var reader = new VisionProcessor();
+        using var reading = reader.ReadReel(capture, x, y, layout, theme, false);
+        if (!reading.HasLiveReel) return 0;
+        var view = reader.GetReelView(capture, x, y, layout);
+        using var pixels = view.Pixels;
+        return 1 + (reading.BarFound ? 1 : 0) + (reading.ReelProgressFound ? 1 : 0) +
+            (MeasureReelProgressFill(pixels, view.OffsetY, view.Height, reading.ResolvedTheme).HasValue ? 1 : 0);
+    }
+
     // Full context is used only at entry, recovery and existing scene checks.
     // The active reel continues to use its directly captured measured region.
     public DetectionResult ProcessReelContext(Mat frame,MinigameTheme theme)
     {
+        var layout=GetReelLayout(frame.Size());
+        if(!layout.IsReference)
+        {
+            // Duskwire's shifted entry animation can end below the usual reel band.
+            var bounds=layout.CaptureRegion;bounds.Height=frame.Height-bounds.Y;
+            using var capture=new Mat(frame,bounds);
+            var reading=ProcessReel(capture,bounds.X,bounds.Y,frame.Size(),theme,false,true);
+            if(!reading.HasLiveReel&&theme is MinigameTheme.Default or MinigameTheme.AutoCalibrate)
+            {
+                var pointed=TryAcquirePointedLayout(frame,0,GetReelLayout(frame.Size()).ToReelY(0));
+                if(pointed is not null){reading.Dispose();return pointed;}
+            }
+            return reading;
+        }
         int half=Math.Min(frame.Width/2,(int)(frame.Height*.55));
         int left=frame.Width/2-half,top=(int)(frame.Height*.74),bottom=(int)(frame.Height*.94);
         var region=GetReelCaptureRegion(new Rect(left,top,half*2,bottom-top),frame.Size());
@@ -550,8 +671,9 @@ public class VisionProcessor
         // banner without a progress meter must end that false reel.
         if (result.BarFound && !result.ReelProgressFound)
         {
-            result.CatchNotificationFound = DetectCatchNotification(crop, (int)viewportHeight, out bool hasLettering);
-            if (result.CatchNotificationFound == true || hasLettering && DetectCompanionCatchNotification(crop, viewportHeight))
+            var (banner, bannerHeight) = _bannerContext ?? (crop, viewportHeight);
+            result.CatchNotificationFound = DetectCatchNotification(banner, (int)bannerHeight, out bool hasLettering);
+            if (result.CatchNotificationFound == true || hasLettering && DetectCompanionCatchNotification(banner, bannerHeight))
             {
                 result.BarFound = result.FishFound = false;
                 result.BarLeft = result.BarRight = result.BarWidth = result.FishX = 0;

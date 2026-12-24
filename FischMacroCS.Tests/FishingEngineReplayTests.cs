@@ -27,13 +27,13 @@ public partial class FishingEngineReplayTests
         Cv2.Resize(source, reel, new Size((int)Math.Round(source.Width * ratio), (int)Math.Round(source.Height * ratio)));
         using var frames = new Frames(() =>
         {
-            var frame = new Mat(Desktop.Height, Desktop.Width, MatType.CV_8UC3, Scalar.All(20));
+            var frame = new Mat(Desktop.Height, Desktop.WideWidth, MatType.CV_8UC3, Scalar.All(20));
             using var target = new Mat(frame, new Rect((frame.Width - reel.Width) / 2, (int)Math.Round(1013 * ratio), reel.Width, reel.Height));
             reel.CopyTo(target);
             return frame;
         }, clock);
         using var engine = new FishingEngine(new Settings { EnableRecording = false, EnableAutoClaimAquarium = false,
-            EnableAntiAfk = false, EnableWatchdogRecovery = false }, frames, frames, clock: clock, desktop: new Desktop(), hardware: input);
+            EnableAntiAfk = false, EnableWatchdogRecovery = false }, frames, frames, clock: clock, desktop: new Desktop {ClientWidth=Desktop.WideWidth}, hardware: input);
         string? action = null; bool held = false;
         engine.OnTelemetry += t =>
         {
@@ -308,6 +308,9 @@ public partial class FishingEngineReplayTests
     private sealed class Desktop : GameDesktop
     {
         public const int Width = 2254, Height = 1353;
+        // The reel is sized from the window's width. Reels captured on the ultrawide
+        // PC only exist at this height in a window of that shape.
+        public const int WideWidth = 3424;
         public int ClientWidth = Width;
         public int ClientHeight = Height;
         public uint Dpi = 96;
@@ -559,6 +562,8 @@ public partial class FishingEngineReplayTests
             "queued-postcatch" => MacroState.PostCatch, _ => MacroState.Reeling };
         if (scenario is "companion-bonus" or "lost-fish") catchVisible = false;
         var desktop = new Desktop(); var clock = new Clock(); var input = new Input(clock);
+        // Captured on the ultrawide PC; see Desktop.WideWidth.
+        if (scenario == "cyan-reel") desktop.ClientWidth = Desktop.WideWidth;
         var heartbeatTargets = new List<Win32.POINT>();
         if (scenario == "idle-pinned")
         {
