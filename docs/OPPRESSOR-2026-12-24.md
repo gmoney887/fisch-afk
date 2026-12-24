@@ -74,6 +74,12 @@ Six reels, three parry presses, two reels counted Unknown.
 - **Reticle over the bar's end.** The hidden end was cut off, so the bar's centre was read
   up to 90 px wrong. The known width is measured from the visible end instead.
 - Frames after a parry are now kept in recordings. The first two had been rotated out.
+## Fourth live test (build 1d22d8e, session_20261224_201136_439)
+
+11 reels, 11 confirmed catches, none Unknown. Seven parries were pressed, and the
+game's own "PARRY!" text shows after both presses whose frames were kept (frames 600 and 675).
+Every fish was landed before a parried ball came back.
+
 ## Limits
 - Only frames 431 and 432 show the reel right after a parry. Other tilts are tested on sheared
   copies of real frames. Parrying the returned ball is unproven live.
