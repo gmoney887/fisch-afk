@@ -17,7 +17,7 @@ session, so camera zoom matters only through the scenery it puts behind the text
 The search first compares only the thin bright strokes of the letters, across the whole
 banner area. "You just" and "caught a" must each match, so a pet's "Your Beak Bill caught a" and
 loot such as "You just got" do not count. The earlier search still runs when this
-one finds nothing.
+one finds nothing. The new search does not wait for the older check for bright letters, because text that is fading in is too dim to pass it.
 
 ## Check
 On 1,646 saved frames from 12 sessions, the new rule matched 341 and took about 10 ms a
