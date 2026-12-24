@@ -50,7 +50,7 @@ These patterns have repeatedly caused regressions. **NEVER** use them:
 ---
 
 ## Physics & Timing
-- The casting mechanism uses a dynamic predictive lead (e.g. 25ms) based on the velocity of the bar. Maintain this logic to guarantee "Perfect Casts". Do not revert to static timers.
+- Casts are timed from the measured climb of the power meter (`CastMeterReader`, `CastReleasePredictor`), and the release lead is corrected from where the meter stopped. The climb speed differs from cast to cast: do not revert to static timers.
 
 ---
 

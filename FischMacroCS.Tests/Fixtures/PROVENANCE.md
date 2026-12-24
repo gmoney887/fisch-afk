@@ -428,3 +428,9 @@ own changelog buttons behind them. `prompt` is the dialog question (1570,600,300
 `shake_covered.png` is an unmodified 260x200 crop at (1720, 900) of a 3440x1369 live
 luring frame (`session_20261224_201736`, frame 706). A caught-fish popup hides all of the
 word except "KE". It holds no chat or player names.
+
+`cast-meter`: tight crops around the cast power meter on a 3440×1369 viewport, 2026-12-24.
+`water-*` from `session_20261224_195447_569` (frames 312, 381), `dusk-*` from `session_20261224_200324_622`
+(180, 181; the second was taken 81 ms after release, so the meter had stopped), `sand-*` from
+`session_20261224_174828_324` (321, 322) and `zoomed-out-*` from `session_20261224_180304_581`
+(44101, 44103). The previous reader returned 100, 81, 100, 100, 69, 60, nothing and nothing for them.
