@@ -235,6 +235,17 @@ public partial class MainWindow : Window
 
     private bool _isStopping = false;
     private bool _isObserving;
+    private WindowState? _windowStateBeforeHarpoon;
+    private void HarpoonAssist_Click(object sender, RoutedEventArgs e)
+    {
+        if (_engine.IsRunning || _closing || _isStopping || _isDiagnosticRunning || _appraisalCts != null || _aquariumCts != null || _crateCts != null) return;
+        _isObserving = false;
+        // As with Appraise and Claim, keep the pinned app off the game while it clicks.
+        _windowStateBeforeHarpoon = WindowState;
+        WindowState = WindowState.Minimized;
+        _engine.Start(harpoonAssist: true);
+        UpdateUIState(_engine.IsRunning);
+    }
     private void Observe_Click(object sender, RoutedEventArgs e)
     {
         if (_engine.IsRunning || _closing || _isDiagnosticRunning || _appraisalCts != null || _aquariumCts != null || _crateCts != null) return;
@@ -332,13 +343,13 @@ public partial class MainWindow : Window
                 if (BtnToggle.Template.FindName("btnBorder", BtnToggle) is Border border)
                     border.Background = CachedBrush(Color.FromRgb(239, 68, 68)); // Friendly coral/red (#EF4444)
                 if (BtnToggle.Template.FindName("txtBtnState", BtnToggle) is TextBlock txt)
-                    txt.Text = _isObserving ? "STOP RECORDING" : "STOP FISHING";
+                    txt.Text = _engine.IsHarpoonAssist ? "STOP ASSIST" : _isObserving ? "STOP RECORDING" : "STOP FISHING";
                 if (BtnToggle.Template.FindName("txtBtnSub", BtnToggle) is TextBlock subTxt)
                     subTxt.Text = $"Press {_settings.ToggleHotkey.ToUpperInvariant()}";
 
                 if (TxtTasksIdleBadge != null)
                 {
-                    TxtTasksIdleBadge.Text = _isObserving ? "(Recording)" : "(Busy Fishing)";
+                    TxtTasksIdleBadge.Text = _engine.IsHarpoonAssist ? "(Harpoon Assist)" : _isObserving ? "(Recording)" : "(Busy Fishing)";
                     TxtTasksIdleBadge.Foreground = CachedBrush(Color.FromRgb(239, 68, 68));
                 }
 
@@ -347,6 +358,11 @@ public partial class MainWindow : Window
             else
             {
                 _isObserving = false;
+                if (_windowStateBeforeHarpoon is { } previous && !_engine.IsRunning)
+                {
+                    _windowStateBeforeHarpoon = null;
+                    if (!_closing) WindowState = previous;
+                }
                 if (BtnToggle.Template.FindName("btnBorder", BtnToggle) is Border border)
                     border.Background = CachedBrush(Color.FromRgb(16, 185, 129)); // Friendly emerald green (#10B981)
                 if (BtnToggle.Template.FindName("txtBtnState", BtnToggle) is TextBlock txt)
@@ -383,6 +399,7 @@ public partial class MainWindow : Window
     private void SetIdleButtonsEnabled(bool enabled)
     {
         BtnObserve.IsEnabled = enabled;
+        BtnHarpoonAssist.IsEnabled = enabled;
         BtnAppraise.IsEnabled = enabled;
         string tip = enabled
             ? ""
@@ -477,7 +494,7 @@ public partial class MainWindow : Window
             try
             {
                 // Update State Badge
-                TxtState.Text = t.State.ToString().ToUpper();
+                TxtState.Text = t.State == MacroState.HarpoonAssist ? "HARPOON ASSIST" : t.State.ToString().ToUpper();
                 if (t.State == MacroState.Stopped && !_isStopping)
                 {
                     UpdateUIState(false);
@@ -488,12 +505,13 @@ public partial class MainWindow : Window
                     MacroState.Luring => CachedBrush(Color.FromRgb(245, 158, 11)),  // Amber
                     MacroState.Casting => CachedBrush(Color.FromRgb(59, 130, 246)), // Blue
                     MacroState.PostCatch => CachedBrush(Color.FromRgb(139, 92, 246)), // Purple
+                    MacroState.HarpoonAssist => CachedBrush(Color.FromRgb(14, 116, 144)), // Cyan
                     _ => CachedBrush(Color.FromRgb(55, 65, 81))
                 };
 
                 // Update Rod Vision Status Badge
                 bool isRodEquipped = t.IsRodEquipped;
-                TxtRodState.Text = isRodEquipped ? "ROD: EQUIPPED" : "ROD: UNEQUIPPED";
+                TxtRodState.Text = t.State == MacroState.HarpoonAssist ? "AIM & FIRE: MANUAL" : isRodEquipped ? "ROD: EQUIPPED" : "ROD: UNEQUIPPED";
                 TxtRodState.Foreground = isRodEquipped ? CachedBrush(Color.FromRgb(52, 211, 153)) : CachedBrush(Color.FromRgb(248, 113, 113));
                 BadgeRodState.Background = isRodEquipped ? CachedBrush(Color.FromRgb(12, 46, 36)) : CachedBrush(Color.FromRgb(69, 26, 26));
                 BadgeRodState.BorderBrush = isRodEquipped ? CachedBrush(Color.FromRgb(16, 185, 129)) : CachedBrush(Color.FromRgb(239, 68, 68));
@@ -1057,7 +1075,7 @@ public partial class MainWindow : Window
         BtnClaimAquarium.Content = BtnTestClaim.Content = "⏹ Stop";
         BtnToggle.IsEnabled = false;
         BtnToggle.Opacity = 0.5;
-        BtnOpenCrates.IsEnabled = BtnTestOpenCrates.IsEnabled = false;
+        BtnOpenCrates.IsEnabled = BtnTestOpenCrates.IsEnabled = BtnHarpoonAssist.IsEnabled = false;
         bool success = false;
         var previousWindowState = WindowState;
         try
@@ -1077,7 +1095,7 @@ public partial class MainWindow : Window
             BtnTestClaim.Content = testContent;
             BtnToggle.IsEnabled = true;
             BtnToggle.Opacity = 1;
-            BtnOpenCrates.IsEnabled = BtnTestOpenCrates.IsEnabled = true;
+            BtnOpenCrates.IsEnabled = BtnTestOpenCrates.IsEnabled = BtnHarpoonAssist.IsEnabled = true;
         }
         if (_closing || source.IsCancellationRequested) return;
         string message = success ? _engine.LastAquariumEvidence ?? "Aquarium check completed."
@@ -1418,6 +1436,7 @@ public partial class MainWindow : Window
         if (int.TryParse(TxtCrateMaxTypes?.Text, out int m) && m >= 0 && m <= 999) maxTypes = m;
 
         _crateCts = new CancellationTokenSource();
+        BtnHarpoonAssist.IsEnabled = false;
         var ct = _crateCts.Token;
 
         if (BtnOpenCrates != null)
@@ -1465,6 +1484,7 @@ public partial class MainWindow : Window
             if (!_closing) WindowState = previousWindowState;
             _crateCts?.Dispose();
             _crateCts = null;
+            BtnHarpoonAssist.IsEnabled = true;
 
             if (BtnOpenCrates != null)
             {
