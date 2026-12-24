@@ -14,12 +14,12 @@ internal sealed class ShakeTextSearch
     private readonly record struct Pass(bool Letters, double Scale);
 
     private const double Certain = .85, ColorThreshold = .58, LettersThreshold = .72, TileThreshold = .94;
-    private const int TilesPerSlice = 6;
+    private const int TilesPerSlice = 6, ConfirmedSliceInterval = 3;
     private const double ReferenceHeight = 1369.0;
 
     private Size _viewport;
     private Pass? _confirmed;
-    private int _slice;
+    private int _slice, _missed;
 
     public Hit? FindInFrame(Mat frame, Mat template, Func<bool> interrupted)
     {
@@ -48,7 +48,7 @@ internal sealed class ShakeTextSearch
         {
             _viewport = frame.Size();
             _confirmed = null;
-            _slice = 0;
+            _slice = _missed = 0;
         }
         double scale = frame.Height / ReferenceHeight;
         using var glyphs = new Glyphs(template);
@@ -57,7 +57,15 @@ internal sealed class ShakeTextSearch
         var usual = new Pass(false, scale);
         var likely = _confirmed ?? usual;
         if (interrupted()) return null;
-        if (Match(scene, glyphs, likely, interrupted) is { } expected) return expected;
+        if (Match(scene, glyphs, likely, interrupted) is { } expected)
+        {
+            _confirmed = likely;
+            _missed = 0;
+            return expected;
+        }
+        // Once the size is known, a miss almost always means that no button is up.
+        // Keep most frames short so that the next button is seen as soon as it appears.
+        if (_confirmed.HasValue && ++_missed % ConfirmedSliceInterval != 0) return null;
 
         // Everything else is spread over successive frames, then starts again.
         Pass[] others = [usual, new(true, scale), new(false, scale * .88), new(false, scale * 1.14),
@@ -79,9 +87,18 @@ internal sealed class ShakeTextSearch
         var found = MatchTiles(frame, template, tiles.Skip(first).Take(TilesPerSlice).ToArray(), interrupted);
         if (interrupted()) return null;
         _slice = slice + 1;
-        // The word was measured at this size, so look for that size first from now on.
+        // Look for the measured size first from now on, if a direct match can see it at all.
+        // Very small lettering can only be read by the tiles, so those keep running for it.
         if (found is { } measured)
-            _confirmed = new Pass(true, measured.Bounds.Height / (double)glyphs.InkHeight);
+        {
+            double size = measured.Bounds.Height / (double)glyphs.InkHeight;
+            foreach (var pass in new[] { new Pass(false, size), new Pass(true, size) })
+            {
+                if (Match(scene, glyphs, pass, interrupted) is not { } again || !again.Bounds.IntersectsWith(measured.Bounds)) continue;
+                _confirmed = pass;
+                break;
+            }
+        }
         return found;
     }
 
