@@ -271,7 +271,7 @@ public class VisionProcessor
     private MinigameTheme? _lockedTheme;
     private MinigameTheme? _candidateTheme;
     private int _themeMatches;
-    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; }
+    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
     private static void MaskBar(Mat hsv, Mat output, MinigameTheme theme)
     {
         switch (theme)
@@ -943,7 +943,7 @@ public class VisionProcessor
     // Doomsekkar's bar width follows the player's Control stat (514 px at
     // 1369 px tall without it, ~1020 px with +0.2). Pumpkin bombs and the
     // capture edge can hide one end, so the last fully visible width is kept.
-    private readonly DoomsekkarBarState _doomBar = new();
+    private DoomsekkarBarState _doomBar = new();
 
     private DetectionResult ProcessDoomsekkar(Mat crop, int offsetX, int offsetY, double height, bool debug)
     {
@@ -1087,6 +1087,10 @@ public class VisionProcessor
             Cv2.InRange(fHsv, new Scalar(0, 0, 0), new Scalar(179, 255, 35), stalkMask);
             using var stalkCols = new Mat();
             Cv2.Reduce(stalkMask, stalkCols, ReduceDimension.Row, ReduceTypes.Avg, MatType.CV_32F);
+            // It also reaches down to the bar, unlike dark spots higher up.
+            using var stalkLower = new Mat(stalkMask, new Rect(0, stalkMask.Height / 2, stalkMask.Width, stalkMask.Height - stalkMask.Height / 2));
+            using var lowerCols = new Mat();
+            Cv2.Reduce(stalkLower, lowerCols, ReduceDimension.Row, ReduceTypes.Avg, MatType.CV_32F);
             // It is narrow, so dark scenery (rocks, shadow) is ruled out by
             // requiring the columns a little to either side to be much lighter.
             int stalkSide = Math.Max(4, (int)(height * 0.02));
@@ -1094,7 +1098,7 @@ public class VisionProcessor
             for (int x = 0; x < crop.Width; x++)
             {
                 float v = stalkCols.At<float>(0, x);
-                if (v < 90) continue;
+                if (v < 90 || lowerCols.At<float>(0, x) < 90) continue;
                 // At the capture edge only the inner side can be checked.
                 float side = Math.Max(x >= stalkSide ? stalkCols.At<float>(0, x - stalkSide) : 0,
                     x + stalkSide < crop.Width ? stalkCols.At<float>(0, x + stalkSide) : 0);
