@@ -1929,13 +1929,17 @@ public class VisionProcessor
         yield return last;
     }
 
+    private readonly ShakeTextSearch _shakeSearch = new();
+
+    /// <param name="incremental">For a loop over live frames: spread the slower methods over successive calls.</param>
     public ShakeDetectionResult DetectShakeIcon(Mat crop, int absOffsetX, int absOffsetY, double scaleFactor = 1.0, bool generateDebug = true,
-        Func<bool>? shouldInterrupt = null)
+        Func<bool>? shouldInterrupt = null, bool incremental = false)
     {
         var result = new ShakeDetectionResult();
         if (crop == null || crop.Empty()) return result;
         bool Interrupted()
         {
+            if (result.Interrupted) return true;
             if (shouldInterrupt?.Invoke() != true) return false;
             result.Interrupted = true;
             return true;
@@ -1947,7 +1951,6 @@ public class VisionProcessor
         try
         {
             Rect? bestRect = null;
-            Point bestCenter = default;
             double bestConfidence = 0;
 
             // The button may overlap the avatar, hotbar or top controls. Match its
@@ -1956,101 +1959,18 @@ public class VisionProcessor
             Mat? template = GetShakeTemplate();
             if (template != null && !template.Empty())
             {
-                void Search(Mat scene, Mat glyphs, double threshold)
-                {
-                    using var halfZone = new Mat();
-                    Cv2.Resize(scene, halfZone, new Size(Math.Max(1, cropW / 2), Math.Max(1, cropH / 2)));
-                    double baseScale = cropH / 1369.0;
-                    foreach (double scale in new[] { baseScale, baseScale * .88, baseScale * 1.14 })
-                    {
-                        if (Interrupted()) return;
-                        int width = (int)Math.Round(glyphs.Width * scale);
-                        int height = (int)Math.Round(glyphs.Height * scale);
-                        if (width < 18 || height < 10 || width >= cropW || height >= cropH) continue;
-                        using var fullTemplate = new Mat();
-                        Cv2.Resize(glyphs, fullTemplate, new Size(width, height));
-                        using var halfTemplate = new Mat();
-                        Cv2.Resize(fullTemplate, halfTemplate, new Size(Math.Max(1, width / 2), Math.Max(1, height / 2)));
-                        using var coarse = new Mat();
-                        Cv2.MatchTemplate(halfZone, halfTemplate, coarse, TemplateMatchModes.CCoeffNormed);
-                        int coarseWidth = coarse.Width, coarseHeight = coarse.Height;
-                        // Check candidates in every part of the viewport. A global top-three
-                        // shortlist lets scenery in one area hide a button elsewhere.
-                        for (int tileY = 0; tileY < coarseHeight; tileY += 240)
-                        for (int tileX = 0; tileX < coarseWidth; tileX += 320)
-                        {
-                            using var tile = new Mat(coarse, new Rect(tileX, tileY,
-                                Math.Min(320, coarseWidth - tileX), Math.Min(240, coarseHeight - tileY)));
-                            for (int candidate = 0; candidate < 3; candidate++)
-                            {
-                                if (Interrupted()) return;
-                                Cv2.MinMaxLoc(tile, out _, out double score, out _, out Point location);
-                                if (!double.IsFinite(score) || score < .42) break;
-                                location.X += tileX;
-                                location.Y += tileY;
-                                int pad = Math.Max(2, height);
-                                int x = Math.Max(0, location.X * 2 - pad), y = Math.Max(0, location.Y * 2 - pad);
-                                int right = Math.Min(cropW, location.X * 2 + width + pad);
-                                int bottom = Math.Min(cropH, location.Y * 2 + height + pad);
-                                using var roi = new Mat(scene, new Rect(x, y, right - x, bottom - y));
-                                using var refined = new Mat();
-                                Cv2.MatchTemplate(roi, fullTemplate, refined, TemplateMatchModes.CCoeffNormed);
-                                Cv2.MinMaxLoc(refined, out _, out double confidence, out _, out Point found);
-                                if (double.IsFinite(confidence) && confidence >= threshold && confidence > bestConfidence)
-                                {
-                                    bestConfidence = confidence;
-                                    bestRect = new Rect(x + found.X, y + found.Y, width, height);
-                                    bestCenter = new Point(absOffsetX + x + found.X + width / 2,
-                                        absOffsetY + y + found.Y + height / 2);
-                                }
-                                var suppressed = new Rect(Math.Max(0, location.X - halfTemplate.Width / 2),
-                                    Math.Max(0, location.Y - halfTemplate.Height / 2), halfTemplate.Width, halfTemplate.Height);
-                                suppressed.Width = Math.Min(suppressed.Width, coarse.Width - suppressed.X);
-                                suppressed.Height = Math.Min(suppressed.Height, coarse.Height - suppressed.Y);
-                                using var excluded = new Mat(coarse, suppressed); excluded.SetTo(Scalar.All(-1));
-                            }
-                        }
-                        if (bestConfidence >= .85) break;
-                    }
-                }
-                Search(crop, template, .58);
+                var hit = incremental
+                    ? _shakeSearch.FindNext(crop, template, Interrupted)
+                    : new ShakeTextSearch().FindInFrame(crop, template, Interrupted);
                 if (result.Interrupted) return result;
-                if (!bestRect.HasValue)
-                {
-                    // Isolate the white lettering so colored companions and scenery
-                    // behind the translucent button do not dominate correlation.
-                    using var hsv = new Mat(); using var templateHsv = new Mat();
-                    using var letters = new Mat(); using var templateLetters = new Mat();
-                    Cv2.CvtColor(crop, hsv, ColorConversionCodes.BGR2HSV);
-                    Cv2.CvtColor(template, templateHsv, ColorConversionCodes.BGR2HSV);
-                    Cv2.InRange(hsv, new Scalar(0, 0, 160), new Scalar(180, 75, 255), letters);
-                    Cv2.InRange(templateHsv, new Scalar(0, 0, 160), new Scalar(180, 75, 255), templateLetters);
-                    Search(letters, templateLetters, .72);
-                    if (result.Interrupted) return result;
-                }
-                if (!bestRect.HasValue)
-                {
-                    // Recognize measured lettering at independent UI scales over scenery.
-                    // Overlap tiles so targets at their boundaries remain fully visible.
-                    int tileWidth = Math.Min(640, cropW), tileHeight = Math.Min(480, cropH);
-                    foreach (int top in TileOrigins(cropH, tileHeight, 128))
-                    foreach (int left in TileOrigins(cropW, tileWidth, 256))
-                    {
-                        if (Interrupted()) return result;
-                        using var tile = new Mat(crop, new Rect(left, top, tileWidth, tileHeight));
-                        var match = ObservedGlyphMatcher.Find(tile, template, ObservedGlyphMatcher.Ink.Shake, .94);
-                        if (!match.Found || match.Ambiguous || match.Confidence <= bestConfidence) continue;
-                        bestConfidence = match.Confidence;
-                        bestRect = new Rect(left + match.Bounds.X, top + match.Bounds.Y, match.Bounds.Width, match.Bounds.Height);
-                        bestCenter = new Point(absOffsetX + bestRect.Value.X + bestRect.Value.Width / 2,
-                            absOffsetY + bestRect.Value.Y + bestRect.Value.Height / 2);
-                    }
-                }
+                bestRect = hit?.Bounds;
+                bestConfidence = hit?.Confidence ?? 0;
             }
             if (bestRect.HasValue)
             {
                 result.Found = true;
-                result.Center = bestCenter;
+                result.Center = new Point(absOffsetX + bestRect.Value.X + bestRect.Value.Width / 2,
+                    absOffsetY + bestRect.Value.Y + bestRect.Value.Height / 2);
                 result.BoundingBox = bestRect.Value;
                 result.ContrastScore = bestConfidence;
             }
