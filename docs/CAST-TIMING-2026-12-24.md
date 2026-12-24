@@ -39,5 +39,7 @@ when the camera was zoomed out. The climb also differs per cast (0.125 to 0.19 %
 
 ## Notice
 
-After three casts in a row on the timer, the app shows one dismissible notice under the title ("Can't read the cast
+After two casts in a row on the timer, the app shows one dismissible notice under the title ("Can't read the cast
 power meter…"). It appears at most once while the app is open (`CastTimerNotice`).
+One miss alone is not reported: a cast swallowed by the lost-fish animation shows no meter either. The first live test
+(2026-12-24) had two zoomed-out casts in a row on the timer, and the earlier limit of three stayed silent.
