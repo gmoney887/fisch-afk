@@ -1767,6 +1767,7 @@ public class FishingEngine : IDisposable
         double leadMs = Config.LearnedCastLeadMs + trimMs;
         int blindReleaseMs = GetJitteredMs(Config.CastHoldMs, 8);
         double frameMs = 20, lastFill = 0;
+        int meterHeight = 0;
         bool seen = false, predicted = false, usedTimer = false;
 
         double? Read(string stage, out double at)
@@ -1783,7 +1784,9 @@ public class FishingEngine : IDisposable
                 PopulateTelemetryStats(telem);
                 OnTelemetry?.Invoke(telem);
             }
-            return result.Found ? result.FillPercent : null;
+            if (!result.Found) return null;
+            if (stage == "HOLD") meterHeight = result.BarBounds.Height;
+            return result.FillPercent;
         }
 
         while (!_operationCancellation.IsCancellationRequested)
@@ -1854,10 +1857,10 @@ public class FishingEngine : IDisposable
             Config.Save();
         }
         _recorder.RecordEvent("cast-release", new { MeterSeen = seen, Predicted = predicted, ReleasedMs = Math.Round(releasedAt, 1),
-            StoppedAtPercent = stoppedAt, PastTop = pastTop, RatePercentPerMs = Math.Round(predictor.Rate, 4), LeadMs = usedLead + trimMs });
+            StoppedAtPercent = stoppedAt, PastTop = pastTop, RatePercentPerMs = Math.Round(predictor.Rate, 4), LeadMs = usedLead + trimMs, MeterHeight = meterHeight });
         SessionLogger.Instance.Log("CAST", !seen ? $"Cast meter never seen; released after {releasedAt:F0}ms."
             : $"Released after {releasedAt:F0}ms ({(predicted ? "timed" : "not timed")}, {predictor.Rate * 100:F1}%/100ms, lead {usedLead + trimMs:F0}ms). " +
-              $"Meter stopped at {(stoppedAt is double stop ? $"{stop:F1}%" : "unknown")}{(pastTop ? " on the way down" : "")}.");
+              $"Meter stopped at {(stoppedAt is double stop ? $"{stop:F1}%" : "unknown")}{(pastTop ? " on the way down" : "")} ({meterHeight}px tall).");
         return new CastHold(seen, predicted, releasedAt, usedTimer);
     }
 

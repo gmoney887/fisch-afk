@@ -6,8 +6,8 @@ namespace FischMacroCS.Core;
 /// </summary>
 public sealed class CastTimerNotice
 {
-    /// <summary>One or two misses happen when the game is slow to start a cast.</summary>
-    public const int CastsBeforeNotice = 3;
+    /// <summary>A single miss is normal: losing a fish can swallow the next cast, which then shows no meter.</summary>
+    public const int CastsBeforeNotice = 2;
     private int _timerCasts;
     private bool _raised;
 
