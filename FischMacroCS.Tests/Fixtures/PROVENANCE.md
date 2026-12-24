@@ -402,3 +402,13 @@ first session ended Unknown or hit the stall timeout. Expected fill widths are t
 `ruinous-slash/frame_00040340.png` and `ruinous-slash/frame_00040344.png` are unmodified recorded central track crops at `(968, 1013, 1504, 273)` on a `3440×1369` viewport from `session_20261205_160319_953_05ee0e96b5b545eb96e2baa1779468c4` (11:19 AM local time). Both frames capture the shrunk 208 px red Ruinous Oath control bar being bisected by a dark slash VFX while the progress meter remains visible (`BarWidth` ~208 px; `FishX` occluded).
 - `frame_00040340.png` SHA256: `E2E62E650354738EB499D30F2C24AD7918847D4C7E2F819FF25D18036E71DF10`
 - `frame_00040344.png` SHA256: `AA3E6F03561E8EFCA959B28BE91A82ACCA9A58C18A7A619F72680A4C174625B0`
+
+`halibut`: Halibut Harpoon reel-region crops at (968, 1013) on a 3440×1369
+viewport from 2026-12-24. `frame_*` are frames 17, 26, 28, 33 and 47 of
+`session_20261224_200844_904_bb2751649e784d13b786f4533041ba10` (PNG source).
+`play_*` are frames 8 and 40 of
+`session_20261224_200751_367_bfd6bca8e35b4888b8f64defa4c4673b` (JPEG source).
+They cover the "!" disc bright and dim, the harpoons landing, a red slash over
+the marker, a burning progress fill and the marker outside the bar. The gun's
+buttons are drawn from measured colors in `HalibutHarpoonTests` because its
+recorded frames show chat and player names.
