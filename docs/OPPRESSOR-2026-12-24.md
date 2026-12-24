@@ -33,9 +33,29 @@ Parry rules (Fischipedia, 2026-12-24): press the special action, Shift or right
 click by default, while the landing spot glows with the bar on it. First parry
 +25% progress, returned ball +10%, a miss stuns the bar for 2 s.
 
-## Limits
+## Second live test (build 1316fc6, session_20261224_193724_705)
 
-- Not yet tested in a live game. No recording shows a successful parry, so the
+Seven reels, three Unknown, and no parry was pressed in any of them.
+
+- **Dark bar.** While the blade is outside the bar the game draws the bar as a dark
+  see-through panel. Chasing a far landing spot causes exactly that. In frames 396
+  and 397 the bar covered the spot and the spot glowed, but the bar was not read,
+  so nothing was pressed. The ball stunned the bar and the app left the reel.
+- **Six frames a second.** The blade range also matched bright water, so the blade
+  was often rejected. Each such frame ran the full catch-banner search, about
+  140 ms, close to the length of the glow. The rod art has hue 103-105, the water
+  108-109; the ranges are now that narrow, and the banner search waits until the
+  bar is gone.
+- **Bar too wide.** Frets tinted by the reticle were joined to the bar (frames 391
+  and 438), and the corrected width was then distrusted for 400 ms.
+- The parry no longer depends on reading the bar in the same frame, the bar shrinking
+  to 0.85x after a miss is accepted, and the reel is followed while it is red.
+
+Guides (fischgame.wiki, fischcalculator.com) add: a new ball every 8-15 s, and a
+miss costs 0.85x Control and 0.88x progress besides the 2 s stun.
+
+## Limits
+- Dark-bar parries are not yet tested in a live game. No recording shows a successful parry, so the
   length of the glow and the right-click press are unproven.
 - Only one glowing frame and one stunned frame were retained.
 - Rod kinetics stay on the Standard profile. The rod's bar moves 1.3x faster, and

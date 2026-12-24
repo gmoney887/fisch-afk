@@ -405,3 +405,5 @@ first session ended Unknown or hit the stall timeout. Expected fill widths are t
 
 ### Oppressor (`oppressor/`)
 Crops at `(968, 1027, 1504, 259)` on a `3440x1369` viewport, frames 235, 236, 238, 252, 264, 344, 345, 346, 348, 349 and 350 of `session_20261224_174828_324_a3d5d3bb36ad40768f8bcf9c7425de08`. They cover the neck sliding in and out, the still start of a reel, a slash over the blade, the parry reticle open, nearly closed and glowing, the spiked ball, the red stun after a missed parry, and the catch text.
+
+Frames 299, 380, 388, 391, 394, 396, 397, 398, 399, 401, 402, 418, 438, 440, 446 and 448 use the same crop from `session_20261224_193724_705_21bbc4f49bb74efc83304441e92d9bad` (build 1316fc6). They cover the reel lost to an unpressed parry, with the bar drawn dark while the fish is outside it, the reel over bright water, a second landing spot, and frames without a reel.

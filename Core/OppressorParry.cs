@@ -18,7 +18,7 @@ public sealed class OppressorParry
     public void Reset() { _mark = null; _seenMs = 0; _narrowest = 0; _pressed = false; }
 
     /// <summary>Returns true when the special action must be pressed now.</summary>
-    public bool Observe(double nowMs, ParryMark? seen, double barLeft, double barRight)
+    public bool Observe(double nowMs, ParryMark? seen, double barLeft, double barRight, bool barKnown = true)
     {
         if (seen is not { } mark)
         {
@@ -33,7 +33,7 @@ public sealed class OppressorParry
         _narrowest = Math.Min(_narrowest, width);
         _mark = mark;
         _seenMs = nowMs;
-        if (_pressed || !mark.Glowing || mark.Center <= barLeft || mark.Center >= barRight) return false;
+        if (_pressed || !mark.Glowing || barKnown && (mark.Center <= barLeft || mark.Center >= barRight)) return false;
         _pressed = true;
         return true;
     }
@@ -43,7 +43,9 @@ public sealed class OppressorParry
     {
         target = fish;
         if (_mark is not { } mark || _pressed || barWidth <= 0 || nowMs - _seenMs > HoldMs) return false;
-        double reach = barWidth * .35;
+        // The closed reticle is a sixth of the bar; keep all of it on the bar, and as
+        // much of the remaining reach as possible for the fish.
+        double reach = barWidth * .39;
         target = Math.Clamp(fish, mark.Center - reach, mark.Center + reach);
         return Math.Abs(target - fish) > .5;
     }

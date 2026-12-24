@@ -60,6 +60,53 @@ public class OppressorTests
         Assert.False(fresh.ControlStunned);
     }
 
+    // Frames 380-448: session_20261224_193724_705, the reel lost to an unpressed
+    // parry, over water that is nearly the colour of the bar and the blade.
+    [Theory]
+    [InlineData(1369)] [InlineData(1080)] [InlineData(720)]
+    public void FollowsTheReelOverBrightWaterAndWhileTheBarIsDark(int height)
+    {
+        double scale = height / 1369.0;
+        // 388 and 396-398: the blade is outside the bar, which is drawn dark.
+        foreach (var (id, left, right, fish) in new[] { (380, 474, 1030, 751), (388, 58, 613, 662), (394, 399, 954, 566),
+                     (396, 670, 1219, 549), (397, 734, 1282, 544), (398, 710, 1258, 540), (402, 138, 603, 526),
+                     (438, 548, 1104, 820), (440, 606, 1162, 850), (446, 663, 1212, 881) })
+        {
+            var vision = new VisionProcessor();
+            using (Read(vision, 264, scale)) { }
+            using var result = Read(vision, id, scale);
+            Assert.True(result.ResolvedTheme == MinigameTheme.Oppressor && result.BarFound && result.FishFound &&
+                Math.Abs(result.BarLeft / scale - X - left) <= 6 && Math.Abs(result.BarRight / scale - X - right) <= 6 &&
+                Math.Abs(result.FishX / scale - X - fish) <= 4,
+                $"Frame {id} at {height}: {result.DetectorPath}, bar {result.BarLeft / scale - X:0}..{result.BarRight / scale - X:0}, fish {result.FishX / scale - X:0}");
+            // The slow banner search must not run while the parry is pending.
+            Assert.False(result.CatchNotificationFound ?? true);
+        }
+    }
+
+    [Fact]
+    public void StunHoldsUntilTheRedFadesAndWaterIsNotAReel()
+    {
+        var vision = new VisionProcessor();
+        using (Read(vision, 397)) { }
+        using (Read(vision, 380)) { }
+        foreach (int id in new[] { 399, 401 })
+        {
+            using var stunned = Read(vision, id);
+            Assert.True(stunned.ControlStunned, $"Frame {id}");
+        }
+        foreach (int id in new[] { 448, 418 })
+        {
+            using var water = Read(vision, id);
+            Assert.False(water.BarFound || water.HasLiveReel || water.ControlStunned, $"Frame {id}");
+            // Nothing here may veto the search for the catch text.
+            if (water.DetectorPath == "Oppressor") Assert.Null(water.CatchNotificationFound);
+        }
+        // A dark panel alone never identifies the rod.
+        using var fresh = Read(new VisionProcessor(), 299);
+        Assert.NotEqual(MinigameTheme.Oppressor, fresh.ResolvedTheme);
+    }
+
     [Fact]
     public void MeasuresProgressUnderSlashAndFire()
     {
@@ -81,7 +128,8 @@ public class OppressorTests
     public void ReadsTheLandingSpotAndOnlyItsClosedGlow(int height)
     {
         double scale = height / 1369.0;
-        foreach (var (id, center, glowing) in new[] { (346, 689.0, false), (348, 689.0, false), (235, 667.0, true) })
+        foreach (var (id, center, glowing) in new[] { (346, 689.0, false), (348, 689.0, false), (235, 667.0, true),
+                     (391, 1070.0, false), (394, 1070.0, false), (396, 1070.0, false), (397, 1070.0, true), (438, 201.0, false), (440, 201.0, false) })
         {
             using var source = Frame(id);
             using var crop = new Mat();
@@ -89,7 +137,7 @@ public class OppressorTests
             var mark = OppressorParryDetector.Find(crop, 0, (int)Math.Round(Y * scale), height);
             Assert.True(mark is { } m && m.Glowing == glowing && Math.Abs(m.Center / scale - center) <= 5, $"{id} at {height}: {mark}");
         }
-        foreach (int id in new[] { 236, 238, 252, 264, 344, 345, 349, 350 })
+        foreach (int id in new[] { 236, 238, 252, 264, 344, 345, 349, 350, 380, 388, 398, 399, 401, 402, 418, 446, 448 })
         {
             using var crop = Frame(id);
             Assert.Null(OppressorParryDetector.Find(crop, 0, Y, 1369));
@@ -121,7 +169,7 @@ public class OppressorTests
         Assert.False(parry.Observe(0, wide, 400, 960));
         // Fish at the far right: stay as close as the landing spot allows.
         Assert.True(parry.TryTarget(0, 560, 1200, out double target));
-        Assert.Equal(730 + 560 * .35, target, 3);
+        Assert.Equal(730 + 560 * .39, target, 3);
         Assert.False(parry.TryTarget(0, 560, 700, out _));
         Assert.True(parry.Observe(500, closed, 400, 960));
         Assert.False(parry.Observe(540, closed, 400, 960));
@@ -139,19 +187,37 @@ public class OppressorTests
         Assert.False(parry.Observe(400, null, 100, 600));
         Assert.False(parry.TryTarget(400, 500, 300, out _));
     }
+
+    [Fact]
+    public void PressesOnTheGlowWhenTheBarCannotBeRead()
+    {
+        var parry = new OppressorParry();
+        Assert.False(parry.Observe(0, new ParryMark(600, 860, false), 0, 0, false));
+        Assert.True(parry.Observe(100, new ParryMark(684, 776, true), 0, 0, false));
+        Assert.False(parry.Observe(120, new ParryMark(684, 776, true), 0, 0, false));
+    }
 }
 
 public partial class FishingEngineReplayTests
 {
+    // The reel that was lost live: same frames, same order. The bar reaches the
+    // spot only after the blade has left it, so it is dark when the spot lights up.
     [Theory]
     [InlineData(35)] [InlineData(70)]
-    public async Task OppressorReelParriesOnceAndSurvivesTheStun(int cadence)
+    public Task OppressorParriesWithTheBarDark(int cadence) => ReplayOppressor(cadence, 397, 1100,
+        [(380, 900), (388, 150), (391, 300), (394, 400), (396, 170), (397, 200), (398, 170), (399, 170), (401, 1200), (402, 600)]);
+
+    [Theory]
+    [InlineData(35)] [InlineData(70)]
+    public Task OppressorReelParriesOnceAndSurvivesTheStun(int cadence) => ReplayOppressor(cadence, 235, 210,
+        [(264, 900), (345, 300), (346, 500), (348, 400), (235, 200), (236, 250), (238, 1500), (345, 600)]);
+
+    private static async Task ReplayOppressor(int cadence, int glow, double reach, (int, int)[] script)
     {
         // Real frames held for synthetic durations: the start of a reel, the
         // landing spot closing and glowing, then the ball and the red stun.
         var clock = new Clock { CaptureMs = cadence }; var input = new Input(clock);
         var desktop = new Desktop { ClientWidth = 3440, ClientHeight = 1369 };
-        var script = new[] { (264, 900), (345, 300), (346, 500), (348, 400), (235, 200), (236, 250), (238, 1500), (345, 600) };
         var images = script.Select(s => s.Item1).Distinct().ToDictionary(id => id, id => Cv2.ImRead(
             Path.Combine(AppContext.BaseDirectory, "Fixtures", "oppressor", $"frame_{id:D8}.png")));
         long? started = null; int phase = 0;
@@ -178,15 +244,15 @@ public partial class FishingEngineReplayTests
             else if (started is long begun && t.State != MacroState.Stopped) left ??= $"{t.State} during frame {phase} after {clock.Timestamp - begun} ms: {t.Action}";
             t.Dispose();
         };
-        clock.Tick = () => { if (started is long s && clock.Timestamp - s > 4500 || clock.Timestamp > 20000) engine.Stop(); };
+        clock.Tick = () => { if (started is long s && clock.Timestamp - s > script.Sum(x => x.Item2) - 150 || clock.Timestamp > 20000) engine.Stop(); };
         engine.Start();
         try { await engine.Completion.WaitAsync(HostTimeout.Seconds(30)); }
         finally { engine.Stop(); foreach (var image in images.Values) image.Dispose(); }
         Assert.True(started.HasValue, engine.PauseReason);
         Assert.True(left is null, left);
-        Assert.Equal([235], presses);
+        Assert.Equal([glow], presses);
         Assert.Contains("Bar stunned; waiting", actions);
-        Assert.InRange(farthest, 1, 210);
+        Assert.InRange(farthest, 1, reach);
         Assert.Equal(presses.Count, input.MouseEdges.Count(e => e.Flags == (int)FischMacroCS.Native.Win32.MOUSEEVENTF_RIGHTUP));
         Assert.False(input.Held); Assert.Empty(input.HeldKeys);
     }
