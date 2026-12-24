@@ -970,6 +970,7 @@ public class FishingEngine : IDisposable
     private readonly ReelHazardAvoidance _hazardAvoidance = new();
     private double _nextHazardScanMs;
     private readonly OppressorParry _parry = new();
+    private readonly ReelMarkFollower _markFollower = new();
     private readonly Lazy<AutomationCoordinator> _frameWorker = new(() => new AutomationCoordinator());
     private readonly Lazy<FrameWorkWaiter> _frameWaiter = new(() => new FrameWorkWaiter());
     private double _centeringUntil, _nextCenteringPulse;
@@ -1981,6 +1982,7 @@ public class FishingEngine : IDisposable
         _laserAvoidance.Reset();
         _hazardAvoidance.Reset();
         _parry.Reset();
+        _markFollower.Reset();
         _nextHazardScanMs = 0;
         _starburstUntilMs = 0;
         _starburstActive = false;
@@ -3053,15 +3055,22 @@ public class FishingEngine : IDisposable
                             targetFishX, trackX1, trackX2, out hazardTarget);
                     if (avoidingHazard) { targetFishX = hazardTarget; safeTarget = hazardTarget; }
                     bool dodging = avoidingLaser || avoidingHazard;
+                    // The Halibut Harpoon's "!" pays out only inside the bar, so the
+                    // bar may sit off-centre from the fish while one is up.
+                    double aimX = targetFishX, markTarget = targetFishX;
+                    bool holdingMark = !dodging && _markFollower.TryTarget(decisionMs, detect.RailMark, barW,
+                        targetFishX, dynEdgeMargin + barW * .03, trackX1, trackX2, out markTarget)
+                        && Math.Abs(markTarget - targetFishX) > .5;
+                    if (holdingMark) aimX = markTarget;
                     double release = (Config.EnableAdaptiveRodDynamics ? _releaseEstimator?.Pull ?? _gravityFallAccel / 1188.0 : _gravityFallAccel / 1188.0) * trackW;
-                    _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, targetFishX, dodging || coveringParry ? 0 : _fishVelocity,
+                    _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, aimX, dodging || coveringParry || holdingMark ? 0 : _fishVelocity,
                         _estRodPullAccel, release, _isMouseDown, trackLeft: trackX1, trackRight: trackX2, barHalfWidth: barW / 2.0);
                     // The spot closes in about a second and a half; normal centring needs longer.
                     if (coveringParry) _centeringPlan.Hurry();
                     _centeringUntil = decisionMs + 250;
                     _nextCenteringPulse = decisionMs + 16;
 
-                    double error = targetFishX - targetBarCenter;
+                    double error = aimX - targetBarCenter;
 
                     // 1. CRITICAL OVERRIDE: Fish near edges of safe zone (immediate recovery)
                     // Velocity-predictive edge defense: anticipate when an agile fish is darting towards the edge
@@ -3102,7 +3111,7 @@ public class FishingEngine : IDisposable
                         switch (ReelOverridePolicy.Decide(error, dynDeadzone,
                             targetBarLeft, targetBarRight, dynEdgeMargin,
                             projectedFishLeft, projectedFishRight,
-                            controlVelocity, _fishVelocity, aPull, aFall))
+                            controlVelocity, holdingMark ? 0 : _fishVelocity, aPull, aFall))
                         {
                             case ReelOverrideAction.CoastRight:
                                 SetMouseDown(false);
@@ -3148,6 +3157,7 @@ public class FishingEngine : IDisposable
                                 {
                                     action = $"Tracking [{(error >= 0 ? "+" : "")}{error:0}px]";
                                 }
+                                if (holdingMark) action = "Keeping ! in the bar: " + action;
                                 break;
                         }
                     }

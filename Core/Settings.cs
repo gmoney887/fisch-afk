@@ -18,7 +18,8 @@ public enum MinigameTheme
     Hammyshork,
     RandomRod = 10,
     Wishkeeper = 11,
-    Oppressor = 12
+    Oppressor = 12,
+    HalibutHarpoon = 13
 }
 
 public class Settings
