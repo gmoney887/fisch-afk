@@ -403,6 +403,16 @@ first session ended Unknown or hit the stall timeout. Expected fill widths are t
 - `frame_00040340.png` SHA256: `E2E62E650354738EB499D30F2C24AD7918847D4C7E2F819FF25D18036E71DF10`
 - `frame_00040344.png` SHA256: `AA3E6F03561E8EFCA959B28BE91A82ACCA9A58C18A7A619F72680A4C174625B0`
 
+`halibut`: Halibut Harpoon reel-region crops at (968, 1013) on a 3440×1369
+viewport from 2026-12-24. `frame_*` are frames 17, 26, 28, 33 and 47 of
+`session_20261224_200844_904_bb2751649e784d13b786f4533041ba10` (PNG source).
+`play_*` are frames 8 and 40 of
+`session_20261224_200751_367_bfd6bca8e35b4888b8f64defa4c4673b` (JPEG source).
+They cover the "!" disc bright and dim, the harpoons landing, a red slash over
+the marker, a burning progress fill and the marker outside the bar. The gun's
+buttons are drawn from measured colors in `HalibutHarpoonTests` because its
+recorded frames show chat and player names.
+
 ### Crate summary (`crate_summary_*.png`)
 From Garret's 13-stack run, `session_20261224_201355_470_63962ebd70274850a15e734aa68b0e44` (3440x1369, JPEG frames).
 `two`, `bait`, `money` and `cosmetic` are the reward rows (2824,930,616,130) of frames 10, 14, 24 and 44, with the game's
