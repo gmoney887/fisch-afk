@@ -5,7 +5,7 @@ namespace FischMacroCS.Vision;
 /// <summary>Recognize reviewed glyph identity at a size measured from the current frame.</summary>
 public static class ObservedGlyphMatcher
 {
-    public enum Ink { Blue, Red, Balance, Claim, White, Shake, BlueContrast }
+    public enum Ink { Blue, Red, Balance, Claim, White, Shake, BlueContrast, Curse, Frost }
     public readonly record struct Match(bool Found, Rect Bounds, double Confidence, bool Ambiguous = false);
 
     public static Mat Mask(Mat image, Ink ink)
@@ -24,6 +24,12 @@ public static class ObservedGlyphMatcher
                 Cv2.InRange(hsv,new Scalar(0,0,120),new Scalar(179,65,255),mask); break;
             case Ink.White:
                 Cv2.InRange(hsv,new Scalar(0,0,180),new Scalar(179,65,255),mask); break;
+            case Ink.Frost:
+                // White lettering seen through the Frost Biter's ice and a blue glow.
+                Cv2.InRange(hsv,new Scalar(90,0,215),new Scalar(125,105,255),mask); break;
+            case Ink.Curse:
+                // Pale mint lettering on the harpoon CURSE! button.
+                Cv2.InRange(hsv,new Scalar(50,35,170),new Scalar(80,130,255),mask); break;
             case Ink.Blue:
                 Cv2.InRange(hsv, new Scalar(85, 45, 95), new Scalar(125, 255, 255), mask); break;
             case Ink.BlueContrast:
@@ -70,7 +76,19 @@ public static class ObservedGlyphMatcher
         return contrasted.Ambiguous || contrasted.Confidence > primary.Confidence ? contrasted : primary;
     }
 
-    private static Match FindInk(Mat region, Mat reference, Ink ink, double minimumConfidence)
+    /// <summary>Every separate occurrence, best first, for controls that can appear together.</summary>
+    public static List<Rect> FindAll(Mat region, Mat reference, Ink ink, double minimumConfidence)
+    {
+        var verified = new List<(Rect Bounds, double Confidence)>();
+        FindInk(region, reference, ink, minimumConfidence, verified);
+        var separate = new List<Rect>();
+        foreach (var (bounds, _) in verified.OrderByDescending(v => v.Confidence))
+            if (separate.All(r => (r & bounds).Width <= 0 || (r & bounds).Height <= 0)) separate.Add(bounds);
+        return separate;
+    }
+
+    private static Match FindInk(Mat region, Mat reference, Ink ink, double minimumConfidence,
+        List<(Rect Bounds, double Confidence)>? verified = null)
     {
         using var scene = Mask(region, ink);
         using var template = Mask(reference, ink);
@@ -117,7 +135,7 @@ public static class ObservedGlyphMatcher
             }
         }
         Match best = default;
-        var verified = new List<Rect>();
+        verified ??= new();
         foreach (var rect in candidates.Take(256))
         {
             double ratio = (double)rect.Width / rect.Height / ((double)referenceBounds.Width / referenceBounds.Height);
@@ -144,12 +162,12 @@ public static class ObservedGlyphMatcher
             Cv2.BitwiseAnd(expected,expandedActual,overlap);
             double recall = Cv2.CountNonZero(overlap)/(double)Math.Max(1,Cv2.CountNonZero(expected));
             confidence = Math.Max(confidence,Math.Min(precision,recall));
-            if (double.IsFinite(confidence) && confidence >= minimumConfidence) verified.Add(rect);
+            if (double.IsFinite(confidence) && confidence >= minimumConfidence) verified.Add((rect, confidence));
             if (double.IsFinite(confidence) && confidence > best.Confidence)
                 best = new(confidence >= minimumConfidence, rect, confidence);
         }
         // Two separate controls with the same apparent identity are ambiguous.
-        if (best.Found && verified.Any(r => (r & best.Bounds).Width <= 0 || (r & best.Bounds).Height <= 0))
+        if (best.Found && verified.Any(v => (v.Bounds & best.Bounds).Width <= 0 || (v.Bounds & best.Bounds).Height <= 0))
             return new(false,default,best.Confidence,true);
         return best;
     }

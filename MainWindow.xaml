@@ -723,6 +723,7 @@
                             </WrapPanel>
                             <WrapPanel>
                                 <Button x:Name="BtnObserve" Content="Record my play" Click="Observe_Click" Margin="0,0,8,6" ToolTip="Record your manual gameplay without automated inputs. End stops recording."/>
+                                <Button x:Name="BtnHarpoonAssist" Content="Harpoon Assist" Click="HarpoonAssist_Click" Margin="0,0,8,6" ToolTip="Aim and fire the harpoon yourself. Clicks PULL! and CURSE! circles. F6 or End stops it."/>
                                 <CheckBox x:Name="ChkEnableRecording" Content="Save clips" IsChecked="True" Foreground="#CBD5E1" FontSize="11" Margin="0,0,8,6" VerticalAlignment="Center"/>
                                 <CheckBox x:Name="ChkShowPreview" Content="Live camera" Click="ChkShowPreview_Click" ToolTip="Enable live vision while fishing or observing. Turns off AFK Performance." IsChecked="True" Foreground="#CBD5E1" FontSize="11" Margin="0,0,0,6" VerticalAlignment="Center"/>
                             </WrapPanel>

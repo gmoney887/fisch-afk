@@ -33,6 +33,37 @@ public class ReelActuationPlanTests
         Assert.NotEqual(right ? 1d : 0d, fresh);
     }
 
+    [Theory]
+    [InlineData(608, 608)] // Recorded reels: pull and fall about equal
+    [InlineData(696, 519)] // Matches the profile exactly
+    [InlineData(580, 650)] // Falls faster than it pulls
+    public void LearnsTheBalanceThatCentersTheBar(double gamePull, double gameFall)
+    {
+        var plan = new ReelActuationPlan();
+        double bar = 1720, velocity = 0, late = 0;
+        for (int i = 0; i < 1000; i++)
+        {
+            double now = 100 + i * 20;
+            plan.Configure(now, bar, velocity, 1720, 0, 696, 519, false, barHalfWidth: 208);
+            Assert.True(plan.TryDuty(now, out double duty));
+            double acceleration = duty * gamePull - (1 - duty) * gameFall;
+            velocity += acceleration * .02; bar += velocity * .02;
+            if (i >= 750) late = Math.Max(late, Math.Abs(bar - 1720));
+        }
+        Assert.InRange(late, 0, 2);
+        plan.ResetHoverTrim();
+        Assert.Equal(0, plan.HoverTrim);
+    }
+
+    [Fact]
+    public void FastFishDoNotTeachTheBalance()
+    {
+        var plan = new ReelActuationPlan();
+        for (int i = 0; i < 100; i++)
+            plan.Configure(100 + i * 20, 1720, 0, 1760, 400, 696, 519, false, barHalfWidth: 208);
+        Assert.Equal(0, plan.HoverTrim);
+    }
+
     [Fact]
     public void ActuationCannotRenewItsOriginalEvidenceLease()
     {

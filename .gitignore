@@ -44,6 +44,9 @@ recordings/
 FischMacroCS.Tests/Fixtures/roblox_screenshot_*.png
 FischMacroCS.Tests/Fixtures/user_screen_*.png
 FischMacroCS.Tests/Fixtures/click_target_crop.png
+# Full-screen harpoon frames show chat and player names: local checks only
+FischMacroCS.Tests/Fixtures/harpoon_*.jpg
+FischMacroCS.Tests/*.Local.cs
 
 # Debug output files
 debug_startup.log
