@@ -2522,7 +2522,7 @@ public class FishingEngine : IDisposable
                 if ((fullFrame != null && !fullFrame.Empty()) || (directTrackCrop != null && !directTrackCrop.Empty()))
                 {
                     var shakeResult = fullFrame != null && !fullFrame.Empty() && ((shakeActive && Config.ShakeMode == "Visual") || shouldGenerateDebug)
-                        ? _vision.DetectShakeIcon(fullFrame, 0, 0, scaleFactor, shouldGenerateDebug, ReelArrived)
+                        ? _vision.DetectShakeIcon(fullFrame, 0, 0, scaleFactor, shouldGenerateDebug, ReelArrived, incremental: true)
                         : new ShakeDetectionResult();
                     if (shakeResult.Interrupted) { shakeResult.AnnotatedFrame?.Dispose(); continue; }
                     luringDebugFrame = shakeResult.AnnotatedFrame;
