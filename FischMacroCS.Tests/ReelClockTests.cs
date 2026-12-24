@@ -21,7 +21,7 @@ public partial class FishingEngineReplayTests
             // Real rendering cost must not become extra/missing time in the
             // injected clock used by the actual capture/input feedback loop.
             Thread.Sleep(20);
-            var full = new Mat(Desktop.Height, Desktop.Width, MatType.CV_8UC3, Scalar.All(20));
+            var full = new Mat(Desktop.Height, Desktop.WideWidth, MatType.CV_8UC3, Scalar.All(20));
             using var area = new Mat(full, new Rect((full.Width - reel.Width) / 2,
                 (int)Math.Round(1013 * ratio), reel.Width, reel.Height));
             reel.CopyTo(area);
@@ -29,7 +29,7 @@ public partial class FishingEngineReplayTests
         }, clock);
         using var engine = new FishingEngine(new Settings { EnableRecording = false,
             EnableAutoClaimAquarium = false, EnableAntiAfk = false, EnableWatchdogRecovery = false },
-            frames, frames, clock: clock, desktop: new Desktop(), hardware: input);
+            frames, frames, clock: clock, desktop: new Desktop { ClientWidth = Desktop.WideWidth }, hardware: input);
         var observations = new List<long>();
         engine.OnTelemetry += t =>
         {
