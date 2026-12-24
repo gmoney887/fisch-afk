@@ -35,3 +35,14 @@ The new candidate pairs notification words on the same row, searches left of the
 Missing confirmation now gets a second observation window. A still-visible, valid dialog can receive one verified Yes retry. A closed dialog is never clicked again at stale coordinates; the engine reacquires inventory and selects from fresh evidence, allowing at most two consecutive inventory retries before stopping unresolved. Unconfirmed attempts stay logged as Unknown. Missed-Yes and persistent-dialog simulations exercise both outcomes.
 
 New candidate: `artifacts/crate-confirmation-fix-20260927/FischMacroCS.exe`. The bounded `--verify-crates` harness now supports up to 25 stacks and a maximum 600-second cancellation deadline. Sustained live acceptance of this candidate, full-suite revalidation, and real multi-PC/DPI validation remain outstanding. Old macro process was detected; waiting for it to be stopped before the sustained retest. Publication remains on hold.
+
+## Speed and mid-run failures, December 24
+
+Reported: about 20 seconds per crate, with frequent failures after a few opens. No crate run was left in the local logs or recordings, so this is measured on fixtures laid over real 3440x1369 gameplay frames, not on a recorded failure.
+
+- Looking for the `Opened ... Crate` notification cost 0.5 to 2.7 seconds per look when none was visible (Linux container, 4 cores). Every stack needed several such looks: two to see the old notification clear, one before Yes, and more after it.
+- At that rate the 8-second confirmation window held only a few looks and needed two hits in a row. A missed notification cost another 8 seconds, and three misses in a row ended the run.
+
+The workflow no longer consults the notification. A stack counts as opened when its verified Yes closes the dialog, and the next look at the inventory, needed anyway for the next stack, must show that the visible stacks changed. Three unchanged inventories in a row stop the run. Crates are picked by occupied cell under the confirmed filter instead of by label. A lost key or click is repeated, and a crate that will not open is skipped and reported.
+
+Still to be confirmed live: the time per stack, and that selecting the quantity with Home, Shift+End is reliable in the game's field (a retry uses the slower clear).

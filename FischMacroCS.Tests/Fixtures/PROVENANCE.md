@@ -417,3 +417,8 @@ They cover the "!" disc bright and dim, the harpoons landing, a red slash over
 the marker, a burning progress fill and the marker outside the bar. The gun's
 buttons are drawn from measured colors in `HalibutHarpoonTests` because its
 recorded frames show chat and player names.
+
+### Crate summary (`crate_summary_*.png`)
+From Garret's 13-stack run, `session_20261224_201355_470_63962ebd70274850a15e734aa68b0e44` (3440x1369, JPEG frames).
+`two`, `bait`, `money` and `cosmetic` are the reward rows (2824,930,616,130) of frames 10, 14, 24 and 44, with the game's
+own changelog buttons behind them. `prompt` is the dialog question (1570,600,300,34) of frame 46. No player names or chat.

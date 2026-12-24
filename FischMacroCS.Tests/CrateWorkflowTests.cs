@@ -46,15 +46,16 @@ public class CrateWorkflowTests
     {
         var clock = new Clock();
         int captures = 0;
-        var result = CrateWorkflow.Run(new FakeVision(), () =>
+        var result = CrateWorkflow.Run(new Game { LostKeys = int.MaxValue }, () =>
         {
             captures++;
             clock.Delay(2200, default); // Simulate slow capture/recognition work.
             return new Mat(100, 100, MatType.CV_8UC3, Scalar.Black);
-        }, ms => clock.Delay(ms, default), _ => { }, _ => { }, _ => { }, default, clock: clock);
+        }, ms => clock.Delay(ms, default), _ => { }, _ => { }, (_, _) => { }, default, clock: clock);
         Assert.Equal(ActionOutcome.Unknown, result.Outcome);
         Assert.Contains("Inventory did not open", result.Evidence);
-        Assert.Equal(3, captures); // Initial capture plus two bounded polling attempts.
+        // Three tries of two G presses: a dialog check, then a bag check and one bounded poll per press.
+        Assert.InRange(captures, 3, 20);
     }
 
     [Fact]
@@ -199,74 +200,321 @@ public class CrateWorkflowTests
         Assert.Null(vision.Find(frame, "opened"));
     }
 
-    private sealed class FakeVision : ICrateVision
+    public static TheoryData<string, int, int, int> InventoryCells => new()
     {
-        public int Stage;
-        public bool Missing, EmptyInventory, WrongQuantity, NoReward, HideSlot;
-        public string[] MissingTemplates() => Missing ? ["bag"] : [];
-        public Point? Find(Mat frame, string name) => (Stage, name) switch
+        // Fixture, then the first occupied cell's center and the pitch, read off the image by eye.
+        { "crate_ui_14.png", 1446, 1039, 69 },
+        { "crate_inventory_current.png", 1444, 1090, 69 },
+        { "crate_inventory_79_stacks.png", 1437, 1022, 69 },
+        { "crate_selected_current.png", 1437, 1074, 69 },
+    };
+
+    [Theory]
+    [MemberData(nameof(InventoryCells))]
+    public void CratesArePickedCellByCellInReadingOrder(string file, int x, int y, int pitch)
+    {
+        using var frame = Cv2.ImRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", file));
+        using var vision = Vision();
+        for (int cell = 0; cell < 27; cell++)
         {
-            (0, "bag-slot") when !HideSlot => new Point(10, 95),
-            (1 or 2 or 3, "bag") => new Point(10, 10),
-            (2 or 3, "search") => new Point(20, 20),
-            (2 or 3, "item") when !EmptyInventory => new Point(30, 30),
-            (5 or 6, "dialog") => new Point(40, 40),
-            (6, "one") when !WrongQuantity => new Point(50, 50),
-            (5 or 6, "yes") => new Point(60, 60),
-            (7, "opened") when !NoReward => new Point(80, 80),
-            (7, "reward-word") when !NoReward => new Point(90, 80),
-            _ => null
-        };
-        public bool Selected(Mat frame, Point item) => Stage == 3;
-        public bool Empty(Mat frame) => Stage == 2 && EmptyInventory;
-        public bool QuantityPresent(Mat frame) => Stage == 6 && !WrongQuantity;
+            var point = vision.Crate(frame, cell);
+            Assert.NotNull(point);
+            Assert.InRange(point.Value.X, x + cell % 9 * pitch - 12, x + cell % 9 * pitch + 12);
+            Assert.InRange(point.Value.Y, y + cell / 9 * pitch - 12, y + cell / 9 * pitch + 12);
+        }
+        Assert.Null(vision.Crate(frame, 27));
     }
 
     [Theory]
-    [InlineData("success")]
-    [InlineData("empty")]
-    [InlineData("quantity")]
-    [InlineData("reward")]
-    [InlineData("missing")]
-    [InlineData("cancel")]
-    [InlineData("bag-key-missed")]
-    [InlineData("bag-unavailable")]
-    [InlineData("missed-yes")]
-    [InlineData("stuck-yes")]
-    public void WorkflowRequiresSelectionQuantityAndNewReward(string scenario)
+    [InlineData("crate_wrong-filter.png")]
+    [InlineData("crate_fish-search.png")]
+    [InlineData("crate_ui_15.png")]
+    public void NothingIsPickedWithoutTheCrateFilter(string file)
     {
-        var vision = new FakeVision { Missing = scenario == "missing", EmptyInventory = scenario == "empty",
-            WrongQuantity = scenario == "quantity", NoReward = scenario == "reward", HideSlot = scenario == "bag-unavailable" };
+        using var frame = Cv2.ImRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", file));
+        using var vision = Vision();
+        Assert.Null(vision.Crate(frame, 0));
+    }
+
+    [Fact]
+    public void OpeningAStackChangesTheContentsButAMovingSceneDoesNot()
+    {
+        using var vision = Vision();
+        using var frame = Frame(14);
+        using var before = vision.Contents(frame)!;
+        using var dimmed = new Mat();
+        Cv2.AddWeighted(frame, 1, frame, 0, 6, dimmed); // Scenery showing faintly through the panel.
+        using var same = vision.Contents(dimmed)!;
+        Assert.False(vision.ContentsChanged(before, same));
+        // The first stack is gone and the rest moved up one cell.
+        using var shifted = frame.Clone();
+        using (var from = new Mat(frame, new Rect(1481, 1005, 552, 67)))
+        using (var to = new Mat(shifted, new Rect(1412, 1005, 552, 67))) from.CopyTo(to);
+        using var after = vision.Contents(shifted)!;
+        Assert.True(vision.ContentsChanged(before, after));
+        // Only the last visible cell changed.
+        using var last = frame.Clone();
+        Cv2.Rectangle(last, new Rect(1964, 1143, 67, 67), Scalar.Black, -1);
+        using var lastContents = vision.Contents(last)!;
+        Assert.True(vision.ContentsChanged(before, lastContents));
+    }
+
+    [Fact]
+    public void SceneryBehindAnEmptyPanelDoesNotHideThatItIsEmpty()
+    {
+        using var vision = Vision(); using var frame = Frame(14);
+        Cv2.Rectangle(frame, new Rect(1400, 1000, 640, 270), Scalar.All(70), -1);
+        Assert.True(vision.Empty(frame));
+        Assert.Null(vision.Crate(frame, 0));
+    }
+
+    private enum Screen { World, Bag, Dialog }
+
+    /// <summary>A small model of the game: a filtered bag of stacks, one held item and the Open Crates dialog.</summary>
+    private sealed class Game : ICrateVision
+    {
+        public static readonly Point Center = new(50, 65), Field = new(50, 57), Commit = new(50, 40), Yes = new(20, 57), No = new(80, 57);
+        public readonly List<string> Stacks = [];
+        public readonly List<string> Actions = [];
+        public Screen Screen = Screen.World;
+        public string? Held, Quantity;
+        public bool Missing, Filtered;
+        public int Yeses, Opened, LostKeys, LostWorldClicks, LostYeses;
+        public bool OpeningDoesNothing, FieldRejectsText, SearchFails;
+        public string? Unopenable;
+
+        public string[] MissingTemplates() => Missing ? ["bag"] : [];
+        public Point? Find(Mat frame, string name) => (Screen, name) switch
+        {
+            (Screen.Bag, "bag") => new Point(10, 10),
+            (Screen.Bag, "search") when Filtered => new Point(58, 11),
+            (Screen.Dialog, "dialog") => new Point(50, 40),
+            (Screen.Dialog, "yes") => Yes,
+            _ => null
+        };
+        private static Point Cell(int index) => new(100 + index, 80);
+        public Point? Crate(Mat frame, int skip) => Screen == Screen.Bag && Filtered && skip < Stacks.Count ? Cell(skip) : null;
+        public bool Selected(Mat frame, Point item) => Screen == Screen.Bag && item.X - 100 is var i && i >= 0 && i < Stacks.Count && Stacks[i] == Held;
+        public bool Empty(Mat frame) => Screen == Screen.Bag && Filtered && Stacks.Count == 0;
+        public bool QuantityPresent(Mat frame) => Screen == Screen.Dialog && !string.IsNullOrEmpty(Quantity);
+        public Mat? Contents(Mat frame)
+        {
+            if (Screen != Screen.Bag) return null;
+            var contents = new Mat(1, 64, MatType.CV_8UC1, Scalar.Black);
+            for (int i = 0; i < Stacks.Count; i++) contents.Set(0, i, (byte)(Stacks[i].GetHashCode() & 255));
+            return contents;
+        }
+        public bool ContentsChanged(Mat before, Mat after) => Cv2.Norm(before, after) > 0;
+
+        public void Key(char key)
+        {
+            Actions.Add("key " + key);
+            if (LostKeys > 0) { LostKeys--; return; }
+            if (Screen == Screen.Dialog) return;
+            Screen = Screen == Screen.Bag ? Screen.World : Screen.Bag;
+        }
+        public void Click(Point p)
+        {
+            Actions.Add($"click {p.X},{p.Y}");
+            if (Screen == Screen.Bag && p.X >= 100) Held = Held == Stacks[p.X - 100] ? null : Stacks[p.X - 100];
+            else if (Screen == Screen.World && p == Center && Held != null && Held != Unopenable)
+            {
+                if (LostWorldClicks > 0) { LostWorldClicks--; return; }
+                Screen = Screen.Dialog; Quantity = FieldRejectsText ? "" : "1";
+            }
+            else if (Screen == Screen.Dialog && p == No) Screen = Screen.World;
+            else if (Screen == Screen.Dialog && p == Yes)
+            {
+                Yeses++;
+                if (LostYeses > 0) { LostYeses--; return; }
+                Screen = Screen.World;
+                if (OpeningDoesNothing) return;
+                Opened++; Stacks.Remove(Held!); Held = null;
+            }
+        }
+        public void Type(string text)
+        {
+            Actions.Add("type " + text);
+            if (Screen == Screen.Bag) Filtered = !SearchFails;
+            else if (Screen == Screen.Dialog && !FieldRejectsText) Quantity = text;
+        }
+    }
+
+    private static (WorkflowResult Result, long Milliseconds) Play(Game game, int limit = 999, ICrateObserver? observer = null)
+    {
+        var clock = new Clock();
+        var result = CrateWorkflow.Run(game, () => { clock.Delay(30, default); return new Mat(100, 100, MatType.CV_8UC3, Scalar.Black); },
+            ms => clock.Delay(ms, default), game.Click, game.Key, (text, _) => game.Type(text), default, clock: clock, limit: limit, observer: observer);
+        return (result, clock.Timestamp);
+    }
+
+    private static Game WithStacks(int count)
+    {
+        var game = new Game();
+        for (int i = 0; i < count; i++) game.Stacks.Add("stack " + i);
+        return game;
+    }
+
+    [Fact]
+    public void OpensEveryStackUntilTheInventoryIsEmptyWithoutLongWaits()
+    {
+        var game = WithStacks(20);
+        var (result, milliseconds) = Play(game);
+        Assert.Equal(ActionOutcome.ConfirmedSuccess, result.Outcome);
+        Assert.StartsWith("Empty inventory", result.Evidence);
+        Assert.True(result.RewardClaimed);
+        Assert.Equal(20, game.Opened);
+        Assert.Equal(20, game.Yeses);
+        Assert.Equal(Screen.World, game.Screen);
+        Assert.Single(game.Actions, "type crate"); // The filter is typed once, not once per stack.
+        Assert.Equal(20, game.Actions.Count(a => a == "type " + CrateWorkflow.StackQuantityRequest));
+        // The workflow's own waiting, with a game that reacts at once and 30 ms captures.
+        Assert.InRange(milliseconds / 20, 0, 2500);
+    }
+
+    private sealed class Log : ICrateObserver
+    {
+        public readonly List<string> Events = [];
+        public void Confirming(Mat frame) => Events.Add("confirming");
+        public void Opened() => Events.Add("opened");
+        public void Reward(Mat frame) => Events.Add("reward");
+        public void NotOpened() => Events.Add("not opened");
+    }
+
+    [Theory]
+    [InlineData(999)]
+    [InlineData(3)]
+    public void EveryOpenedStackIsShownToTheObserverWithItsReward(int limit)
+    {
+        var log = new Log();
+        Play(WithStacks(3), limit, log);
+        // Each stack: its dialog, then at least two looks at the reward, except with a limit, where the run ends at once.
+        var stacks = string.Join(' ', log.Events).Split("confirming", StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToArray();
+        Assert.Equal(3, stacks.Length);
+        Assert.All(stacks[..2], s => Assert.Equal("opened reward reward", s));
+        Assert.StartsWith("opened reward", stacks[2]);
+    }
+
+    [Fact]
+    public void AnOpeningThatChangedNothingIsTakenBack()
+    {
+        var log = new Log();
+        var game = WithStacks(6);
+        game.OpeningDoesNothing = true;
+        Play(game, observer: log);
+        Assert.Equal(log.Events.Count(e => e == "opened"), log.Events.Count(e => e == "not opened"));
+        Assert.DoesNotContain("reward", log.Events);
+    }
+
+    [Fact]
+    public void StopsAtTheLimitAfterConfirmingTheLastStack()
+    {
+        var game = WithStacks(5);
+        var (result, _) = Play(game, limit: 2);
+        Assert.Equal(ActionOutcome.ConfirmedSuccess, result.Outcome);
+        Assert.Equal(2, game.Opened);
+        Assert.Equal(3, game.Stacks.Count);
+        Assert.Equal(Screen.World, game.Screen);
+    }
+
+    [Theory]
+    [InlineData("key")]
+    [InlineData("world click")]
+    [InlineData("yes")]
+    public void OneLostInputDoesNotEndTheRun(string lost)
+    {
+        var game = WithStacks(4);
+        if (lost == "key") game.LostKeys = 1;
+        if (lost == "world click") game.LostWorldClicks = 1;
+        if (lost == "yes") game.LostYeses = 1;
+        var (result, _) = Play(game);
+        Assert.Equal(ActionOutcome.ConfirmedSuccess, result.Outcome);
+        Assert.Equal(4, game.Opened);
+    }
+
+    [Fact]
+    public void AnUnopenableCrateIsSkippedAndReported()
+    {
+        var game = WithStacks(4);
+        game.Unopenable = "stack 1";
+        var (result, _) = Play(game);
+        Assert.Equal(ActionOutcome.Unknown, result.Outcome);
+        Assert.Equal("Opened 3 crate stack(s). 1 could not be opened.", result.Evidence);
+        Assert.Equal(["stack 1"], game.Stacks);
+        Assert.Equal(Screen.World, game.Screen);
+    }
+
+    [Fact]
+    public void OpeningsThatLeaveTheInventoryUnchangedStopTheRun()
+    {
+        var game = WithStacks(6);
+        game.OpeningDoesNothing = true;
+        var (result, _) = Play(game);
+        Assert.Equal(ActionOutcome.Unknown, result.Outcome);
+        Assert.Contains("inventory did not change", result.Evidence);
+        Assert.Equal(3, game.Yeses);
+        Assert.Equal(Screen.World, game.Screen);
+    }
+
+    [Theory]
+    [InlineData("missing", "templates missing")]
+    [InlineData("bag", "Inventory did not open")]
+    [InlineData("search", "search text was not confirmed")]
+    [InlineData("quantity", "quantity field is blank")]
+    [InlineData("yes", "dialog remained open")]
+    public void PersistentProblemsEndUnconfirmedWithNothingLeftOpen(string problem, string evidence)
+    {
+        var game = WithStacks(2);
+        switch (problem)
+        {
+            case "missing": game.Missing = true; break;
+            case "bag": game.LostKeys = int.MaxValue; break;
+            case "search": game.SearchFails = true; break;
+            case "quantity": game.FieldRejectsText = true; break;
+            case "yes": game.LostYeses = int.MaxValue; break;
+        }
+        var (result, _) = Play(game);
+        Assert.Equal(ActionOutcome.Unknown, result.Outcome);
+        Assert.False(result.RewardClaimed);
+        Assert.Contains(evidence, result.Evidence);
+        Assert.Equal(0, game.Opened);
+        Assert.Equal(Screen.World, game.Screen);
+        if (problem == "missing") Assert.Empty(game.Actions);
+        if (problem == "bag") Assert.DoesNotContain(game.Actions, a => a.StartsWith("click"));
+        if (problem == "quantity") Assert.Equal(0, game.Yeses);
+    }
+
+    [Fact]
+    public void AnEmptyInventoryOpensNothing()
+    {
+        var game = new Game();
+        var (result, _) = Play(game);
+        Assert.Equal(ActionOutcome.ConfirmedSuccess, result.Outcome);
+        Assert.False(result.RewardClaimed);
+        Assert.DoesNotContain(game.Actions, a => a.Contains(CrateWorkflow.StackQuantityRequest));
+    }
+
+    [Fact]
+    public void AnExistingDialogIsLeftAlone()
+    {
+        var game = WithStacks(1);
+        game.Screen = Screen.Dialog;
+        var (result, _) = Play(game);
+        Assert.Contains("Close the existing crate dialog", result.Evidence);
+        Assert.Empty(game.Actions);
+    }
+
+    [Fact]
+    public void CancellationStopsTheRun()
+    {
+        var game = WithStacks(3);
         using var cancel = new CancellationTokenSource();
         var clock = new Clock();
-        var actions = new List<string>();
-        int yesAttempts = 0;
-        WorkflowResult Run() => CrateWorkflow.Run(vision, () => new Mat(100, 100, MatType.CV_8UC3, Scalar.Black),
-            ms => { clock.Delay(ms, cancel.Token); if (scenario == "cancel") cancel.Cancel(); },
-            p => {
-                actions.Add("click");
-                if (vision.Stage == 6 && p == new Point(60, 60))
-                {
-                    yesAttempts++;
-                    if (scenario == "stuck-yes" || scenario == "missed-yes" && yesAttempts == 1) return;
-                    vision.Stage++;
-                }
-                else if (vision.Stage is 0 or 2 or 4) vision.Stage++;
-            },
-            k => { actions.Add("bag"); if (vision.Stage != 0 || scenario is not ("bag-key-missed" or "bag-unavailable")) vision.Stage = vision.Stage == 0 ? 1 : 4; },
-            s => { actions.Add(s); vision.Stage = s == "crate" ? 2 : 6; }, cancel.Token, clock: clock);
-        if (scenario == "cancel") { Assert.ThrowsAny<OperationCanceledException>(() => Run()); return; }
-        var result = Run();
-        Assert.Equal(scenario is "success" or "empty" or "missed-yes" ? ActionOutcome.ConfirmedSuccess : ActionOutcome.Unknown, result.Outcome);
-        Assert.Equal(scenario is "success" or "missed-yes", result.RewardClaimed);
-        if (scenario is "missed-yes" or "stuck-yes") Assert.Equal(2, yesAttempts);
-        if (scenario == "reward") { Assert.True(result.RetryableWithoutRecovery); Assert.Equal(1, yesAttempts); }
-        if (scenario == "stuck-yes") Assert.False(result.RetryableWithoutRecovery);
-        if (scenario == "bag-unavailable") Assert.DoesNotContain("click", actions);
-        if (scenario == "missing") Assert.Empty(actions);
-        if (scenario == "quantity") Assert.Equal(6, vision.Stage);
-        if (scenario == "empty") Assert.DoesNotContain(CrateWorkflow.StackQuantityRequest, actions);
-        if (scenario == "success") { Assert.Contains(CrateWorkflow.StackQuantityRequest, actions); Assert.DoesNotContain("1", actions); }
+        Assert.ThrowsAny<OperationCanceledException>(() => CrateWorkflow.Run(game,
+            () => new Mat(100, 100, MatType.CV_8UC3, Scalar.Black),
+            ms => { clock.Delay(ms, cancel.Token); if (game.Opened == 1) cancel.Cancel(); },
+            game.Click, game.Key, (text, _) => game.Type(text), cancel.Token, clock: clock, limit: 999));
+        Assert.Equal(1, game.Opened);
     }
 
     private sealed class Clock : IClock

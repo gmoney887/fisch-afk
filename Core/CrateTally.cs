@@ -1,0 +1,125 @@
+using System.Text;
+using FischMacroCS.Vision;
+using OpenCvSharp;
+
+namespace FischMacroCS.Core;
+
+/// <summary>What the crate workflow shows an observer that keeps count of a run.</summary>
+public interface ICrateObserver
+{
+    /// <summary>The verified dialog, just before Yes is clicked. Can repeat for one stack.</summary>
+    void Confirming(Mat frame);
+    /// <summary>That dialog closed.</summary>
+    void Opened();
+    /// <summary>A frame that should show the reward of the last opened stack. Can repeat for one stack.</summary>
+    void Reward(Mat frame);
+    /// <summary>The inventory showed that the last stack was not opened after all.</summary>
+    void NotOpened();
+}
+
+/// <summary>
+/// Counts the crates and items of one run. The workflow only waits for small crops to be copied:
+/// reading them takes longer than a click should, so it happens in the background.
+/// </summary>
+internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]> read) : ICrateObserver, IDisposable
+{
+    private sealed class Stack
+    {
+        public string? Crate;
+        public int Crates = 1;
+        public List<CrateRewardReader.Item>? Items;
+        public readonly Stack<(Mat Image, int ViewportHeight)> Rewards = new();
+    }
+
+    private readonly object _gate = new();
+    private readonly List<Stack> _stacks = [];
+    private (Mat Image, int ViewportHeight)? _prompt;
+    private Task _reading = Task.CompletedTask;
+
+    public void Confirming(Mat frame)
+    {
+        _prompt?.Image.Dispose();
+        _prompt = (CrateRewardReader.Prompt(frame), frame.Height);
+    }
+
+    public void Opened()
+    {
+        ReadLastReward();
+        var stack = new Stack();
+        lock (_gate) _stacks.Add(stack);
+        if (_prompt is not { } prompt) return;
+        _prompt = null;
+        Queue(() =>
+        {
+            using (prompt.Image)
+                if (CrateRewardReader.ReadPrompt(prompt.Image, prompt.ViewportHeight, read) is { } opened) (stack.Crate, stack.Crates) = opened;
+        });
+    }
+
+    public void Reward(Mat frame)
+    {
+        lock (_gate) if (_stacks.Count > 0) _stacks[^1].Rewards.Push((CrateRewardReader.Notification(frame), frame.Height));
+    }
+
+    // Reads the latest look first. By then the notification has faded in and older ones are gone.
+    private void ReadLastReward()
+    {
+        Stack stack;
+        lock (_gate) { if (_stacks.Count == 0) return; stack = _stacks[^1]; }
+        var looks = stack.Rewards.ToArray();
+        stack.Rewards.Clear();
+        if (looks.Length > 0) Queue(() =>
+        {
+            foreach (var (image, viewportHeight) in looks)
+                using (image) stack.Items ??= CrateRewardReader.ReadNewest(image, viewportHeight, read);
+        });
+    }
+
+    public void NotOpened()
+    {
+        lock (_gate)
+        {
+            if (_stacks.Count == 0) return;
+            foreach (var (image, _) in _stacks[^1].Rewards) image.Dispose();
+            _stacks.RemoveAt(_stacks.Count - 1);
+        }
+    }
+
+    private void Queue(Action work) => _reading = _reading.ContinueWith(_ =>
+    {
+        try { work(); }
+        catch (Exception ex) { SessionLogger.Instance.LogError("Crate reward reading", ex); }
+    }, TaskScheduler.Default);
+
+    /// <summary>Waits for outstanding reading and describes the run, or returns null when nothing was opened.</summary>
+    public string? Summary(int timeoutMs = 15000)
+    {
+        ReadLastReward();
+        bool complete = _reading.Wait(timeoutMs);
+        Stack[] stacks;
+        lock (_gate) stacks = _stacks.ToArray();
+        if (stacks.Length == 0) return null;
+        static string Plural(int count, string noun) => $"{count:N0} {noun}{(count == 1 ? "" : "s")}";
+        static void Section(StringBuilder text, string title, IEnumerable<(string Name, int Count)> entries)
+        {
+            var totals = entries.GroupBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(g => (g.First().Name, Count: g.Sum(e => e.Count)))
+                .OrderByDescending(e => e.Count).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (totals.Length == 0) return;
+            text.AppendLine().AppendLine(title);
+            foreach (var (name, count) in totals) text.AppendLine(name == "C$" ? $"  {count:N0} C$" : $"  {count:N0} × {name}");
+        }
+        var summary = new StringBuilder();
+        summary.AppendLine($"Opened {Plural(stacks.Sum(s => s.Crates), "crate")} from {Plural(stacks.Length, "stack")}.");
+        Section(summary, "Crates opened", stacks.Select(s => (s.Crate ?? "Unread crate type", s.Crates)));
+        Section(summary, "Items obtained", stacks.SelectMany(s => s.Items ?? []).Select(i => (i.Name, i.Count)));
+        int unread = stacks.Count(s => s.Items == null);
+        if (unread > 0) summary.AppendLine().AppendLine($"The items from {Plural(unread, "stack")} could not be read, so the item totals are short.");
+        int unlisted = stacks.Count(s => s.Items is { Count: 0 });
+        if (unlisted > 0) summary.AppendLine().AppendLine($"The game did not list an item for {Plural(unlisted, "stack")}.");
+        if (!complete) summary.AppendLine().AppendLine("Reading was still going, so these totals are not final.");
+        return summary.ToString().TrimEnd();
+    }
+
+    public void Dispose() => _prompt?.Image.Dispose();
+}
