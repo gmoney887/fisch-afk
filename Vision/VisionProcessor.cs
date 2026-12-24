@@ -3021,9 +3021,11 @@ public class VisionProcessor
         // Reject an ordinary solid reel bar before running the larger template
         // searches; some live reels legitimately have no visible progress meter.
         hasLettering = HasNotificationLettering(roi, height);
-        if (!hasLettering) return false;
         using var gray = new Mat(); Cv2.CvtColor(roi, gray, ColorConversionCodes.BGR2GRAY);
+        // A banner that is fading in is too dim for the lettering check, and the stroke
+        // search is cheap enough to run without it.
         if (MatchesPlayerCatchStrokes(gray, height)) return true;
+        if (!hasLettering) return false;
         using var scaled = new Mat();
         // Match the actual player catch phrase; arbitrary bright contours
         // and companion rewards are not evidence.
