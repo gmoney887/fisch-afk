@@ -865,6 +865,10 @@ public class VisionProcessor
             Cv2.InRange(fHsv, new Scalar(0, 0, 0), new Scalar(179, 255, 35), stalkMask);
             using var stalkCols = new Mat();
             Cv2.Reduce(stalkMask, stalkCols, ReduceDimension.Row, ReduceTypes.Avg, MatType.CV_32F);
+            // It also reaches down to the bar, unlike dark spots higher up.
+            using var stalkLower = new Mat(stalkMask, new Rect(0, stalkMask.Height / 2, stalkMask.Width, stalkMask.Height - stalkMask.Height / 2));
+            using var lowerCols = new Mat();
+            Cv2.Reduce(stalkLower, lowerCols, ReduceDimension.Row, ReduceTypes.Avg, MatType.CV_32F);
             // It is narrow, so dark scenery (rocks, shadow) is ruled out by
             // requiring the columns a little to either side to be much lighter.
             int stalkSide = Math.Max(4, (int)(height * 0.02));
@@ -872,7 +876,7 @@ public class VisionProcessor
             for (int x = 0; x < crop.Width; x++)
             {
                 float v = stalkCols.At<float>(0, x);
-                if (v < 90) continue;
+                if (v < 90 || lowerCols.At<float>(0, x) < 90) continue;
                 // At the capture edge only the inner side can be checked.
                 float side = Math.Max(x >= stalkSide ? stalkCols.At<float>(0, x - stalkSide) : 0,
                     x + stalkSide < crop.Width ? stalkCols.At<float>(0, x + stalkSide) : 0);
