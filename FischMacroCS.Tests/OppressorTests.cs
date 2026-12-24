@@ -263,6 +263,7 @@ public class OppressorTests
         foreach (string file in Directory.GetFiles(root, "*.png", SearchOption.AllDirectories))
         {
             if (Path.GetFileName(Path.GetDirectoryName(file)) == "oppressor") continue;
+            if (Path.GetFileName(file) == "water_reel.png") continue; // A catch-text fixture that shows this rod.
             using var image = Cv2.ImRead(file);
             if (image.Width != 1504) continue;
             read++;
