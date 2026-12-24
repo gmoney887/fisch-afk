@@ -16,7 +16,8 @@ public enum MacroState
     Casting,
     Luring,
     Reeling,
-    PostCatch
+    PostCatch,
+    HarpoonAssist
 }
 
 public class TelemetryData : IDisposable
@@ -81,6 +82,9 @@ public class FishingEngine : IDisposable
     public Settings Config { get; set; }
     public MacroState CurrentState { get; private set; } = MacroState.Stopped;
     public bool IsRunning => CurrentState != MacroState.Stopped;
+    private volatile bool _harpoonAssist;
+    /// <summary>The player aims and fires; only verified PULL! and CURSE! buttons are clicked.</summary>
+    public bool IsHarpoonAssist => IsRunning && _harpoonAssist;
 
     public event Action<TelemetryData>? OnTelemetry;
 
@@ -101,7 +105,8 @@ public class FishingEngine : IDisposable
     {
         lock (_lifecycle)
         {
-            if (!IsRunning || IsStopQueued) return false;
+            // Harpoon Assist has no fishing cycle to finish: the first press stops it.
+            if (!IsRunning || IsStopQueued || _harpoonAssist) return false;
             IsStopQueued = true;
             _recorder.RecordEvent("stop-queued", new { State = CurrentState.ToString() });
             SessionLogger.Instance.Log("STOP", $"Stop queued during {CurrentState}; finishing the current cycle.");
@@ -320,6 +325,7 @@ public class FishingEngine : IDisposable
 
     private T RunQueued<T>(Func<T> action, T interrupted, CancellationToken cancellation = default, bool demonstration = false)
     {
+        if (IsHarpoonAssist) return interrupted;
         try { return _coordinator.Enqueue(() => RunManual(action, interrupted, cancellation, demonstration)).GetAwaiter().GetResult(); }
         catch (OperationCanceledException) { return interrupted; }
         catch (ObjectDisposedException) { return interrupted; }
@@ -1003,12 +1009,14 @@ public class FishingEngine : IDisposable
         ApplyRodProfile(Config.RodProfile);
     }
 
-    public void Start(bool observeOnly = false)
+    public void Start(bool observeOnly = false, bool harpoonAssist = false)
     {
         lock (_lifecycle)
         {
         if (_disposed) return;
         if (IsRunning || _workerTask is { IsCompleted: false } || _manualCancellation != null) return;
+        harpoonAssist &= !observeOnly;
+        _harpoonAssist = harpoonAssist;
         _cts?.Dispose();
         _cts = new CancellationTokenSource();
         IsStopQueued = false;
@@ -1033,12 +1041,13 @@ public class FishingEngine : IDisposable
         _vision.ResetReelTheme();
         _viewReelVision.ResetReelTheme();
         _ruinousHotbarSlot = null;
-        CurrentState = MacroState.Casting;
+        CurrentState = harpoonAssist ? MacroState.HarpoonAssist : MacroState.Casting;
         _stateStartTime = _clock.Timestamp;
         _heartbeat.Reset();
         _afkRecovery.Reset();
         _antiAfkCount = 0;
-        lock (_statistics) _sessionStopwatch.Start();
+        // Harpoon time must not dilute the fishing uptime and catches per hour.
+        if (!harpoonAssist) lock (_statistics) _sessionStopwatch.Start();
         _workerTask = _coordinator.Enqueue(() =>
         {
             _operationCancellation = cancellation;
@@ -1048,10 +1057,11 @@ public class FishingEngine : IDisposable
                 while (true)
                 {
                     try { BeginGameplay(); break; }
-                    catch (GameplayInterruptedException ex) when (!observeOnly)
+                    catch (GameplayInterruptedException ex) when (!observeOnly && !harpoonAssist)
                     { WaitForFishingRetry(ex.Message); }
                 }
                 if (observeOnly) ObserveGameplay(cancellation);
+                else if (harpoonAssist) AssistHarpoon(cancellation);
                 else WorkerLoop(cancellation);
             }
             catch (GameplayInterruptedException ex) { Pause(ex.Message); }
@@ -1124,6 +1134,161 @@ public class FishingEngine : IDisposable
             if (OnTelemetry != null) OnTelemetry(telemetry); else telemetry.Dispose();
             Delay(100);
         }
+    }
+
+    private void AssistHarpoon(CancellationToken cancellation)
+    {
+        const string waiting = "Harpoon Assist — aim and fire manually; waiting for PULL! or CURSE!";
+        Transition(MacroState.HarpoonAssist, waiting);
+        _recorder.RecordEvent("harpoon-assist-start", new { Mode = "Harpoon Assist" });
+        var clicks = new HarpoonClickPolicy();
+        (Point At, double Ms)? last = null;
+        double trapMs = double.NegativeInfinity; int trapPictures = 0;
+        long started = _clock.Timestamp;
+        while (!cancellation.IsCancellationRequested)
+        {
+            ValidateGameplay();
+            // The button can appear anywhere, so the whole client area is searched.
+            using var frame = _capture.CaptureClientRegion(_activeWindow, 0, 0, _activeGeometry.Width, _activeGeometry.Height);
+            if (frame == null || frame.Empty()) throw new GameplayInterruptedException("Harpoon capture unavailable.");
+            var visible = HarpoonButtonDetector.FindAll(frame);
+            double now = _clock.ElapsedMilliseconds(started);
+            if (last is { } previous && now - previous.Ms >= 60)
+            {
+                // Recorded so a review can tell misses from hits; it does not steer anything.
+                string? result = HarpoonButtonDetector.FlashAt(frame, previous.At);
+                if (result != null || now - previous.Ms > 350)
+                {
+                    _recorder.RecordEvent("harpoon-result", new { previous.At.X, previous.At.Y, Result = result ?? "unknown" });
+                    last = null;
+                }
+            }
+            foreach (var trap in visible.Where(b => b.Trap))
+            {
+                if (now - trapMs > 500)
+                {
+                    // A small picture of the button only, so its colours can be checked later.
+                    byte[]? picture = null;
+                    if (_recorder.IsRecording && trapPictures < 10)
+                    {
+                        int reach = trap.Bounds.Width;
+                        using var cut = new Mat(frame, new Rect(trap.Center.X - reach, trap.Center.Y - reach, 2 * reach, 2 * reach) & new Rect(0, 0, frame.Width, frame.Height));
+                        picture = cut.ToBytes(".png"); trapPictures++;
+                    }
+                    _recorder.RecordEvent("harpoon-avoided", new { trap.Center.X, trap.Center.Y, trap.Look.Colors, Picture = picture });
+                }
+                trapMs = now;
+            }
+            HarpoonButton? clicked = null;
+            if (clicks.Choose(visible, now) is { } chosen)
+            {
+                long aiming = _clock.Timestamp;
+                clicked = AimAtHarpoonButton(chosen);
+                double waitedMs = _clock.ElapsedMilliseconds(aiming);
+                if (clicked is { } button)
+                {
+                    int x = button.Center.X, y = button.Center.Y;
+                    var point = HarpoonScreenPoint(button.Center);
+                    _input.SendHardwareClick(point.X, point.Y, x, y, _activeWindow);
+                    double pressed = _clock.ElapsedMilliseconds(started);
+                    clicks.Pressed(pressed);
+                    last = (button.Center, pressed);
+                    _recorder.RecordEvent("harpoon-click", new { Kind = button.Kind.ToString(), X = x, Y = y, button.Bounds, button.Look.Lit, button.Look.Colors, WaitedMs = waitedMs,
+                        Visible = visible.Select(b => $"{b.Kind}:{b.Center.X},{b.Center.Y},{b.Bounds.Width},{(b.Trap ? "purple" : b.Look.Lit ? "lit" : b.Look.Grey ? "grey" : "other")}").ToArray() });
+                }
+                // A press on empty water costs catch progress, so a vanished button is left alone.
+                else _recorder.RecordEvent("harpoon-gone", new { Kind = chosen.Kind.ToString(), chosen.Center.X, chosen.Center.Y, chosen.Look.Colors, WaitedMs = waitedMs });
+            }
+            var telemetry = new TelemetryData
+            {
+                State = CurrentState,
+                Action = clicked is { } done ? $"Harpoon Assist — clicked {done.Kind.ToString().ToUpperInvariant()}!" : waiting,
+                AnnotatedFrame = Config.PreviewEnabled ? frame.Clone() : null
+            };
+            PopulateTelemetryStats(telemetry);
+            if (OnTelemetry != null) OnTelemetry(telemetry); else telemetry.Dispose();
+            // Look again soon while a button is up, because each one expires.
+            Delay(visible.Count > 0 ? 10 : 50);
+        }
+    }
+
+    /// <summary>
+    /// Points at the button and waits for its rim to light up, which is when the game
+    /// accepts a press. The game sometimes does not notice a pointer that jumped there,
+    /// so it keeps moving a little and now and then leaves the button and comes back.
+    /// If the rim still never lights, a button visible at the deadline is returned
+    /// anyway; one that vanished is not.
+    /// </summary>
+    private HarpoonButton? AimAtHarpoonButton(HarpoonButton button)
+    {
+        double limitMs = button.Kind == HarpoonButtonKind.Pull ? 700 : 120;
+        const double reenterMs = 120, lostMs = 70;
+        long started = _clock.Timestamp, entered = started, lastSeen = started;
+        int nudge = 2;
+        OpenCvSharp.Point? pointedAt = null;
+        while (true)
+        {
+            ValidateGameplay();
+            var center = button.Center;
+            if (pointedAt is not { } pointed || Math.Abs(center.X - pointed.X) > 5 || Math.Abs(center.Y - pointed.Y) > 5)
+            {
+                var point = HarpoonScreenPoint(center);
+                _input.SendHardwareMouseMove(point.X, point.Y, center.X, center.Y, _activeWindow);
+                pointedAt = center;
+            }
+            // Roblox only notices the pointer over a button on relative movement.
+            _input.SendRelativeMove(nudge, 0); nudge = -nudge;
+            Delay(5);
+            // Only the surroundings of the button, so each look is quick.
+            int reach = (int)Math.Max(180, button.Bounds.Width * 1.6);
+            var region = new Rect(center.X - reach, center.Y - reach, 2 * reach, 2 * reach) & new Rect(0, 0, _activeGeometry.Width, _activeGeometry.Height);
+            using var piece = _capture.CaptureClientRegion(_activeWindow, region.X, region.Y, region.Width, region.Height);
+            if (piece == null || piece.Empty()) throw new GameplayInterruptedException("Harpoon capture unavailable.");
+            HarpoonButton? seen = null;
+            // Buttons can drift by hundreds of pixels a second, so the nearest one is followed.
+            double nearest = double.MaxValue;
+            foreach (var found in HarpoonButtonDetector.FindAll(piece, new Rect(0, 0, piece.Width, piece.Height), _activeGeometry.Height))
+            {
+                var moved = found with { Bounds = found.Bounds + region.Location };
+                double distance = moved.Center.DistanceTo(center);
+                if (found.Kind != button.Kind || distance >= nearest) continue;
+                seen = moved; nearest = distance;
+            }
+            if (seen is { } current)
+            {
+                // It was an ordinary button before the pointer reached it, so a rim that
+                // lights up now is the gun's own colour, even a purple one.
+                if (current.Look.Lit && !(current.Trap && current.Look.PurpleDisc)) return current;
+                if (current.Trap) return null;
+                button = current; lastSeen = _clock.Timestamp;
+            }
+            // It drifted out of view or expired: search the whole screen again.
+            else if (_clock.ElapsedMilliseconds(lastSeen) >= lostMs) return null;
+            // Without a lit rim, only an ordinary grey PULL! is safe to press.
+            if (_clock.ElapsedMilliseconds(started) >= limitMs) return seen is { Kind: HarpoonButtonKind.Pull, Look.Grey: false } ? null : seen;
+            if (seen != null && button.Kind == HarpoonButtonKind.Pull && _clock.ElapsedMilliseconds(entered) >= reenterMs)
+            {
+                int aside = (int)(button.Bounds.Width * 1.3);
+                var off = new OpenCvSharp.Point(button.Center.X + (button.Center.X < _activeGeometry.Width / 2 ? aside : -aside), button.Center.Y);
+                var point = HarpoonScreenPoint(off);
+                _input.SendHardwareMouseMove(point.X, point.Y, off.X, off.Y, _activeWindow);
+                Delay(20); // Long enough for the game to draw a frame without the pointer on it.
+                pointedAt = null; entered = _clock.Timestamp;
+            }
+        }
+    }
+
+    private Win32.POINT HarpoonScreenPoint(OpenCvSharp.Point client)
+    {
+        var point = new Win32.POINT { X = client.X, Y = client.Y };
+        if (!_desktop.ClientToScreen(_activeWindow, ref point)) throw new GameplayInterruptedException("Harpoon coordinate conversion failed.");
+        var hit = _desktop.WindowFromPoint(point);
+        _desktop.GetWindowThreadProcessId(_activeWindow, out uint gameProcess);
+        _desktop.GetWindowThreadProcessId(hit, out uint hitProcess);
+        // Our own dashboard is invisible to capture and yields inside the press.
+        if (hit == IntPtr.Zero || (hitProcess != gameProcess && hitProcess != (uint)Environment.ProcessId))
+            throw new GameplayInterruptedException("Harpoon button is covered by another window.");
+        return point;
     }
 
     private void CaptureDiagnosticTail()
@@ -1362,6 +1527,7 @@ public class FishingEngine : IDisposable
 
     public void RecoverAndRestart(string reason)
     {
+        if (IsHarpoonAssist) return;
         if (!_coordinator.IsOwner) { _ = _coordinator.Enqueue(() => { RecoverAndRestart(reason); return true; }); return; }
         if (!IsRunning || CurrentState == MacroState.Stopped || (_cts != null && _cts.IsCancellationRequested)) return;
 
@@ -1465,6 +1631,7 @@ public class FishingEngine : IDisposable
 
     public void ReEquipRod(bool clickSlot = false)
     {
+        if (IsHarpoonAssist) return;
         if (!_coordinator.IsOwner) { _ = _coordinator.Enqueue(() => RunManual(() => { ReEquipRod(clickSlot); return true; }, false)); return; }
         IntPtr robloxHwnd = _desktop.FindRobloxWindow();
         if (robloxHwnd == IntPtr.Zero || !_desktop.GetClientRect(robloxHwnd, out Win32.RECT clientRect) || clientRect.Width <= 0 || clientRect.Height <= 0)
@@ -1495,6 +1662,7 @@ public class FishingEngine : IDisposable
 
     public void ExecuteTestCast()
     {
+        if (IsHarpoonAssist) return;
         if (!_coordinator.IsOwner) { _ = _coordinator.Enqueue(() => RunManual(() => { ExecuteTestCast(); return true; }, false)); return; }
         IntPtr robloxHwnd = _desktop.FindRobloxWindow();
         if (robloxHwnd == IntPtr.Zero || !_desktop.GetClientRect(robloxHwnd, out Win32.RECT clientRect) || clientRect.Width <= 0 || clientRect.Height <= 0)

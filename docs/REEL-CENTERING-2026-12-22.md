@@ -34,4 +34,4 @@ instead made one of the darting Skeletal Leviathan replays worse.
 | Ordinary B | 0% | 0% | 43 px | 19 px |
 
 Differences of about 5 points on the Leviathan paths are within run-to-run noise.
-Each replay starts with nothing learned. Not yet tested in a live game.
+Each replay starts with nothing learned. In live use on December 23 and 24 (build `38bd4b5`), 567 reels on the PC took about 7 seconds each (median), the longest 32 seconds, and none reached the 35-second stall limit.
