@@ -6,7 +6,8 @@ namespace FischMacroCS.Vision;
 /// <summary>Reads the "Open xN [Crate]?" prompt and the "Opened ... Crate" notification with its item lines.</summary>
 internal static partial class CrateRewardReader
 {
-    public sealed record Item(string Name, int Count);
+    /// <param name="Certain">False when a bait shows no readable amount, so that it is counted as one.</param>
+    public sealed record Item(string Name, int Count, bool Certain = true);
 
     // Positions are in viewport heights: the prompt is centered, the notification hangs on the right edge
     // and grows upwards, so its newest entry is always the lowest one.
@@ -39,24 +40,51 @@ internal static partial class CrateRewardReader
     public static List<Item>? ReadNewest(Mat region, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read)
     {
         double unit = viewportHeight / 1369.0;
-        var readings = new List<List<(string Name, int? Count)>>();
+        var readings = new List<List<(string Name, int? Count, Rect Row)>>();
         foreach (var (prepare, scale) in Views)
         {
             using var view = prepare(region, unit);
             if (Items(read(view, scale / unit), region.Width, unit) is { } items) readings.Add(items);
             // Two views that agree completely are enough.
-            if (readings.Count > 1 && readings.GroupBy(r => string.Join('\n', r)).Any(g => g.Count() > 1)) break;
+            if (readings.Count > 1 && readings.GroupBy(r => string.Join('\n', r.Select(i => (i.Name, i.Count)))).Any(g => g.Count() > 1)) break;
         }
         if (readings.Count == 0) return null;
         int lines = MostCommon(readings.Select(r => r.Count));
         readings.RemoveAll(r => r.Count != lines);
         return Enumerable.Range(0, lines).Select(i =>
         {
-            // The multiplication sign is thin and sometimes lost, but never invented. No count means one.
+            string name = MostCommon(readings.Select(r => r[i].Name));
+            // The amount is a small separate word that is sometimes lost, but never invented.
             var counts = readings.Select(r => r[i].Count).OfType<int>().ToArray();
-            return new Item(MostCommon(readings.Select(r => r[i].Name)), counts.Length == 0 ? 1 : MostCommon(counts));
+            if (counts.Length > 0) return new Item(name, MostCommon(counts));
+            // Fish are listed without an amount. Bait always has one, so look closer.
+            if (!name.EndsWith("(Bait)", StringComparison.Ordinal)) return new Item(name, 1);
+            int? amount = Amount(region, readings[0][i].Row, unit, read);
+            return new Item(name, amount ?? 1, amount != null);
         }).ToList();
     }
+
+    // Reads one row on its own, enlarged and with a clear margin.
+    private static int? Amount(Mat region, Rect row, double unit, Func<Mat, double, AppraisalTextReader.Word[][]> read)
+    {
+        int reach = (int)(60 * unit), margin = (int)Math.Ceiling(4 * unit);
+        var strip = new Rect(row.X - reach, row.Y - margin, row.Width + reach + margin, row.Height + 2 * margin) & new Rect(0, 0, region.Width, region.Height);
+        using var close = new Mat(region, strip);
+        foreach (var (prepare, scale) in CloseViews)
+        {
+            using var view = prepare(close, unit);
+            using var padded = new Mat();
+            int border = (int)Math.Ceiling(12 * unit);
+            Cv2.CopyMakeBorder(view, padded, border, border, border, border, BorderTypes.Replicate);
+            string text = string.Join(' ', read(padded, scale / unit).SelectMany(l => l).OrderBy(w => w.Bounds.X).Select(w => w.Text));
+            var match = CountText().Match(text);
+            if (match.Success && Number(match.Groups[1].Value) is { } count) return count;
+        }
+        return null;
+    }
+
+    private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] CloseViews =
+        [(Dark, 3), (Thin, 3), (Dark, 4), (Thin, 4), ((m, _) => m.Clone(), 4), (Thin, 2)];
 
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] Views =
         [(Dark, 2), (Dark, 3), ((m, _) => m.Clone(), 3), (Thin, 2), (Thin, 3)];
@@ -94,7 +122,7 @@ internal static partial class CrateRewardReader
         return page;
     }
 
-    private static List<(string Name, int? Count)>? Items(AppraisalTextReader.Word[][] lines, int width, double unit)
+    private static List<(string Name, int? Count, Rect Row)>? Items(AppraisalTextReader.Word[][] lines, int width, double unit)
     {
         // Recognition can split one row where the gap is wide. Join those parts again.
         var rows = new List<(string Text, Rect Bounds)>();
@@ -106,18 +134,18 @@ internal static partial class CrateRewardReader
             if (same < 0) rows.Add(line);
             else rows[same] = (rows[same].Text + " " + line.Text, rows[same].Bounds | line.Bounds);
         }
-        var items = new List<(string, int?)>();
+        var items = new List<(string, int?, Rect)>();
         double? below = null;
-        foreach (var (text, bounds) in rows.Where(r => width - r.Bounds.Right < 50 * unit).OrderByDescending(r => Middle(r.Bounds)))
+        foreach (var (text, bounds) in rows.Where(r => width - r.Bounds.Right < 50 * unit || r.Text.StartsWith("Opened", StringComparison.Ordinal)).OrderByDescending(r => Middle(r.Bounds)))
         {
             if (below - Middle(bounds) > 40 * unit) return null; // Not part of the same notification.
             below = Middle(bounds);
             var money = MoneyText().Match(text);
             var counted = CountText().Match(text);
-            if (money.Success && Number(money.Groups[1].Value) is { } amount) items.Add(("C$", amount));
-            else if (counted.Success && Number(counted.Groups[1].Value) is { } count) items.Add((Tidy(counted.Groups[2].Value), count));
+            if (money.Success && Number(money.Groups[1].Value) is { } amount) items.Add(("C$", amount, bounds));
+            else if (counted.Success && Number(counted.Groups[1].Value) is { } count) items.Add((Tidy(counted.Groups[2].Value), count, bounds));
             else if (HeadingText().IsMatch(NotLetters().Replace(text, ""))) { items.Reverse(); return items; }
-            else if (Tidy(text) is { Length: > 2 } name) items.Add((name, null));
+            else if (Tidy(text) is { Length: > 2 } name) items.Add((name, null, bounds));
             else return null;
         }
         return null; // Without its "Opened ... Crate" heading this is some other text.
@@ -142,7 +170,7 @@ internal static partial class CrateRewardReader
     [GeneratedRegex(@"[x×]\s*([\dGbOolIiSsBZz.,]+)\s*[\[\(\{fI1l|]?\s*(\w.*?Crate)", RegexOptions.IgnoreCase)] private static partial Regex PromptText();
     [GeneratedRegex(@"^\W*[xX×]\s*([\dGbOolISsBZz.,]+)\s+(.*\w.*)$")] private static partial Regex CountText();
     [GeneratedRegex(@"^\W*([\d.,]+)\s*C\s*[$S5]\W*$")] private static partial Regex MoneyText();
-    [GeneratedRegex(@"(Crate|Crae|Crat)$", RegexOptions.IgnoreCase)] private static partial Regex HeadingText();
+    [GeneratedRegex(@"(Crate|Crae|Crat)$|^Opened|^ate$", RegexOptions.IgnoreCase)] private static partial Regex HeadingText();
     [GeneratedRegex(@"[^A-Za-z]")] private static partial Regex NotLetters();
     [GeneratedRegex(@"\s*[\(\[{]?\s*Ba[il1I]t\s*[\)\]}]?$")] private static partial Regex BaitText();
     [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
