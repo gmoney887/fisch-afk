@@ -60,11 +60,28 @@ public class CrateTallyTests
         Assert.Equal([new("Instant Catcher (Bait)", 5)], items);
     }
 
+    [Theory]
+    [InlineData("+185 cs", "C$", 185)]
+    [InlineData("x6 Soper Fiak.es (Bait)", "Super Flakes (Bait)", 6)]
+    [InlineData("x3 (nstant Catcher (Balt)", "Instant Catcher (Bait)", 3)]
+    [InlineData("x6SeaweeU(Bäit)", "Seaweed (Bait)", 6)]
+    [InlineData("x4 Moon Berry (Bait)", "Moon Berry (Bait)", 4)] // Not in the list of known baits.
+    public void MisreadItemsAreCorrected(string text, string name, int count) =>
+        Assert.Equal([new(name, count)], Newest([Line("Opened Bait Crate", 448), Line(text, 474)]));
+
+    [Fact]
+    public void ARowThatNoViewCanReadIsReportedInsteadOfLost()
+    {
+        var region = new[] { Line("Opened Common Crate", 409), Line("+270 C$", 434), Line("Minnow", 474) };
+        Assert.Equal([new("C$", 270), new("Unread item", 1, false), new("Minnow", 1)],
+            Newest(region, region, region, region, region, region, region, region, []));
+    }
+
     [Fact]
     public void ALostBaitAmountIsReadFromTheRowAloneOrMarkedUncertain()
     {
         AppraisalTextReader.Word[][] whole = [Line("Opened", 448, 425), Line("Seaweed (Bait)", 474)];
-        Assert.Equal([new("Seaweed (Bait)", 5)], Newest(whole, whole, [Line("x5 Seaweed (Bait)", 20)]));
+        Assert.Equal([new("Seaweed (Bait)", 5)], Newest(whole, whole, whole, whole, whole, whole, whole, whole, [Line("x5 Seaweed (Bait)", 20)]));
         Assert.Equal([new("Seaweed (Bait)", 1, false)], Newest(whole));
     }
 
@@ -73,6 +90,14 @@ public class CrateTallyTests
     [InlineData("Open x94 (Bait Crate]?", "Bait Crate", 94)]
     [InlineData("Open xi fCommon Crate}?", "Common Crate", 1)]
     [InlineData("Open x1,204 [Carbon Crate]?", "Carbon Crate", 1204)]
+    // The opening bracket is read as a digit or letter, and scenery distorts the name.
+    [InlineData("Open x11Quality Bait Crate]?", "Quality Bait Crate", 1)]
+    [InlineData("Open x1 '(Common Cratéj?", "Common Crate", 1)]
+    [InlineData("Open x1fCarbbncCrate]?", "Carbon Crate", 1)]
+    [InlineData("Open xd (Common Crate]?", "Common Crate", 1)]
+    [InlineData("Open XIO (Common Crate]?", "Common Crate", 10)]
+    [InlineData("Open x11 [Bait Crate]?", "Bait Crate", 11)]
+    [InlineData("Open x2 [Moonlit Crate]?", "Moonlit Crate", 2)] // Not in the list of known crates.
     public void PromptGivesTheTypeAndCount(string text, string crate, int count)
     {
         using var prompt = new Mat(68, 684, MatType.CV_8UC3, Scalar.Black);
@@ -82,14 +107,14 @@ public class CrateTallyTests
     [Fact]
     public void SummaryAddsUpTheWholeRun()
     {
-        var prompts = new Queue<string>(["Open x3 [Bait Crate]?", "Open x1 [Common Crate]?", "Open x2 [Bait Crate]?", "Open x1 [Bait Crate]?", "Open x1 [Bloop Cosmetic Crate]?"]);
+        var prompts = new List<string>(["Open x3 [Bait Crate]?", "Open x1 [Common Crate]?", "Open x2 [Bait Crate]?", "Open x1 [Bait Crate]?", "Open x1 [Bloop Cosmetic Crate]?"]);
         // The first stack's latest look is blank, so its earlier one is used. The third is never readable.
         AppraisalTextReader.Word[][] Bait(string item) => [Line("Opened Bait Crate", 448), Line(item, 474)];
         var rewards = new Dictionary<int, AppraisalTextReader.Word[][]>
         {
             [10] = Bait("x6 Worm (Bait)"), [20] = [], [30] = Bait("+377 C$"), [40] = [], [50] = Bait("x4 Worm (Bait)"), [60] = [Line("Opened Bloop Cosmetic Crate", 468)],
         };
-        // Each look is a frame with a white strip of that many pixels, which every view keeps as black or white.
+        // Each prompt and each look is a frame with a white strip of that many pixels, which every view keeps as black or white.
         static int Look(Mat image)
         {
             using var gray = new Mat();
@@ -97,10 +122,15 @@ public class CrateTallyTests
             int white = Cv2.CountNonZero(gray);
             return Math.Min(white, image.Rows * image.Cols - white);
         }
-        using var tally = new CrateTally((image, _) => image.Rows < 100 ? [Line(prompts.Dequeue(), 20)] : rewards.GetValueOrDefault(Look(image), []));
+        using var tally = new CrateTally((image, _) => image.Rows < 100 ? [Line(prompts[Look(image) - 1], 20)] : rewards.GetValueOrDefault(Look(image), []));
+        int stack = 0;
         void Open(params int[] looks)
         {
-            using (var dialog = new Mat(1369, 2400, MatType.CV_8UC3, Scalar.Black)) tally.Confirming(dialog);
+            using (var dialog = new Mat(1369, 2400, MatType.CV_8UC3, Scalar.Black))
+            {
+                Cv2.Rectangle(dialog, new Rect(1200, 600, ++stack, 1), Scalar.White, -1);
+                tally.Confirming(dialog);
+            }
             tally.Opened();
             foreach (int look in looks)
             {
