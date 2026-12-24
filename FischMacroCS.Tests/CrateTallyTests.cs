@@ -60,6 +60,14 @@ public class CrateTallyTests
         Assert.Equal([new("Instant Catcher (Bait)", 5)], items);
     }
 
+    [Fact]
+    public void ALostBaitAmountIsReadFromTheRowAloneOrMarkedUncertain()
+    {
+        AppraisalTextReader.Word[][] whole = [Line("Opened", 448, 425), Line("Seaweed (Bait)", 474)];
+        Assert.Equal([new("Seaweed (Bait)", 5)], Newest(whole, whole, [Line("x5 Seaweed (Bait)", 20)]));
+        Assert.Equal([new("Seaweed (Bait)", 1, false)], Newest(whole));
+    }
+
     [Theory]
     [InlineData("Open x1 [Quality Bait Crate]?", "Quality Bait Crate", 1)]
     [InlineData("Open x94 (Bait Crate]?", "Bait Crate", 94)]
