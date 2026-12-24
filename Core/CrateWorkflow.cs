@@ -371,7 +371,7 @@ public static class CrateWorkflow
     /// </summary>
     public static WorkflowResult Run(ICrateVision vision, Func<Mat?> capture, Action<int> delay,
         Action<Point> click, Action<char> key, Action<string, bool> replaceText, CancellationToken cancellation,
-        Action<string>? progress = null, IClock? clock = null, int limit = 1)
+        Action<string>? progress = null, IClock? clock = null, int limit = 1, ICrateObserver? observer = null)
     {
         cancellation.ThrowIfCancellationRequested();
         var missing = vision.MissingTemplates();
@@ -401,6 +401,7 @@ public static class CrateWorkflow
             return false;
         }
         bool Shows(Mat frame, string name) => vision.Find(frame, name) != null;
+        void Look() { if (observer != null) { using var frame = Frame(); observer.Reward(frame); } }
         // Repeats an input that Roblox can drop, but only while its effect is still missing.
         bool Until(Func<Mat, bool> predicate, Action act, int tries = 3, int timeout = 1500)
         {
@@ -452,7 +453,11 @@ public static class CrateWorkflow
             {
                 // Never click where the button used to be.
                 using var frame = Frame();
-                if (Shows(frame, "dialog") && vision.QuantityPresent(frame) && vision.Find(frame, "yes") is { } button) click(button);
+                if (Shows(frame, "dialog") && vision.QuantityPresent(frame) && vision.Find(frame, "yes") is { } button)
+                {
+                    observer?.Confirming(frame);
+                    click(button);
+                }
             }, 3, 2000) ? null : "Crate dialog remained open after three verified confirmation attempts.";
         }
 
@@ -495,11 +500,13 @@ public static class CrateWorkflow
                         if (changed) unchanged = 0;
                         else
                         {
+                            observer?.NotOpened();
                             opened--; skip++;
                             if (++unchanged >= MaximumFailures)
                                 return GiveUp($"The game accepted {MaximumFailures} openings in a row, but the inventory did not change. Opened {opened} before that.");
                         }
                     }
+                    if (problem == null && opened > 0) Look();
                     if (problem == null && opened >= limit)
                         return CloseBag() ? new(ActionOutcome.ConfirmedSuccess, $"Opened {opened} crate stack(s); inventory change confirmed", RewardClaimed: true)
                             : new(ActionOutcome.Unknown, $"Opened {opened} crate stack(s), but the inventory did not close.");
@@ -512,8 +519,11 @@ public static class CrateWorkflow
                         {
                             // Results can appear late, so an empty grid has to stay empty.
                             if (Await(vision.Empty, 2000, 600))
+                            {
+                                if (opened > 0) Look();
                                 return CloseBag() ? new(ActionOutcome.ConfirmedSuccess, $"Empty inventory and inventory closure visually confirmed; opened {opened} crate stack(s)", RewardClaimed: opened > 0)
                                     : new(ActionOutcome.Unknown, "Empty inventory detected, but inventory closure was not confirmed.");
+                            }
                             if (skip > 0) return GiveUp($"Opened {opened} crate stack(s). {skip} could not be opened.");
                             problem = "No recognizable crate or verified empty result grid was found.";
                         }
@@ -530,6 +540,7 @@ public static class CrateWorkflow
                     if (problem == null)
                     {
                         progress?.Invoke("Opening the selected crate stack...");
+                        if (opened > 0) Look(); // Opening the dialog hides the last notification.
                         if (!Until(f => Shows(f, "dialog"), () => { using var frame = Frame(); click(new Point(frame.Width / 2, (int)(frame.Height * .65))); }))
                         { problem = "The selected crate did not open a confirmation dialog."; skip++; }
                     }
@@ -543,6 +554,7 @@ public static class CrateWorkflow
                 }
                 failures = 0;
                 opened++;
+                observer?.Opened();
                 verify = true;
                 progress?.Invoke($"Opened crate stack {opened} in {clock.ElapsedMilliseconds(stackStarted) / 1000:F1}s");
                 stackStarted = clock.Timestamp;
