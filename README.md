@@ -29,6 +29,7 @@ Each PC keeps its own settings and local recordings under `%LOCALAPPDATA%\FischA
 - Predictive cast release, visual shake clicks with mouse movement, and bar/fish tracking.
 - Random Rod is recognized automatically. Its black fish marker is tracked on both the white and dark red control bar. You can also select **Random Rod (Black / white)** under **Minigame Theme**.
 - Santa's Wishkeeper is recognized automatically. Its red and blue control bar is tracked under the snow, gift and rope decorations. You can also select **Santa's Wishkeeper (Red / blue)** under **Minigame Theme**.
+- Halibut Harpoon is recognized automatically. While its blue **!** is up, the control bar is held over both the mark and the fish. You can also select **Halibut Harpoon (Indigo / gold)** under **Minigame Theme**. **Harpoon Assist** also clicks the blue **PULL!** circles of its harpoon gun form.
 - Start remains requested through supported interruptions, with guarded input and paced recovery retries.
 - Confirmed catches and Unknown outcomes are tracked separately; companion rewards do not count as the player's catch.
 - AFK Performance reduces preview and interface overhead while retaining stored preferences.

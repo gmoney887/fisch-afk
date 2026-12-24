@@ -17,7 +17,8 @@ public enum MinigameTheme
     Duskwire,
     Hammyshork,
     RandomRod = 10,
-    Wishkeeper = 11
+    Wishkeeper = 11,
+    HalibutHarpoon = 13 // 12 is the Oppressor rod
 }
 
 public class Settings
