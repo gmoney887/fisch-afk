@@ -190,6 +190,8 @@ public class FishingEngine : IDisposable
     public string? LastAquariumEvidence { get; private set; }
     public ActionOutcome LastCrateOutcome { get; private set; }
     public string? LastCrateEvidence { get; private set; }
+    /// <summary>Crates and items of the last run, however it ended. Null when it opened nothing.</summary>
+    public string? LastCrateSummary { get; private set; }
 
     private void ValidateGameplay()
     {
@@ -715,7 +717,7 @@ public class FishingEngine : IDisposable
 
     private sealed class RewardReelDetectedException : Exception { }
 
-    private WorkflowResult RunRewardWorkflow(bool aquarium, Action<string>? progress = null, ICrateVision? sharedCrateVision = null)
+    private WorkflowResult RunRewardWorkflow(bool aquarium, Action<string>? progress = null, int crateLimit = 1, ICrateObserver? crateObserver = null)
     {
         ValidateGameplay();
         int w = _activeGeometry.Width, h = _activeGeometry.Height;
@@ -733,9 +735,10 @@ public class FishingEngine : IDisposable
             // Allow Roblox's GUI pointer handling to settle before the hardware click.
             _input.SendHardwareMouseMove(screen.X, screen.Y, window: _activeWindow);
             _input.SendRelativeMove(2, 1);
-            Delay(25);
+            // Crate steps verify each click and repeat a missed one, so they need less settling.
+            Delay(aquarium ? 25 : 15);
             _input.SendRelativeMove(-2, -1);
-            Delay(100);
+            Delay(aquarium ? 100 : 50);
             // A new bite can arrive during GUI settling, including immediately
             // after the previous catch. Never send a reward click into that reel.
             if (aquarium)
@@ -766,10 +769,26 @@ public class FishingEngine : IDisposable
                 CaptureWorkflow, Delay, Click, _operationCancellation,
                 message => { SessionLogger.Instance.Log("AQUARIUM", message); _recorder.RecordEvent("workflow-evidence", new { Workflow = "Aquarium", Evidence = message }); progress?.Invoke(message); });
         }
-        using var crateVision = sharedCrateVision == null ? new CrateVision(_workflowTemplateDirectory, _useBundledWorkflowTemplates) : null;
-        return CrateWorkflow.Run(sharedCrateVision ?? crateVision!, CaptureWorkflow, Delay, Click, _input.SendKeyPress,
-            text => { _input.SelectAllAndClear(); _input.SendKeyString(text); }, _operationCancellation,
-            message => { SessionLogger.Instance.Log("CRATE-STEP", message); progress?.Invoke(message); }, _clock);
+        using var crateVision = new CrateVision(_workflowTemplateDirectory, _useBundledWorkflowTemplates);
+        void Press(byte key)
+        {
+            _input.keybd_event(key, 0, 0, 0);
+            try { Delay(25); } finally { _input.keybd_event(key, 0, Win32.KEYEVENTF_KEYUP, 0); }
+            Delay(15);
+        }
+        void ReplaceText(string text, bool thorough)
+        {
+            if (thorough) { _input.SelectAllAndClear(); _input.SendKeyString(text); return; }
+            // Home, then Shift+End, selects a single-line field; typing replaces the selection.
+            Press(0x24);
+            _input.keybd_event(0x10, 0, 0, 0);
+            try { Delay(20); Press(0x23); } finally { _input.keybd_event(0x10, 0, Win32.KEYEVENTF_KEYUP, 0); }
+            Delay(20);
+            foreach (char key in text) Press((byte)char.ToUpperInvariant(key));
+        }
+        return CrateWorkflow.Run(crateVision, CaptureWorkflow, Delay, Click, _input.SendKeyPress, ReplaceText, _operationCancellation,
+            message => { SessionLogger.Instance.Log("CRATE-STEP", message); _recorder.RecordEvent("workflow-evidence", new { Workflow = "Crates", Evidence = message }); progress?.Invoke(message); },
+            _clock, crateLimit, crateObserver);
     }
 
     public string ExecuteAppraisals(string item, string mutation, int limit, Action<string> progress, CancellationToken ct)
@@ -863,7 +882,7 @@ public class FishingEngine : IDisposable
     {
         if (!_coordinator.IsOwner)
         {
-            LastCrateEvidence = null;
+            LastCrateEvidence = LastCrateSummary = null;
             LastCrateOutcome = ActionOutcome.Unknown;
             return RunQueued(() => ExecuteAutoOpenCrates(maxCrateTypes, onProgress, ct), false, ct, demonstration: true);
         }
@@ -872,46 +891,35 @@ public class FishingEngine : IDisposable
         {
             _recorder.RecordEvent("crate-workflow-start", new { Mode = "Manual crate workflow" });
         }
-        // The saved setting name is retained for compatibility; each pass requests the full selected stack.
+        // The saved setting name is retained for compatibility; each opening requests the full selected stack.
         int limit = maxCrateTypes > 0 ? Math.Min(maxCrateTypes, 999) : 999;
-        using var crateVision = new CrateVision(_workflowTemplateDirectory, _useBundledWorkflowTemplates);
-        int uncertainAttempts = 0;
-        for (int i = 0; i < limit; i++)
+        LastCrateSummary = null;
+        var reader = new Lazy<AppraisalTextReader>();
+        using var tally = new CrateTally((image, scale) => reader.Value.Read(image, scale, CancellationToken.None));
+        WorkflowResult result;
+        try { result = RunRewardWorkflow(false, onProgress, limit, tally); }
+        finally
         {
-            ct.ThrowIfCancellationRequested();
-            var result = RunRewardWorkflow(false, onProgress, crateVision);
-            LastCrateEvidence = result.Evidence;
-            SessionLogger.Instance.Log("CRATES", result.Evidence);
-            onProgress?.Invoke(result.Evidence);
-            if (result.Outcome != ActionOutcome.ConfirmedSuccess)
+            // Also after Stop or an interruption: the crates opened until then still count.
+            LastCrateSummary = tally.Summary();
+            if (LastCrateSummary != null)
             {
-                LastCrateOutcome = result.Outcome;
-                _recorder.RecordEvent("crate-outcome", result);
-                if (result.RetryableWithoutRecovery && ++uncertainAttempts < 3)
-                {
-                    onProgress?.Invoke("Reward uncertain; reacquiring the filtered inventory before another attempt...");
-                    // Re-run selection from fresh inventory evidence. Never replay
-                    // the old confirmation coordinates after its dialog closed.
-                    i--;
-                    continue;
-                }
-                return false;
-            }
-            uncertainAttempts = 0;
-            LastCrateOutcome = result.Outcome;
-            _recorder.RecordEvent("crate-outcome", result);
-            if (result.Evidence.StartsWith("Empty inventory", StringComparison.Ordinal))
-            {
-                EnsureRodEquipped(_activeWindow, _activeGeometry.Width, _activeGeometry.Height);
-                return true;
+                SessionLogger.Instance.Log("CRATES", LastCrateSummary);
+                _recorder.RecordEvent("crate-summary", new { Summary = LastCrateSummary });
             }
         }
+        LastCrateOutcome = result.Outcome;
+        LastCrateEvidence = result.Evidence;
+        SessionLogger.Instance.Log("CRATES", result.Evidence);
+        _recorder.RecordEvent("crate-outcome", result);
+        onProgress?.Invoke(result.Evidence);
+        if (result.Outcome != ActionOutcome.ConfirmedSuccess) return false;
         EnsureRodEquipped(_activeWindow, _activeGeometry.Width, _activeGeometry.Height);
-        if (maxCrateTypes == 0 || maxCrateTypes > limit)
+        if (maxCrateTypes == 0 && !result.Evidence.StartsWith("Empty inventory", StringComparison.Ordinal))
         {
             LastCrateOutcome = ActionOutcome.Unknown;
             LastCrateEvidence = "Per-command limit reached; empty inventory not confirmed";
-            _recorder.RecordEvent("crate-outcome", new { Outcome = "Unknown", Evidence = "Per-command limit reached; empty inventory not confirmed" });
+            _recorder.RecordEvent("crate-outcome", new { Outcome = "Unknown", Evidence = LastCrateEvidence });
             return false;
         }
         return true;
