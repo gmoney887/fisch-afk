@@ -402,3 +402,9 @@ first session ended Unknown or hit the stall timeout. Expected fill widths are t
 `ruinous-slash/frame_00040340.png` and `ruinous-slash/frame_00040344.png` are unmodified recorded central track crops at `(968, 1013, 1504, 273)` on a `3440×1369` viewport from `session_20261205_160319_953_05ee0e96b5b545eb96e2baa1779468c4` (11:19 AM local time). Both frames capture the shrunk 208 px red Ruinous Oath control bar being bisected by a dark slash VFX while the progress meter remains visible (`BarWidth` ~208 px; `FishX` occluded).
 - `frame_00040340.png` SHA256: `E2E62E650354738EB499D30F2C24AD7918847D4C7E2F819FF25D18036E71DF10`
 - `frame_00040344.png` SHA256: `AA3E6F03561E8EFCA959B28BE91A82ACCA9A58C18A7A619F72680A4C174625B0`
+
+`cast-meter`: tight crops around the cast power meter on a 3440×1369 viewport, 2026-12-24.
+`water-*` from `session_20261224_195447_569` (frames 312, 381), `dusk-*` from `session_20261224_200324_622`
+(180, 181; the second was taken 81 ms after release, so the meter had stopped), `sand-*` from
+`session_20261224_174828_324` (321, 322) and `zoomed-out-*` from `session_20261224_180304_581`
+(44101, 44103). The previous reader returned 100, 81, 100, 100, 69, 60, nothing and nothing for them.

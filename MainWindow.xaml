@@ -815,8 +815,8 @@
 
                                 <!-- Predictive Lead -->
                                 <StackPanel Grid.Column="1" Margin="0,0,8,10">
-                                    <TextBlock Text="CAST LEAD (MS)" Style="{StaticResource MetricLabel}" ToolTip="Adjust the auto-cast predictive release delay. 25ms is default. Adjust only when comparing recorded cast results."/>
-                                    <TextBox x:Name="TxtCastLead" Text="25" Height="30" FontSize="11" TextAlignment="Center" Margin="0,2,0,0" ToolTip="Adjust the auto-cast predictive release delay. 25ms is default. Adjust only when comparing recorded cast results."/>
+                                    <TextBlock Text="CAST LEAD (MS)" Style="{StaticResource MetricLabel}" ToolTip="Fine-tunes when the cast is released. 25 is the default and the app corrects its own timing after each cast. Higher releases earlier."/>
+                                    <TextBox x:Name="TxtCastLead" Text="25" Height="30" FontSize="11" TextAlignment="Center" Margin="0,2,0,0" ToolTip="Fine-tunes when the cast is released. 25 is the default and the app corrects its own timing after each cast. Higher releases earlier."/>
                                 </StackPanel>
 
                                 <!-- Minigame Theme -->
