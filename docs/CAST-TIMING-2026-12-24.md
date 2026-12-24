@@ -2,7 +2,7 @@
 
 ## What was wrong
 
-Hold times from 1,207 casts in one day's log on a 3440×1369 window:
+Hold times from 1,211 casts in one day's log on a 3440×1369 window:
 
 | Release | Casts |
 |---|---:|
