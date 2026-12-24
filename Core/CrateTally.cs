@@ -115,6 +115,8 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
         Section(summary, "Items obtained", stacks.SelectMany(s => s.Items ?? []).Select(i => (i.Name, i.Count)));
         int unread = stacks.Count(s => s.Items == null);
         if (unread > 0) summary.AppendLine().AppendLine($"The items from {Plural(unread, "stack")} could not be read, so the item totals are short.");
+        int uncertain = stacks.SelectMany(s => s.Items ?? []).Count(i => !i.Certain);
+        if (uncertain > 0) summary.AppendLine().AppendLine($"The amount could not be read {Plural(uncertain, "time")} and was counted as 1.");
         int unlisted = stacks.Count(s => s.Items is { Count: 0 });
         if (unlisted > 0) summary.AppendLine().AppendLine($"The game did not list an item for {Plural(unlisted, "stack")}.");
         if (!complete) summary.AppendLine().AppendLine("Reading was still going, so these totals are not final.");
