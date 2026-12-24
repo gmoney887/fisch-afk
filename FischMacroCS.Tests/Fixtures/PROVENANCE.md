@@ -407,3 +407,9 @@ first session ended Unknown or hit the stall timeout. Expected fill widths are t
 From Garret's 13-stack run, `session_20261224_201355_470_63962ebd70274850a15e734aa68b0e44` (3440x1369, JPEG frames).
 `two`, `bait`, `money` and `cosmetic` are the reward rows (2824,930,616,130) of frames 10, 14, 24 and 44, with the game's
 own changelog buttons behind them. `prompt` is the dialog question (1570,600,300,34) of frame 46. No player names or chat.
+
+## Covered Shake button, 2026-12-24
+
+`shake_covered.png` is an unmodified 260x200 crop at (1720, 900) of a 3440x1369 live
+luring frame (`session_20261224_201736`, frame 706). A caught-fish popup hides all of the
+word except "KE". It holds no chat or player names.
