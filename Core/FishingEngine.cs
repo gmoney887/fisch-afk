@@ -2486,12 +2486,24 @@ public class FishingEngine : IDisposable
                 visionSw.Stop();
 
                 DetectionResult luringDetect = new DetectionResult();
+                var shakeResult = new ShakeDetectionResult();
                 if (fullFrame != null && !fullFrame.Empty())
                 {
                     using var trackCrop = new Mat(fullFrame, new Rect(safeTrackX1, safeTrackY1, safeTrackW, safeTrackH));
                     luringDetect = _vision.ProcessReel(trackCrop, safeTrackX1, safeTrackY1, window, ReelTheme, false, acquiring: true);
+                    // This frame's reel area has just been checked.
+                    lastReelProbe = _clock.Timestamp;
+                    // Look for the button before the slower pointed-layout probe, which
+                    // can wait while a button is up: the game shows it only before a reel.
+                    if (!luringDetect.HasLiveReel && ((shakeActive && Config.ShakeMode == "Visual") || shouldGenerateDebug))
+                    {
+                        shakeResult = _vision.DetectShakeIcon(fullFrame, 0, 0, scaleFactor, shouldGenerateDebug, ReelArrived, incremental: true);
+                        if (shakeResult.Interrupted) { shakeResult.AnnotatedFrame?.Dispose(); luringDetect.Dispose(); continue; }
+                    }
+                    bool pointedProbeCanWait = shakeActive && shakeResult.Found && _lastPointedAcquisitionTicks != 0
+                        && GetElapsedMs(_lastPointedAcquisitionTicks) < 1000;
                     // pointed-layout begin
-                    if(!luringDetect.HasLiveReel&&pointedProbeDue)
+                    if(!luringDetect.HasLiveReel&&pointedProbeDue&&!pointedProbeCanWait)
                     {
                         _lastPointedAcquisitionTicks=_clock.Timestamp;
                         var pointed=_vision.TryAcquirePointedLayout(fullFrame, 0, _vision.GetReelLayout(window).ToReelY(0));
@@ -2504,9 +2516,10 @@ public class FishingEngine : IDisposable
                     luringDetect = _vision.ProcessReel(directTrackCrop, safeTrackX1, safeTrackY1, window, ReelTheme, false, acquiring: true);
                 }
 
-                if (!luringDetect.HasLiveReel && ReelArrived()) { luringDetect.Dispose(); continue; }
+                if (!luringDetect.HasLiveReel && ReelArrived()) { shakeResult.AnnotatedFrame?.Dispose(); luringDetect.Dispose(); continue; }
                 if (luringDetect.HasLiveReel)
                 {
+                    shakeResult.AnnotatedFrame?.Dispose();
                     _luringConfirmCount++;
                     if (_luringConfirmCount >= 2)
                     {
@@ -2527,6 +2540,7 @@ public class FishingEngine : IDisposable
                 // Timeout check: self-heal and re-cast if no bite within LureTimeoutMs
                 if (GetElapsedMs(_stateStartTime) > Config.LureTimeoutMs)
                 {
+                    shakeResult.AnnotatedFrame?.Dispose();
                     RecoverAndRestart($"Lure timeout ({Config.LureTimeoutMs / 1000}s without bite)");
                     continue;
                 }
@@ -2536,10 +2550,6 @@ public class FishingEngine : IDisposable
 
                 if ((fullFrame != null && !fullFrame.Empty()) || (directTrackCrop != null && !directTrackCrop.Empty()))
                 {
-                    var shakeResult = fullFrame != null && !fullFrame.Empty() && ((shakeActive && Config.ShakeMode == "Visual") || shouldGenerateDebug)
-                        ? _vision.DetectShakeIcon(fullFrame, 0, 0, scaleFactor, shouldGenerateDebug, ReelArrived)
-                        : new ShakeDetectionResult();
-                    if (shakeResult.Interrupted) { shakeResult.AnnotatedFrame?.Dispose(); continue; }
                     luringDebugFrame = shakeResult.AnnotatedFrame;
 
                     if (shakeActive && GetElapsedMs(_lastShakeClickTime) >= GetJitteredMs(Config.ShakeClickIntervalMs, 4))
