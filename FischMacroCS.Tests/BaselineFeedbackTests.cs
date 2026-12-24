@@ -34,7 +34,7 @@ public partial class FishingEngineReplayTests
         // The Nov 4 stationary-fish log suggests roughly 60ms response delay
         // and forces above the baseline. These are synthetic robustness cases,
         // scored continuously between actual delayed input edges.
-        const int target=1127, railWidth=1374;
+        const int target=1712, railWidth=1374;
         (double pull,double fall)=profile switch {
             "Seraphic"=>(650,410),"Destiny / Mythic"=>(720,440),"Rod of the Depths"=>(620,390),
             "Heaven's / Sunken"=>(680,420),"Magma / Steady"=>(480,360),"Rapid / Carbon"=>(580,420),_=>(550,410)
@@ -56,7 +56,7 @@ public partial class FishingEngineReplayTests
                         errors.Add(position+velocity*t+acceleration*t*t/2-target);
                     }
                 position+=velocity*dt+acceleration*dt*dt/2;velocity+=acceleration*dt;
-                if(position<440+width/2.0||position>1814-width/2.0){position=Math.Clamp(position,440+width/2.0,1814-width/2.0);velocity=0;}
+                if(position<1025+width/2.0||position>2399-width/2.0){position=Math.Clamp(position,1025+width/2.0,2399-width/2.0);velocity=0;}
             }
             last=now;
         }
@@ -70,17 +70,17 @@ public partial class FishingEngineReplayTests
         input.AfterUp=()=>{Advance();pending.Enqueue((clock.Timestamp+responseDelayMs,false));};
         using var frames=new Frames(()=>{
             Advance();if(primary)captured=position;
-            var image=new Mat(Desktop.Height,Desktop.Width,MatType.CV_8UC3,Scalar.All(20));
-            Cv2.Rectangle(image,new Rect(440,1126,railWidth,55),Scalar.All(65),-1);
-            Cv2.Rectangle(image,new Rect(442,1128,railWidth-4,51),Scalar.All(20),-1);
+            var image=new Mat(Desktop.Height,Desktop.WideWidth,MatType.CV_8UC3,Scalar.All(20));
+            Cv2.Rectangle(image,new Rect(1025,1126,railWidth,55),Scalar.All(65),-1);
+            Cv2.Rectangle(image,new Rect(1027,1128,railWidth-4,51),Scalar.All(20),-1);
             Cv2.Rectangle(image,new Rect((int)Math.Round(position-width/2.0),1115,width,77),Scalar.All(240),-1);
             // Existing126 capsule appearance; the detector is unchanged.
             Cv2.Rectangle(image,new Rect(target-7,1100,14,111),new Scalar(100,85,75),-1);
             Cv2.Ellipse(image,new Point(target,1100),new Size(7,7),0,180,360,new Scalar(100,85,75),-1);
             Cv2.Ellipse(image,new Point(target,1211),new Size(7,7),0,0,180,new Scalar(100,85,75),-1);
-            Cv2.Rectangle(image,new Rect(757,1245,740,15),Scalar.All(110),1);
-            Cv2.Rectangle(image,new Rect(758,1246,350,13),Scalar.All(240),-1);
-            int slotLeft=Desktop.Width/2-(69*8+68)/2;
+            Cv2.Rectangle(image,new Rect(1342,1245,740,15),Scalar.All(110),1);
+            Cv2.Rectangle(image,new Rect(1343,1246,350,13),Scalar.All(240),-1);
+            int slotLeft=Desktop.WideWidth/2-(69*8+68)/2;
             for(int slot=0;slot<9;slot++)Cv2.Rectangle(image,new Rect(slotLeft+slot*69,Desktop.Height-70,68,68),slot==0?Scalar.White:Scalar.All(60),1);
             return image;
         },clock);
@@ -92,7 +92,7 @@ public partial class FishingEngineReplayTests
         using var engine=running=new FishingEngine(new Settings {RodProfile=profile,EnableAdaptiveRodDynamics=false,
             EnableRecording=false,EnableAutoClaimAquarium=false,EnableAntiAfk=false,EnableWatchdogRecovery=false,
             EnableHumanizedJitter=false,SelectedTheme=MinigameTheme.Default},frames,frames,
-            clock:clock,desktop:new Desktop(),hardware:input);
+            clock:clock,desktop:new Desktop {ClientWidth=Desktop.WideWidth},hardware:input);
         engine.OnTelemetry+=t=>{
             if(t.State==MacroState.Reeling){
                 Advance();started??=clock.Timestamp;observations++;

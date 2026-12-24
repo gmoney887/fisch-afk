@@ -20,7 +20,7 @@ public partial class FishingEngineReplayTests
         int shift = 200;
         using var frames = new Frames(() =>
         {
-            var full = new Mat(Desktop.Height, Desktop.Width, MatType.CV_8UC3, Scalar.All(20));
+            var full = new Mat(Desktop.Height, Desktop.WideWidth, MatType.CV_8UC3, Scalar.All(20));
             using var target = new Mat(full, new Rect((full.Width - reel.Width) / 2 + shift,
                 (int)Math.Round(1013 * ratio), reel.Width, reel.Height));
             reel.CopyTo(target);
@@ -28,7 +28,7 @@ public partial class FishingEngineReplayTests
         }, clock);
         using var engine = new FishingEngine(new Settings { EnableRecording = false, EnableAutoClaimAquarium = false,
             EnableAntiAfk = false, EnableWatchdogRecovery = false, EnableHumanizedJitter = false,
-            EnableAdaptiveRodDynamics = false }, frames, frames, clock: clock, desktop: new Desktop(), hardware: input);
+            EnableAdaptiveRodDynamics = false }, frames, frames, clock: clock, desktop: new Desktop { ClientWidth = Desktop.WideWidth }, hardware: input);
         var observations = new List<(long At, double Velocity, string Action, int Downs, bool Held)>();
         bool slowed = false;
         engine.OnTelemetry += t =>

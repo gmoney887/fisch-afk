@@ -23,13 +23,13 @@ public partial class FishingEngineReplayTests
         double ratio=Desktop.Height/1369.0;
         Cv2.Resize(source,reel,new Size((int)Math.Round(source.Width*ratio),(int)Math.Round(source.Height*ratio)));
         using var frames=new Frames(()=>{
-            var full=new Mat(Desktop.Height,Desktop.Width,MatType.CV_8UC3,Scalar.All(20));
+            var full=new Mat(Desktop.Height,Desktop.WideWidth,MatType.CV_8UC3,Scalar.All(20));
             using var target=new Mat(full,new Rect((full.Width-reel.Width)/2,(int)Math.Round(1013*ratio),reel.Width,reel.Height));
             reel.CopyTo(target);return full;
         },clock);
         using var engine=new FishingEngine(new Settings { EnableRecording=false,EnableAutoClaimAquarium=false,
             EnableAntiAfk=false,EnableWatchdogRecovery=false,EnableHumanizedJitter=false },frames,frames,
-            clock:clock,desktop:new Desktop(),hardware:input);
+            clock:clock,desktop:new Desktop {ClientWidth=Desktop.WideWidth},hardware:input);
         int fresh=0;
         engine.OnTelemetry+=t=>{
             if(t.State==MacroState.Reeling && t.BarWidth>0){

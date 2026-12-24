@@ -1505,14 +1505,11 @@ public class FishingEngine : IDisposable
         if (CurrentState != MacroState.Luring) return false;
         ValidateGameplay();
         int width = _activeGeometry.Width, height = _activeGeometry.Height;
-        int half = (int)Math.Min(width * .45, Math.Max(height * .55, 450));
-        half = Math.Min(half, (int)(height * .65));
-        int left = Math.Max(0, width / 2 - half), right = Math.Min(width, width / 2 + half);
-        int top = (int)(height * .74), bottom = (int)(height * .94);
-        var region = _vision.GetReelCaptureRegion(new Rect(left, top, right - left, bottom - top), new Size(width, height));
+        var window = new Size(width, height);
+        var region = _vision.GetReelCapture(_vision.GetReelLayout(window));
         using var frame = _shakeCapture.CaptureClientRegion(_activeWindow, region.X, region.Y, region.Width, region.Height);
         if (frame == null || frame.Empty()) throw new GameplayInterruptedException("Invalid reel acquisition capture.");
-        using var detection = _vision.ProcessTrack(frame, region.X, region.Y, height / 1080.0, ReelTheme, false);
+        using var detection = _vision.ProcessReel(frame, region.X, region.Y, window, ReelTheme, false, acquiring: true);
         if (!detection.HasLiveReel) { _luringConfirmCount = 0; return false; }
         if (++_luringConfirmCount >= 2)
         {
@@ -2236,19 +2233,14 @@ public class FishingEngine : IDisposable
             int winH = clientRect.Height;
             double scaleFactor = winH / 1080.0;
 
-            // Compute minigame track coordinates (clamped to prevent ultrawide monitors from ballooning the crop)
-            int halfW = (int)Math.Min(winW * 0.45, Math.Max(winH * 0.55, 450));
-            halfW = Math.Min(halfW, (int)(winH * 0.65));
-            int trackX1 = Math.Max(0, (winW / 2) - halfW);
-            int trackX2 = Math.Min(winW, (winW / 2) + halfW);
-            int trackY1 = (int)(winH * 0.74);
-            int trackY2 = (int)(winH * 0.94); // Include catch progress to recognize dim/translucent reels.
-            int trackW = trackX2 - trackX1;
-            int trackH = trackY2 - trackY1;
-            // pointed-layout begin
-            var measuredCapture=_vision.GetReelCaptureRegion(new Rect(trackX1,trackY1,trackW,trackH),new Size(winW,winH));
-            trackX1=measuredCapture.X;trackY1=measuredCapture.Y;trackW=measuredCapture.Width;trackH=measuredCapture.Height;
-            // pointed-layout end
+            var window = new Size(winW, winH);
+            var reelLayout = _vision.GetReelLayout(window);
+            // Region captured for the reel and the catch banner.
+            var reelCapture = _vision.GetReelCapture(reelLayout);
+            // Track the reel itself moves in. Rod speeds scale with its width.
+            var reelTrack = reelLayout.IsReference ? reelCapture : reelLayout.ReelRegion;
+            int trackX1 = reelTrack.Left, trackX2 = reelLayout.IsReference ? reelLayout.CaptureRegion.Right : reelTrack.Right;
+            int trackW = reelTrack.Width;
 
             // ==============================================================
             // STATE 1: CASTING
@@ -2455,10 +2447,10 @@ public class FishingEngine : IDisposable
                     lastReelProbe = _clock.Timestamp;
                     return TryObserveLuringReel();
                 }
-                int safeTrackX1 = Math.Clamp(trackX1, 0, winW - 1);
-                int safeTrackY1 = Math.Clamp(trackY1, 0, winH - 1);
-                int safeTrackW = Math.Clamp(trackW, 1, winW - safeTrackX1);
-                int safeTrackH = Math.Clamp(trackH, 1, winH - safeTrackY1);
+                int safeTrackX1 = Math.Clamp(reelCapture.X, 0, winW - 1);
+                int safeTrackY1 = Math.Clamp(reelCapture.Y, 0, winH - 1);
+                int safeTrackW = Math.Clamp(reelCapture.Width, 1, winW - safeTrackX1);
+                int safeTrackH = Math.Clamp(reelCapture.Height, 1, winH - safeTrackY1);
                 bool bobberSettled = GetElapsedMs(_stateStartTime) >= 250;
                 bool shakeActive = Config.EnableShakeClicks && Config.ShakeMode != "Disabled" && bobberSettled;
                 bool pointedProbeDue = ReelTheme is MinigameTheme.Default or MinigameTheme.AutoCalibrate
@@ -2474,19 +2466,19 @@ public class FishingEngine : IDisposable
                 if (fullFrame != null && !fullFrame.Empty())
                 {
                     using var trackCrop = new Mat(fullFrame, new Rect(safeTrackX1, safeTrackY1, safeTrackW, safeTrackH));
-                    luringDetect = _vision.ProcessTrack(trackCrop, safeTrackX1, safeTrackY1, scaleFactor, ReelTheme, false);
+                    luringDetect = _vision.ProcessReel(trackCrop, safeTrackX1, safeTrackY1, window, ReelTheme, false, acquiring: true);
                     // pointed-layout begin
                     if(!luringDetect.HasLiveReel&&pointedProbeDue)
                     {
                         _lastPointedAcquisitionTicks=_clock.Timestamp;
-                        var pointed=_vision.TryAcquirePointedLayout(fullFrame);
+                        var pointed=_vision.TryAcquirePointedLayout(fullFrame, 0, _vision.GetReelLayout(window).ToReelY(0));
                         if(pointed is not null){luringDetect.Dispose();luringDetect=pointed;}
                     }
                     // pointed-layout end
                 }
                 else if (directTrackCrop != null && !directTrackCrop.Empty())
                 {
-                    luringDetect = _vision.ProcessTrack(directTrackCrop, safeTrackX1, safeTrackY1, scaleFactor, ReelTheme, false);
+                    luringDetect = _vision.ProcessReel(directTrackCrop, safeTrackX1, safeTrackY1, window, ReelTheme, false, acquiring: true);
                 }
 
                 if (!luringDetect.HasLiveReel && ReelArrived()) { luringDetect.Dispose(); continue; }
@@ -2649,17 +2641,20 @@ public class FishingEngine : IDisposable
                 long ticks = _clock.Timestamp;
                 double ms = _clock.ElapsedMilliseconds(0);
                 Mat pixels = (_capture is RecordingFrameSource recorded
-                    ? recorded.CaptureReadOnly(robloxHwnd,trackX1,trackY1,trackW,trackH,heartbeat)
+                    ? recorded.CaptureReadOnly(robloxHwnd,reelCapture.X,reelCapture.Y,reelCapture.Width,reelCapture.Height,heartbeat)
                     : heartbeat is not null && _capture is ICooperativeFrameSource cooperative
-                    ? cooperative.CaptureClientRegion(robloxHwnd,trackX1,trackY1,trackW,trackH,heartbeat)
-                    : _capture.CaptureClientRegion(robloxHwnd,trackX1,trackY1,trackW,trackH))
+                    ? cooperative.CaptureClientRegion(robloxHwnd,reelCapture.X,reelCapture.Y,reelCapture.Width,reelCapture.Height,heartbeat)
+                    : _capture.CaptureClientRegion(robloxHwnd,reelCapture.X,reelCapture.Y,reelCapture.Width,reelCapture.Height))
                     ?? throw new GameplayInterruptedException("Invalid gameplay capture. Resume explicitly.");
-                try { return (pixels,_vision.ProcessTrack(pixels,trackX1,trackY1,scaleFactor,ReelTheme,
+                try { return (pixels,_vision.ProcessReel(pixels,reelCapture.X,reelCapture.Y,window,ReelTheme,
                     shouldGenerateDebug&&CurrentState==MacroState.Reeling),ticks,ms); }
                 catch { pixels.Dispose(); throw; }
             }
             var observation = ObserveReelFrame(Observe);
             using Mat crop=observation.Crop;
+            // Every reel measurement below reads this view; banners read the whole crop.
+            var reelView = _vision.GetReelView(crop, reelCapture.X, reelCapture.Y, reelLayout);
+            using Mat reelCrop = reelView.Pixels;
             using DetectionResult detect=observation.Detection;
             long observationTicks=observation.Ticks;
             double observationMs=observation.Ms;
@@ -2708,7 +2703,7 @@ public class FishingEngine : IDisposable
                     (!_lastReelProgressCheck.HasValue || GetElapsedMs(_lastReelProgressCheck.Value) >= 250))
                 {
                     _lastReelProgressCheck = _clock.Timestamp;
-                    var fill = VisionProcessor.MeasureReelProgressFill(crop, trackY1, winH, detect.ResolvedTheme);
+                    var fill = VisionProcessor.MeasureReelProgressFill(reelCrop, reelView.OffsetY, reelView.Height, detect.ResolvedTheme);
                     if (_reelProgressWatch.Observe(fill))
                     {
                         _lastProgressTicks = _clock.Timestamp;
@@ -2759,7 +2754,7 @@ public class FishingEngine : IDisposable
                 // Start recorder session if enabled and not already active
                 if (Config.EnableRecording && !_recorder.IsRecording)
                 {
-                    _recorder.StartSession(trackW, trackH);
+                    _recorder.StartSession(reelCapture.Width, reelCapture.Height);
                 }
 
                 if (detect.BarFound || detect.HasLiveReel)
@@ -2774,7 +2769,7 @@ public class FishingEngine : IDisposable
                 // reading whose width collapses under the burst is not trusted.
                 if (Config.EnableHazardDodge && _prevFishX > 0 && GetElapsedMs(_lastFishSeenTime) < 1500)
                 {
-                    var glow = StarburstGlowDetector.Find(crop, trackX1, winH);
+                    var glow = StarburstGlowDetector.Find(reelCrop, reelView.X, reelView.Height);
                     if (glow is { }) { _lastGlow = glow; _lastGlowMs = observationMs; }
                     if (glow is { } burst && _prevBarCenter > 0 && _prevBarWidth > 0 &&
                         burst.Right > _prevBarCenter - _prevBarWidth && burst.Left < _prevBarCenter + _prevBarWidth)
@@ -2817,13 +2812,13 @@ public class FishingEngine : IDisposable
                 {
                     if (!underStarburst && detect.BarFound && observationMs >= _nextPaleWidthMs)
                     {
-                        if (StarburstGlowDetector.MeasureBarWidth(crop, trackX1, detect.BarCenter, detect.BarWidth) is int pale)
+                        if (StarburstGlowDetector.MeasureBarWidth(reelCrop, reelView.X, detect.BarCenter, detect.BarWidth) is int pale)
                             _paleBarWidth = pale;
                         _nextPaleWidthMs = observationMs + 500;
                     }
                     else if (underStarburst && !detect.BarFound && _paleBarWidth > 0 && _prevBarCenter > 0 && _prevBarWidth > 0 &&
                         _lastGlow is { } recentGlow && observationMs - _lastGlowMs <= StarburstHoldMs &&
-                        StarburstGlowDetector.FindBar(crop, trackX1, recentGlow, _paleBarWidth, _prevBarCenter) is { } paleBar &&
+                        StarburstGlowDetector.FindBar(reelCrop, reelView.X, recentGlow, _paleBarWidth, _prevBarCenter) is { } paleBar &&
                         Math.Abs((paleBar.Left + paleBar.Right) / 2.0 - _prevBarCenter) <= trackW * .35)
                     {
                         double center = (paleBar.Left + paleBar.Right) / 2.0;
@@ -3005,7 +3000,7 @@ public class FishingEngine : IDisposable
                 if (hasBarTarget && hasFishTarget)
                 {
                     var laser = detect.BarFound && detect.FishFound
-                        ? ReelLaserDetector.Find(crop, trackX1, trackY1, winH) : null;
+                        ? ReelLaserDetector.Find(reelCrop, reelView.X, reelView.OffsetY, reelView.Height) : null;
                     bool avoidingLaser = _laserAvoidance.TryTarget(decisionMs, laser, targetBarCenter, barW,
                         targetFishX, trackX1, trackX2, out double safeTarget);
                     if (avoidingLaser) targetFishX = safeTarget;
@@ -3018,7 +3013,7 @@ public class FishingEngine : IDisposable
                     if (Config.EnableHazardDodge && !avoidingLaser && detect.BarFound && detect.FishFound &&
                         decisionMs >= _nextHazardScanMs)
                     {
-                        hazards = OlympianHazardDetector.Find(crop, trackX1, trackY1, winH);
+                        hazards = OlympianHazardDetector.Find(reelCrop, reelView.X, reelView.OffsetY, reelView.Height);
                         // The Northstar burst halo has the sun block's warm colour.
                         if (underStarburst && hazards.Count > 0)
                             hazards = hazards.Where(h => h.Kind != ReelHazardKind.SunBlock).ToList();
