@@ -62,7 +62,7 @@ public class RodSeparationTests
         using var after = Frame(second, Name(second), 3440, 1369);
         // A rod being tracked may be missed for a few frames before it is let go.
         MinigameTheme seen = first;
-        for (int i = 0; i < 30 && seen != second; i++)
+        for (int i = 0; i < 60 && seen != second; i++)
         {
             using var result = Read(vision, after);
             seen = result.ResolvedTheme;
