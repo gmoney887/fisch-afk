@@ -408,6 +408,10 @@ From Garret's 13-stack run, `session_20261224_201355_470_63962ebd70274850a15e734
 `two`, `bait`, `money` and `cosmetic` are the reward rows (2824,930,616,130) of frames 10, 14, 24 and 44, with the game's
 own changelog buttons behind them. `prompt` is the dialog question (1570,600,300,34) of frame 46. No player names or chat.
 
+`overlap_long` (3090,805,350,255), `overlap_mixed` (3090,890,350,160) and `overlap_heading` (3090,965,350,85) are frames 94, 36
+and 43 of the 23-stack run `session_20261224_212849_936_c483248af4944ef9bb05710331f799aa`: rewards drawn over the text and
+buttons of the game's event window. No player names or chat.
+
 ## Covered Shake button, 2026-12-24
 
 `shake_covered.png` is an unmodified 260x200 crop at (1720, 900) of a 3440x1369 live
