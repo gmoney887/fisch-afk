@@ -161,5 +161,87 @@ public class ShakeDetectionTests
         Assert.InRange(result.Center.X, x + 31 + 45, x + 31 + 110);
         Assert.InRange(result.Center.Y, y + 47 + 45, y + 47 + 110);
     }
-}
 
+    private static Mat Fixture(string name) => Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
+
+    [Fact]
+    public void LiveSearchFindsAUsualSizedButtonOnItsFirstFrame()
+    {
+        using var frame = Fixture("shake_companion_26.png");
+        var result = new VisionProcessor().DetectShakeIcon(frame, 13, 29, generateDebug: false, incremental: true);
+        Assert.True(result.Found);
+        Assert.InRange(result.Center.X, 2603, 2653);
+        Assert.InRange(result.Center.Y, 479, 529);
+    }
+
+    [Theory]
+    [InlineData(.5, 12)] // too small for a direct match, so each button takes a round of slices
+    [InlineData(1.5, 1)]
+    [InlineData(2.0, 1)]
+    public void LiveSearchFindsAnUnusualSizeWithinAFewFramesThenRemembersIt(double scale, int nextFrames)
+    {
+        using var stream = typeof(VisionProcessor).Assembly.GetManifestResourceStream("FischMacroCS.Assets.shake_template.png")!;
+        using var bytes = new MemoryStream(); stream.CopyTo(bytes);
+        using var original = Cv2.ImDecode(bytes.ToArray(), ImreadModes.Color);
+        using var text = new Mat();
+        Cv2.Resize(original, text, new Size((int)(original.Width * scale), (int)(original.Height * scale)));
+        using var letters = ObservedGlyphMatcher.Mask(text, ObservedGlyphMatcher.Ink.Shake);
+        Mat Scene(int x, int y)
+        {
+            var frame = new Mat(1009, 1920, MatType.CV_8UC3, new Scalar(100, 55, 30));
+            using var roi = new Mat(frame, new Rect(x - text.Width / 2, y - text.Height / 2, text.Width, text.Height));
+            text.CopyTo(roi, letters);
+            return frame;
+        }
+        var vision = new VisionProcessor();
+        using var first = Scene(960, 504);
+        int frames = 1;
+        while (!vision.DetectShakeIcon(first, 0, 0, generateDebug: false, incremental: true).Found) Assert.True(++frames <= 12);
+        // The next button is somewhere else, and must not need a longer search than the first.
+        using var second = Scene(400, 760);
+        var next = new ShakeDetectionResult();
+        for (int i = 0; i < nextFrames && !next.Found; i++)
+            next = vision.DetectShakeIcon(second, 0, 0, generateDebug: false, incremental: true);
+        Assert.True(next.Found, $"Scale {scale} was found after {frames} frames, but the next button took more than {nextFrames}.");
+        Assert.InRange(next.Center.X, 392, 408);
+        Assert.InRange(next.Center.Y, 752, 768);
+    }
+
+    [Fact]
+    public void LiveSearchReportsAnInterruptionInsteadOfAMiss()
+    {
+        using var frame = new Mat(1009, 1920, MatType.CV_8UC3, Scalar.All(45));
+        var result = new VisionProcessor().DetectShakeIcon(frame, 0, 0, generateDebug: false, shouldInterrupt: () => true, incremental: true);
+        Assert.True(result.Interrupted);
+        Assert.False(result.Found);
+    }
+
+    // Live 2026-12-24: a caught-fish popup hid all but "KE" for over four seconds.
+    [Fact]
+    public void ButtonBehindTheCatchPopupIsFoundOnItsUncoveredSide()
+    {
+        using var patch = Fixture("shake_covered.png");
+        using var frame = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(100));
+        using (var target = new Mat(frame, new Rect(1720, 900, patch.Width, patch.Height))) patch.CopyTo(target);
+        var vision = new VisionProcessor();
+        var result = new ShakeDetectionResult();
+        for (int i = 0; i < 3 && !result.Found; i++)
+            result = vision.DetectShakeIcon(frame, 0, 0, generateDebug: false, incremental: true);
+        Assert.True(result.Found);
+        // The button is centered on (1845, 995). The fish covers its left half.
+        Assert.InRange(result.Center.X, 1850, 1900);
+        Assert.InRange(result.Center.Y, 950, 1030);
+    }
+
+    [Fact]
+    public void RoundSceneryWithoutTheButtonsRingIsNotClicked()
+    {
+        using var frame = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(100));
+        Cv2.Circle(frame, new Point(800, 600), 73, Scalar.All(40), -1); // plain dark disc
+        Cv2.Circle(frame, new Point(1600, 600), 66, Scalar.All(200), 2); // ring on open water
+        Cv2.Circle(frame, new Point(2400, 600), 73, Scalar.All(40), -1);
+        Cv2.Ellipse(frame, new Point(2400, 600), new Size(66, 66), 0, 0, 90, Scalar.All(120), 2); // a quarter of the ring
+        Assert.False(ShakeTextSearch.MatchOutline(frame, 1).HasValue);
+        Assert.False(new VisionProcessor().DetectShakeIcon(frame, 0, 0, generateDebug: false).Found);
+    }
+}

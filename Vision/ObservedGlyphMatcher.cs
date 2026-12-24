@@ -117,6 +117,8 @@ public static class ObservedGlyphMatcher
         var heights = contours.Where((_, index) => hierarchy[index].Parent < 0)
             .Select(Cv2.BoundingRect).Where(r => r.Height >= 3 && r.Height <= region.Height / 2)
             .Select(r => r.Height).Distinct().Order().Take(32).ToArray();
+        bool HasReferenceShape(Rect rect) =>
+            (double)rect.Width / rect.Height / ((double)referenceBounds.Width / referenceBounds.Height) is >= .80 and <= 1.20;
         var candidates = new HashSet<Rect>();
         foreach (int height in heights)
         {
@@ -128,6 +130,9 @@ public static class ObservedGlyphMatcher
             {
                 var rect = Cv2.BoundingRect(word);
                 if (rect.Left == 0 || rect.Top == 0 || rect.Right >= scene.Width || rect.Bottom >= scene.Height) continue;
+                // Shake is searched for across a live viewport, where scenery makes thousands of
+                // components. Skip the ones that the shape check below would reject anyway.
+                if (ink == Ink.Shake && !HasReferenceShape(rect)) continue;
                 using var component = new Mat(scene, rect);
                 if (Cv2.CountNonZero(component) < 5) continue;
                 var tight = Cv2.BoundingRect(component);
@@ -138,8 +143,7 @@ public static class ObservedGlyphMatcher
         verified ??= new();
         foreach (var rect in candidates.Take(256))
         {
-            double ratio = (double)rect.Width / rect.Height / ((double)referenceBounds.Width / referenceBounds.Height);
-            if (ratio < .80 || ratio > 1.20) continue;
+            if (!HasReferenceShape(rect)) continue;
             using var glyph = new Mat(scene, rect);
             using var normalized = new Mat(); using var expected = new Mat(); using var score = new Mat();
             // Normalize both shapes; smoothing tolerates rasterization differences without changing identity.

@@ -412,3 +412,9 @@ They cover the "!" disc bright and dim, the harpoons landing, a red slash over
 the marker, a burning progress fill and the marker outside the bar. The gun's
 buttons are drawn from measured colors in `HalibutHarpoonTests` because its
 recorded frames show chat and player names.
+
+## Covered Shake button, 2026-12-24
+
+`shake_covered.png` is an unmodified 260x200 crop at (1720, 900) of a 3440x1369 live
+luring frame (`session_20261224_201736`, frame 706). A caught-fish popup hides all of the
+word except "KE". It holds no chat or player names.
