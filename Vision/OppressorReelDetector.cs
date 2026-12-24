@@ -127,8 +127,10 @@ internal static class OppressorReelDetector
             int end = Math.Min(hsv.Rows, line + (int)(height * .042));
             if (line < 1 || end <= line) return null;
             Cv2.InRange(hsv, new Scalar(101, 38, 75), new Scalar(106, 78, 235), steel);
-            steel.RowRange(0, line).SetTo(Scalar.All(0));
-            if (end < steel.Rows) steel.RowRange(end, steel.Rows).SetTo(Scalar.All(0));
+            using var above = steel.RowRange(0, line);
+            above.SetTo(Scalar.All(0));
+            using var below = steel.RowRange(end, steel.Rows);
+            below.SetTo(Scalar.All(0));
         }
         else Cv2.InRange(hsv, new Scalar(101, 53, 78), new Scalar(106, 74, 172), steel);
         using var run = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(1, Math.Max(5, (int)(height * .026))));
