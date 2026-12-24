@@ -84,6 +84,14 @@ public class CastMeterTests
     }
 
     [Fact]
+    public void TimerNoticeNeedsThreeMissesInARowAndAppearsOnce()
+    {
+        var notice = new CastTimerNotice();
+        bool[] usedTimer = [true, true, false, true, true, true, true, false, true, true, true];
+        Assert.Equal([5], usedTimer.Select((used, i) => (Shown: notice.Observe(used), i)).Where(r => r.Shown).Select(r => r.i));
+    }
+
+    [Fact]
     public void PlayerTrimIsNotLearnedAway() =>
         Assert.Equal(45, CastReleasePredictor.LearnLead(45, 20, 0.16, CastReleasePredictor.AimPercent - 20 * 0.16, false));
 }
@@ -130,5 +138,29 @@ public partial class FishingEngineReplayTests
         string all = string.Join(" ", landed.Select(p => p.ToString("F1")));
         // Delays seen in recordings are close enough for the first cast; unusual ones settle within a few.
         Assert.True(landed.Skip(stopDelay is >= 33 and <= 60 ? 0 : 5).All(p => p >= 95), all);
+    }
+
+    [Fact]
+    public async Task HiddenMeterRaisesTheTimerNoticeOnceWhileFishing()
+    {
+        var clock = new Clock();
+        var input = new Input(clock);
+        using var scene = Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "idle_stats_18.png"));
+        using var frames = new Frames(scene.Clone, clock);
+        using var engine = new FishingEngine(new Settings
+        {
+            EnableRecording = false, EnableAutoClaimAquarium = false, EnableAntiAfk = false, EnableWatchdogRecovery = false,
+            EnableHumanizedJitter = false, LureTimeoutMs = 1500, ShakeMode = "Disabled"
+        }, frames, frames, clock: clock, desktop: new Desktop { ClientWidth = 3440, ClientHeight = 1369 }, hardware: input);
+        int casts = 0, notices = 0, castsAtNotice = 0;
+        input.AfterUp = () => { if (engine.CurrentState == MacroState.Casting && ++casts == 6) engine.Stop(); };
+        engine.OnCastTimerFallback += () => { notices++; castsAtNotice = casts; };
+        engine.OnTelemetry += t => t.Dispose();
+        clock.Tick = () => { if (clock.Timestamp > 300000) engine.Stop(); };
+        engine.Start();
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(30)); }
+        finally { engine.Stop(); }
+        Assert.Equal(1, notices);
+        Assert.Equal(CastTimerNotice.CastsBeforeNotice, castsAtNotice);
     }
 }
