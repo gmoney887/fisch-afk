@@ -677,6 +677,16 @@ public class FishingEngine : IDisposable
         }
     }
 
+    // Right click is Fisch's default special action button on PC. Shift is the
+    // other default, but it can also toggle Roblox's shift lock.
+    private void PressSpecialAction(ParryMark mark, int barLeft, int barRight)
+    {
+        _input.mouse_event((int)Win32.MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
+        try { Delay(30); }
+        finally { _input.mouse_event((int)Win32.MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0); }
+        _recorder.RecordEvent("parry", new { mark.Left, mark.Right, BarLeft = barLeft, BarRight = barRight });
+    }
+
     // Feature 5: Personal Aquarium Auto-Claim Rewards (Hourly)
     private readonly AquariumSchedule _aquariumSchedule;
     private bool _isAquariumClaimPending = false;
@@ -958,6 +968,7 @@ public class FishingEngine : IDisposable
     private readonly ReelLaserAvoidance _laserAvoidance = new();
     private readonly ReelHazardAvoidance _hazardAvoidance = new();
     private double _nextHazardScanMs;
+    private readonly OppressorParry _parry = new();
     private readonly Lazy<AutomationCoordinator> _frameWorker = new(() => new AutomationCoordinator());
     private readonly Lazy<FrameWorkWaiter> _frameWaiter = new(() => new FrameWorkWaiter());
     private double _centeringUntil, _nextCenteringPulse;
@@ -1971,6 +1982,7 @@ public class FishingEngine : IDisposable
         _observedBarVelocity = _lastObservedBarMs = 0;
         _laserAvoidance.Reset();
         _hazardAvoidance.Reset();
+        _parry.Reset();
         _nextHazardScanMs = 0;
         _starburstUntilMs = 0;
         _starburstActive = false;
@@ -2762,7 +2774,7 @@ public class FishingEngine : IDisposable
                     _recorder.StartSession(trackW, trackH);
                 }
 
-                if (detect.BarFound || detect.HasLiveReel)
+                if (detect.BarFound || detect.HasLiveReel || detect.ControlStunned)
                     _lastBarSeenTime = _clock.Timestamp;
 
                 ConfigureReelDynamics(detect.HasLiveReel ? detect.ResolvedTheme : MinigameTheme.Default, trackW, winW, winH);
@@ -2998,6 +3010,17 @@ public class FishingEngine : IDisposable
                     controlVelocity = current.Velocity;
                     targetFishX += _fishVelocity * Math.Clamp((decisionMs - observationMs) / 1000.0, 0, 0.25);
                 }
+                // The Oppressor's spiked ball must be parried: keep the bar over its
+                // landing spot and press the special action when the spot lights up.
+                bool coveringParry = false;
+                if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.Oppressor && detect.BarFound)
+                {
+                    var mark = OppressorParryDetector.Find(crop!, trackX1, trackY1, winH);
+                    if (_parry.Observe(observationMs, mark, detect.BarLeft, detect.BarRight))
+                        PressSpecialAction(mark!.Value, detect.BarLeft, detect.BarRight);
+                    if (_parry.TryTarget(decisionMs, detect.BarWidth, hasFishTarget ? targetFishX : targetBarCenter, out double coverX))
+                    { targetFishX = coverX; hasFishTarget = coveringParry = true; }
+                }
                 // Dynamic Bar-Relative Geometry (Calibrated via active Rod Profile)
                 double dynEdgeMargin = Math.Clamp(barW * _edgeMarginFactor, 20.0, 95.0);
                 double dynDeadzone = Math.Clamp(barW * _deadzoneFactor, 2.0, 6.0);
@@ -3015,7 +3038,7 @@ public class FishingEngine : IDisposable
                     // zone between scans, so one scan per 40ms is enough and keeps
                     // fast capture cadences from paying for it on every frame.
                     IReadOnlyList<ReelHazard>? hazards = null;
-                    if (Config.EnableHazardDodge && !avoidingLaser && detect.BarFound && detect.FishFound &&
+                    if (Config.EnableHazardDodge && !avoidingLaser && !coveringParry && detect.BarFound && detect.FishFound &&
                         decisionMs >= _nextHazardScanMs)
                     {
                         hazards = OlympianHazardDetector.Find(crop, trackX1, trackY1, winH);
@@ -3031,7 +3054,7 @@ public class FishingEngine : IDisposable
                     if (avoidingHazard) { targetFishX = hazardTarget; safeTarget = hazardTarget; }
                     bool dodging = avoidingLaser || avoidingHazard;
                     double release = (Config.EnableAdaptiveRodDynamics ? _releaseEstimator?.Pull ?? _gravityFallAccel / 1188.0 : _gravityFallAccel / 1188.0) * trackW;
-                    _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, targetFishX, dodging ? 0 : _fishVelocity,
+                    _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, targetFishX, dodging || coveringParry ? 0 : _fishVelocity,
                         _estRodPullAccel, release, _isMouseDown, trackLeft: trackX1, trackRight: trackX2, barHalfWidth: barW / 2.0);
                     _centeringUntil = decisionMs + 250;
                     _nextCenteringPulse = decisionMs + 16;
@@ -3061,6 +3084,13 @@ public class FishingEngine : IDisposable
                             SetMouseDown(_reelPulses.Choose(_clock.ElapsedMilliseconds(0), duty));
                         }
                         action = avoidingLaser ? "Avoiding laser pulse" : "Dodging " + _hazardAvoidance.Describe();
+                    }
+                    else if (coveringParry)
+                    {
+                        // Stop on the landing spot instead of chasing the fish edge.
+                        _centeringPlan.TryDuty(decisionMs, out double duty);
+                        SetMouseDown(_reelPulses.Choose(_clock.ElapsedMilliseconds(0), duty));
+                        action = "Covering parry spot";
                     }
                     else
                     {
@@ -3133,7 +3163,7 @@ public class FishingEngine : IDisposable
                 }
                 else
                 {
-                    action = "Bar Disappeared / Concluding...";
+                    action = detect.ControlStunned ? "Bar stunned; waiting" : "Bar Disappeared / Concluding...";
                     SetMouseDown(false);
                 }
 

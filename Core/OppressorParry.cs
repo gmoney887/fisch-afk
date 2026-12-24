@@ -1,0 +1,50 @@
+using FischMacroCS.Vision;
+
+namespace FischMacroCS.Core;
+
+/// <summary>
+/// Keeps the control bar over the Oppressor's landing spot and asks for one
+/// press when the spot lights up. A missed parry stuns the bar for two seconds,
+/// so covering the spot comes before centring on the fish.
+/// </summary>
+public sealed class OppressorParry
+{
+    public const double HoldMs = 250, RearmMs = 150;
+    private ParryMark? _mark;
+    private double _seenMs;
+    private int _narrowest;
+    private bool _pressed;
+
+    public void Reset() { _mark = null; _seenMs = 0; _narrowest = 0; _pressed = false; }
+
+    /// <summary>Returns true when the special action must be pressed now.</summary>
+    public bool Observe(double nowMs, ParryMark? seen, double barLeft, double barRight)
+    {
+        if (seen is not { } mark)
+        {
+            if (_mark is not null && nowMs - _seenMs > HoldMs) Reset();
+            return false;
+        }
+        int width = mark.Right - mark.Left;
+        // The deflected ball comes back with a new, wide reticle.
+        bool fresh = _mark is not { } last || nowMs - _seenMs > RearmMs ||
+            width > _narrowest * 1.35 || Math.Abs(mark.Center - last.Center) > width;
+        if (fresh) { _pressed = false; _narrowest = width; }
+        _narrowest = Math.Min(_narrowest, width);
+        _mark = mark;
+        _seenMs = nowMs;
+        if (_pressed || !mark.Glowing || mark.Center <= barLeft || mark.Center >= barRight) return false;
+        _pressed = true;
+        return true;
+    }
+
+    /// <summary>The bar centre nearest the fish that still covers the landing spot.</summary>
+    public bool TryTarget(double nowMs, double barWidth, double fish, out double target)
+    {
+        target = fish;
+        if (_mark is not { } mark || _pressed || barWidth <= 0 || nowMs - _seenMs > HoldMs) return false;
+        double reach = barWidth * .35;
+        target = Math.Clamp(fish, mark.Center - reach, mark.Center + reach);
+        return Math.Abs(target - fish) > .5;
+    }
+}

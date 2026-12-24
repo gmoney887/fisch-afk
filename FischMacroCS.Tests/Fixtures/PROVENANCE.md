@@ -402,3 +402,6 @@ first session ended Unknown or hit the stall timeout. Expected fill widths are t
 `ruinous-slash/frame_00040340.png` and `ruinous-slash/frame_00040344.png` are unmodified recorded central track crops at `(968, 1013, 1504, 273)` on a `3440×1369` viewport from `session_20261205_160319_953_05ee0e96b5b545eb96e2baa1779468c4` (11:19 AM local time). Both frames capture the shrunk 208 px red Ruinous Oath control bar being bisected by a dark slash VFX while the progress meter remains visible (`BarWidth` ~208 px; `FishX` occluded).
 - `frame_00040340.png` SHA256: `E2E62E650354738EB499D30F2C24AD7918847D4C7E2F819FF25D18036E71DF10`
 - `frame_00040344.png` SHA256: `AA3E6F03561E8EFCA959B28BE91A82ACCA9A58C18A7A619F72680A4C174625B0`
+
+### Oppressor (`oppressor/`)
+Crops at `(968, 1027, 1504, 259)` on a `3440x1369` viewport, frames 235, 236, 238, 252, 264, 344, 345, 346, 348, 349 and 350 of `session_20261224_174828_324_a3d5d3bb36ad40768f8bcf9c7425de08`. They cover the neck sliding in and out, the still start of a reel, a slash over the blade, the parry reticle open, nearly closed and glowing, the spiked ball, the red stun after a missed parry, and the catch text.

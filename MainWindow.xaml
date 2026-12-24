@@ -835,6 +835,7 @@
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.Hammyshork}" Content="Hammyshork"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.RandomRod}" Content="Random Rod (Black / white)"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.Wishkeeper}" Content="Santa's Wishkeeper (Red / blue)"/>
+                                        <ComboBoxItem Tag="{x:Static core:MinigameTheme.Oppressor}" Content="Oppressor (Guitar neck)"/>
                                     </ComboBox>
                                 </StackPanel>
 

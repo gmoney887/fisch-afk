@@ -29,6 +29,7 @@ Each PC keeps its own settings and local recordings under `%LOCALAPPDATA%\FischA
 - Predictive cast release, visual shake clicks with mouse movement, and bar/fish tracking.
 - Random Rod is recognized automatically. Its black fish marker is tracked on both the white and dark red control bar. You can also select **Random Rod (Black / white)** under **Minigame Theme**.
 - Santa's Wishkeeper is recognized automatically. Its red and blue control bar is tracked under the snow, gift and rope decorations. You can also select **Santa's Wishkeeper (Red / blue)** under **Minigame Theme**.
+- The Oppressor is recognized automatically. Its bar and blade marker are tracked on the guitar neck, and its spiked ball is parried with a right click, which must be the special action button in Fisch's settings. You can also select **Oppressor (Guitar neck)** under **Minigame Theme**.
 - Start remains requested through supported interruptions, with guarded input and paced recovery retries.
 - Confirmed catches and Unknown outcomes are tracked separately; companion rewards do not count as the player's catch.
 - AFK Performance reduces preview and interface overhead while retaining stored preferences.
