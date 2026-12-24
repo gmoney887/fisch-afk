@@ -110,11 +110,10 @@ internal static partial class CrateRewardReader
         {
             var names = seen.Select(r => r.Name!).ToList();
             var counts = seen.Select(r => r.Count).OfType<int>().ToList();
-            Row? white = null;
             if (seen.Count == 0)
             {
-                white = Closer(White, middle);
-                if (white?.Name is { } text) names.Add(text);
+                var white = CloseScales.Select(s => Row.Parse(ReadRow(region, middle, White, s, unit, read), default)).FirstOrDefault(r => r.Name != null);
+                if (white?.Name is { } text && (IsBait(text) || white.Count != null)) names.Add(text);
                 if (white?.Count is { } amount) counts.Add(amount);
             }
             if (names.Contains(Money) && counts.Count > 0) return new Item(Money, MostCommon(counts));
@@ -125,10 +124,14 @@ internal static partial class CrateRewardReader
             string? agreed = names.GroupBy(n => n).OrderByDescending(g => g.Count()).FirstOrDefault(g => g.Count() > 1)?.Key;
             if (!bait && agreed != null && names.Count(n => n == agreed) * 3 >= names.Count * 2) name = agreed;
             // Item names are colored and the text behind them is not.
-            if (name == null && Closer(Colored, middle)?.Name is { } colored)
-                name = bait || names.Count == 0 && Known(colored, KnownBaits) != null ? Known(colored, KnownBaits) : colored;
+            if (name == null)
+            {
+                var colored = CloseScales.Select(s => Row.Parse(ReadRow(region, middle, Colored, s, unit, read), default).Name).OfType<string>().ToArray();
+                if (bait || names.Count == 0) name = colored.Select(c => Known(c, KnownBaits)).FirstOrDefault(c => c != null);
+                if (!bait && name == null) name = colored.Where(c => ItemName().IsMatch(c)).GroupBy(c => c).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
+            }
             // A bait that is not in the list, unless it is text from behind.
-            name ??= bait && !BaitName().IsMatch(agreed ?? "") ? null : agreed;
+            name ??= bait && !ItemName().IsMatch(agreed ?? "") ? null : agreed;
             if (name == null) return new Item(bait ? "Unread bait" : "Unread item", counts.Count > 0 ? MostCommon(counts) : 1, false);
             // Fish are listed without an amount. Bait always has one.
             if (!IsBait(name)) return new Item(name, 1);
@@ -136,13 +139,9 @@ internal static partial class CrateRewardReader
             return new Item(name, counts.Count > 0 ? MostCommon(counts) : 1, counts.Count > 0);
         }
 
-        Row? Closer(Func<Mat, double, Mat> prepare, double middle)
-        {
-            foreach (double scale in new[] { 3.0, 4.0, 2.0 })
-                if (ReadRow(region, middle, prepare, scale, unit, read) is { Length: > 2 } text && Row.Parse(text, default) is { Name: not null } row) return row;
-            return null;
-        }
     }
+
+    private static readonly double[] CloseScales = [3, 4, 2];
 
     private static int? Amount(Mat region, double middle, double unit, Func<Mat, double, AppraisalTextReader.Word[][]> read)
     {
@@ -157,12 +156,17 @@ internal static partial class CrateRewardReader
     // Reads one row on its own, enlarged and with a clear margin.
     private static string ReadRow(Mat region, double middle, Func<Mat, double, Mat> prepare, double scale, double unit, Func<Mat, double, AppraisalTextReader.Word[][]> read)
     {
-        var strip = Rect.FromLTRB((int)(region.Width - 270 * unit), (int)(middle - 12 * unit), (int)(region.Width - 18 * unit), (int)Math.Ceiling(middle + 12 * unit));
-        using var close = new Mat(region, strip & new Rect(0, 0, region.Width, region.Height));
-        using var view = prepare(close, unit);
+        // Prepare a taller strip, because the edge of an image is prepared differently from the rest.
+        int spare = (int)Math.Ceiling(10 * unit);
+        var strip = Rect.FromLTRB((int)(region.Width - 270 * unit), (int)(middle - 10 * unit), (int)(region.Width - 18 * unit), (int)Math.Ceiling(middle + 11 * unit));
+        var around = new Rect(strip.X, strip.Y - spare, strip.Width, strip.Height + 2 * spare) & new Rect(0, 0, region.Width, region.Height);
+        strip &= around;
+        using var close = new Mat(region, around);
+        using var prepared = prepare(close, unit);
+        using var view = new Mat(prepared, new Rect(0, strip.Y - around.Y, strip.Width, strip.Height));
         using var padded = new Mat();
         int border = (int)Math.Ceiling(12 * unit);
-        Cv2.CopyMakeBorder(view, padded, border, border, border, border, BorderTypes.Constant, Scalar.White);
+        Cv2.CopyMakeBorder(view, padded, border, border, border, border, BorderTypes.Constant | BorderTypes.Isolated, Scalar.White);
         return Clean(string.Join(' ', read(padded, scale / unit).SelectMany(l => l).OrderBy(w => w.Bounds.X).Select(w => w.Text)));
     }
 
@@ -170,7 +174,7 @@ internal static partial class CrateRewardReader
         [(Soft, 3), (Soft, 2), (Soft, 4), (Dark, 3), (Raw, 2), (Raw, 3)];
 
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] CloseViews =
-        [(White, 3), (Dark, 3), (Thin, 3), (Dark, 4), (Thin, 4), (White, 4), (Thin, 2)];
+        [(Dark, 3), (Thin, 3), (Dark, 4), (Thin, 4), (Thin, 2), (Separated, 3), (Separated, 4), (Separated, 2)];
 
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] Views =
         [(Dark, 2), (Soft, 2), (Dark, 3), (Soft, 3), (Raw, 3), (Thin, 2), (Thin, 3)];
@@ -213,15 +217,55 @@ internal static partial class CrateRewardReader
         return Stretch(brightest, 170, 225);
     }
 
-    // Only colored strokes, whatever white or gray text is behind them.
+    // Only the lettering that is colored, whatever white or gray text is behind it.
     private static Mat Colored(Mat image, double unit)
     {
         using var brightest = Brightest(image);
         var channels = Cv2.Split(image);
-        using var darkest = channels[0].Clone();
-        foreach (var channel in channels) { Cv2.Min(darkest, channel, darkest); channel.Dispose(); }
-        Cv2.Subtract(brightest, darkest, brightest);
-        return Stretch(Strokes(brightest, unit), 8, 60);
+        using var color = channels[0].Clone();
+        foreach (var channel in channels) { Cv2.Min(color, channel, color); channel.Dispose(); }
+        Cv2.Subtract(brightest, color, color);
+        // Color shows where the letters are and brightness has their sharp shape.
+        Strokes(color, unit);
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(3, 3));
+        Cv2.Dilate(color, color, kernel);
+        Cv2.GaussianBlur(color, color, new Size(), .8 * unit);
+        using var row = color.RowRange(color.Rows / 3, color.Rows * 2 / 3); // The neighboring rows can be brighter.
+        Cv2.MinMaxLoc(row, out _, out double strongest);
+        if (strongest < 20) return Stretch(color, 254, 255); // Nothing here has a color.
+        color.ConvertTo(color, MatType.CV_8U, 255 / (.35 * strongest), -255 * .25 / .35);
+        Cv2.Min(Strokes(brightest, unit), color, brightest);
+        using var strokes = brightest.RowRange(color.Rows / 3, color.Rows * 2 / 3);
+        Cv2.MinMaxLoc(strokes, out _, out double brightestStroke);
+        return Stretch(brightest, .2 * brightestStroke, .75 * brightestStroke);
+    }
+
+    // The colored name with only the white amount in front of it.
+    private static Mat Separated(Mat image, double unit)
+    {
+        var view = Colored(image, unit);
+        using var ink = new Mat();
+        using (var row = view.RowRange(view.Rows / 3, view.Rows * 2 / 3)) Cv2.Reduce(row, ink, ReduceDimension.Row, ReduceTypes.Min, -1);
+        using var line = new Mat();
+        Cv2.CvtColor(ink, line, ColorConversionCodes.BGR2GRAY);
+        Cv2.Threshold(line, line, 128, 255, ThresholdTypes.BinaryInv);
+        // Join the letters and words of the name, which is wider than any other colored spot.
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(2 * (int)Math.Ceiling(5 * unit) + 1, 1));
+        Cv2.MorphologyEx(line, line, MorphTypes.Close, kernel);
+        Cv2.FindContours(line, out Point[][] spots, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        if (spots.Length == 0) return view;
+        int name = spots.Select(s => Cv2.BoundingRect(s)).MaxBy(r => r.Width).X;
+        int end = Math.Max(1, name - (int)(2 * unit)), start = Math.Clamp(name - (int)(36 * unit), 0, end - 1);
+        view.ColRange(0, end).SetTo(Scalar.White);
+        using var brightest = Brightest(image);
+        using var amount = Stretch(brightest, 150, 215);
+        // Digits are 12 pixels high. Whatever is above or below them belongs to other text.
+        int middle = view.Rows / 2;
+        var digits = Rect.FromLTRB(start, middle - (int)Math.Ceiling(7 * unit), end, middle + (int)Math.Ceiling(6 * unit)) & new Rect(0, 0, view.Width, view.Height);
+        using var from = new Mat(amount, digits);
+        using var to = new Mat(view, digits);
+        from.CopyTo(to);
+        return view;
     }
 
     private static Mat Strokes(Mat brightness, double unit)
@@ -337,6 +381,6 @@ internal static partial class CrateRewardReader
     [GeneratedRegex(@"(Crate|Crae|Crat)$|^Opened|^ate$", RegexOptions.IgnoreCase)] private static partial Regex HeadingText();
     [GeneratedRegex(@"[^A-Za-z]")] private static partial Regex NotLetters();
     [GeneratedRegex(@"\s*(?:[\(\[{]?\s*B\s*a\s*[il1I]\s*t\s*[\)\]}]?|[\(\[{]?\s*[BR]?\s*a\s*\w?\s*t?\s*[\)\]}])$")] private static partial Regex BaitText();
-    [GeneratedRegex(@"^[A-Z][A-Za-z' ]{2,27} \(Bait\)$")] private static partial Regex BaitName();
+    [GeneratedRegex(@"^[A-Z][A-Za-z' ]{2,27}( \(Bait\))?$")] private static partial Regex ItemName();
     [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
 }
