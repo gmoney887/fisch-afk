@@ -14,7 +14,7 @@ internal sealed class ShakeTextSearch
     private readonly record struct Pass(bool Letters, double Scale);
 
     private const double Certain = .85, ColorThreshold = .58, LettersThreshold = .72, TileThreshold = .94;
-    private const int TilesPerSlice = 6, ConfirmedSliceInterval = 3;
+    private const int TilesPerSlice = 6, ConfirmedSliceInterval = 3, OutlineInterval = 2;
     private const double ReferenceHeight = 1369.0;
 
     private Size _viewport;
@@ -39,7 +39,7 @@ internal sealed class ShakeTextSearch
             }
             if (best.HasValue || interrupted()) return best;
         }
-        return MatchTiles(frame, template, Tiles(frame.Size()), interrupted);
+        return MatchOutline(scene, scale) ?? MatchTiles(frame, template, Tiles(frame.Size()), interrupted);
     }
 
     public Hit? FindNext(Mat frame, Mat template, Func<bool> interrupted)
@@ -65,7 +65,9 @@ internal sealed class ShakeTextSearch
         }
         // Once the size is known, a miss almost always means that no button is up.
         // Keep most frames short so that the next button is seen as soon as it appears.
-        if (_confirmed.HasValue && ++_missed % ConfirmedSliceInterval != 0) return null;
+        ++_missed;
+        if (_missed % OutlineInterval == 1 && !interrupted() && MatchOutline(scene, likely.Scale) is { } covered) return covered;
+        if (_confirmed.HasValue && _missed % ConfirmedSliceInterval != 0) return null;
 
         // Everything else is spread over successive frames, then starts again.
         Pass[] others = [usual, new(true, scale), new(false, scale * .88), new(false, scale * 1.14),
@@ -133,6 +135,102 @@ internal sealed class ShakeTextSearch
             if (!double.IsFinite(confidence) || confidence < threshold || confidence <= (best?.Confidence ?? 0)) continue;
             best = new Hit(new Rect(x + found.X, y + found.Y, width, height), confidence);
             if (confidence >= Certain) break;
+        }
+        return best;
+    }
+
+    // The button is a dark disc with a thin light ring just inside its edge. At the
+    // reference height the ring's radius is 66 pixels.
+    private const double RingRadius = 66, MinimumVisibleRing = .40;
+    private const int RingSamples = 90, RingCandidates = 12, RingContrast = 12;
+
+    /// <summary>
+    /// Finds a button by its ring when something, such as the caught-fish popup, covers the
+    /// word. The result is a small area on the uncovered side of the button.
+    /// </summary>
+    internal static Hit? MatchOutline(Mat frame, double scale)
+    {
+        using var scene = new Scene(frame);
+        return MatchOutline(scene, scale);
+    }
+
+    private static Hit? MatchOutline(Scene scene, double scale)
+    {
+        double radius = RingRadius * scale;
+        int reach = (int)(radius / 2) + 4;
+        Mat gray = scene.Gray;
+        // Below this size the ring is thinner than a pixel.
+        if (radius < 24 || reach * 4 + 4 >= Math.Min(gray.Width, gray.Height)) return null;
+
+        using var lines = new Mat();
+        int thickness = Math.Max(3, (int)Math.Round(7 * scale)) | 1;
+        using (var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(thickness, thickness)))
+            Cv2.MorphologyEx(gray, lines, MorphTypes.TopHat, kernel);
+        Cv2.Threshold(lines, lines, RingContrast - 1, 255, ThresholdTypes.Binary);
+        using var half = new Mat();
+        Cv2.Resize(lines, half, new Size(gray.Width / 2, gray.Height / 2), 0, 0, InterpolationFlags.Area);
+        using Mat ring = Mat.Zeros(2 * reach + 1, 2 * reach + 1, MatType.CV_8UC1);
+        Cv2.Circle(ring, new Point(reach, reach), (int)Math.Round(radius / 2), Scalar.White, 2);
+        using var scores = new Mat();
+        Cv2.MatchTemplate(half, ring, scores, TemplateMatchModes.CCoeffNormed);
+
+        (double Visible, Point Center, double X, double Y) best = default;
+        for (int i = 0; i < RingCandidates; i++)
+        {
+            Cv2.MinMaxLoc(scores, out _, out double score, out _, out Point location);
+            if (!double.IsFinite(score) || score < .15) break;
+            Cv2.Circle(scores, location, 12, Scalar.All(-1), -1);
+            var measured = MeasureRing(gray, new Point((location.X + reach) * 2, (location.Y + reach) * 2), radius, scale);
+            if (measured.Visible > best.Visible) best = measured;
+        }
+        if (best.Visible < MinimumVisibleRing) return null;
+        // The mean direction of the visible ring points away from whatever covers the rest.
+        double length = Math.Sqrt(best.X * best.X + best.Y * best.Y);
+        double shift = length < .1 ? 0 : Math.Min(1, length * 1.5) * .6 * radius / length;
+        int x = best.Center.X + (int)Math.Round(best.X * shift), y = best.Center.Y + (int)Math.Round(best.Y * shift);
+        int size = Math.Max(4, (int)Math.Round(20 * scale));
+        var bounds = new Rect(x - size / 2, y - size / 2, size, size) & new Rect(0, 0, gray.Width, gray.Height);
+        return bounds.Width > 0 && bounds.Height > 0 ? new Hit(bounds, best.Visible) : null;
+    }
+
+    /// <summary>
+    /// The share of the circle with the button's profile: equally dark on both sides of a thin
+    /// light line, and lighter outside. Also the mean direction of that share.
+    /// </summary>
+    private static (double Visible, Point Center, double X, double Y) MeasureRing(Mat gray, Point around, double radius, double scale)
+    {
+        var pixels = gray.GetGenericIndexer<byte>();
+        int width = gray.Width, height = gray.Height;
+        (double Visible, Point Center, double X, double Y) best = default;
+        var directions = new (double X, double Y)[RingSamples];
+        for (int i = 0; i < RingSamples; i++)
+            directions[i] = (Math.Cos(2 * Math.PI * i / RingSamples), Math.Sin(2 * Math.PI * i / RingSamples));
+        for (int size = -3; size <= 3; size++)
+        for (int dy = -3; dy <= 3; dy++)
+        for (int dx = -3; dx <= 3; dx++)
+        {
+            double r = radius + size;
+            int count = 0;
+            double sumX = 0, sumY = 0;
+            foreach (var direction in directions)
+            {
+                int Sample(double distance)
+                {
+                    int x = (int)Math.Round(around.X + dx + distance * direction.X);
+                    int y = (int)Math.Round(around.Y + dy + distance * direction.Y);
+                    return x < 0 || y < 0 || x >= width || y >= height ? -1 : pixels[y, x];
+                }
+                int inside = Sample(r - 6 * scale), gap = Sample(r + 4 * scale), outside = Sample(r + 11 * scale);
+                if (inside < 0 || gap < 0 || Math.Abs(inside - gap) > 10 || outside - gap < 8) continue;
+                int line = Math.Max(Sample(r), Math.Max(Sample(r - 1), Sample(r + 1)));
+                if (line - Math.Max(inside, gap) < RingContrast) continue;
+                count++;
+                sumX += direction.X;
+                sumY += direction.Y;
+            }
+            double visible = count / (double)RingSamples;
+            if (visible > best.Visible)
+                best = (visible, new Point(around.X + dx, around.Y + dy), sumX / count, sumY / count);
         }
         return best;
     }
@@ -228,7 +326,19 @@ internal sealed class ShakeTextSearch
 
     private sealed class Scene(Mat frame) : IDisposable
     {
-        private Mat? _halfGray, _letters, _halfLetters;
+        private Mat? _gray, _halfGray, _letters, _halfLetters;
+        public Mat Gray
+        {
+            get
+            {
+                if (_gray is null)
+                {
+                    _gray = new Mat();
+                    Cv2.CvtColor(frame, _gray, ColorConversionCodes.BGR2GRAY);
+                }
+                return _gray;
+            }
+        }
         public Mat Color => frame;
         public Mat HalfGray => _halfGray ??= Half(frame);
         public Mat Letters => _letters ??= WhiteLetters(frame);
@@ -244,6 +354,7 @@ internal sealed class ShakeTextSearch
 
         public void Dispose()
         {
+            _gray?.Dispose();
             _halfGray?.Dispose();
             _letters?.Dispose();
             _halfLetters?.Dispose();

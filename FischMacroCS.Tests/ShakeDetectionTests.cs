@@ -215,4 +215,33 @@ public class ShakeDetectionTests
         Assert.True(result.Interrupted);
         Assert.False(result.Found);
     }
+
+    // Live 2026-12-24: a caught-fish popup hid all but "KE" for over four seconds.
+    [Fact]
+    public void ButtonBehindTheCatchPopupIsFoundOnItsUncoveredSide()
+    {
+        using var patch = Fixture("shake_covered.png");
+        using var frame = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(100));
+        using (var target = new Mat(frame, new Rect(1720, 900, patch.Width, patch.Height))) patch.CopyTo(target);
+        var vision = new VisionProcessor();
+        var result = new ShakeDetectionResult();
+        for (int i = 0; i < 3 && !result.Found; i++)
+            result = vision.DetectShakeIcon(frame, 0, 0, generateDebug: false, incremental: true);
+        Assert.True(result.Found);
+        // The button is centered on (1845, 995). The fish covers its left half.
+        Assert.InRange(result.Center.X, 1850, 1900);
+        Assert.InRange(result.Center.Y, 950, 1030);
+    }
+
+    [Fact]
+    public void RoundSceneryWithoutTheButtonsRingIsNotClicked()
+    {
+        using var frame = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(100));
+        Cv2.Circle(frame, new Point(800, 600), 73, Scalar.All(40), -1); // plain dark disc
+        Cv2.Circle(frame, new Point(1600, 600), 66, Scalar.All(200), 2); // ring on open water
+        Cv2.Circle(frame, new Point(2400, 600), 73, Scalar.All(40), -1);
+        Cv2.Ellipse(frame, new Point(2400, 600), new Size(66, 66), 0, 0, 90, Scalar.All(120), 2); // a quarter of the ring
+        Assert.False(ShakeTextSearch.MatchOutline(frame, 1).HasValue);
+        Assert.False(new VisionProcessor().DetectShakeIcon(frame, 0, 0, generateDebug: false).Found);
+    }
 }
