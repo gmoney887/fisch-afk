@@ -16,7 +16,7 @@ public readonly record struct HarpoonButton(HarpoonButtonKind Kind, Rect Bounds,
     public Point Center => new(Bounds.X + Bounds.Width / 2, Bounds.Y + Bounds.Height / 2);
 }
 
-/// <summary>Matches the PULL! and CURSE! lettering and the dark circular button interior around it.</summary>
+/// <summary>Matches the PULL! and CURSE! lettering and the circular button interior around it.</summary>
 public static class HarpoonButtonDetector
 {
     private static readonly Lazy<Mat> Pull = new(() => Load("harpoon_pull"));
@@ -48,6 +48,7 @@ public static class HarpoonButtonDetector
         Cv2.Resize(searched, scene, new Size((int)Math.Round(search.Width * scale), (int)Math.Round(search.Height * scale)), 0, 0, InterpolationFlags.Area);
         Add(HarpoonButtonKind.Pull, Pull.Value, ObservedGlyphMatcher.Ink.White);
         if (buttons.Count == 0) Add(HarpoonButtonKind.Pull, Pull.Value, ObservedGlyphMatcher.Ink.Frost);
+        if (buttons.Count == 0) AddIndigo();
         Add(HarpoonButtonKind.Curse, Curse.Value, ObservedGlyphMatcher.Ink.Curse);
         return buttons;
 
@@ -56,11 +57,65 @@ public static class HarpoonButtonDetector
             foreach (var word in ObservedGlyphMatcher.FindAll(scene, reference, ink, .94))
             {
                 if (word.Height < 8 || !IsOnDarkDisc(scene, word)) continue;
-                var bounds = new Rect(search.X + (int)Math.Round(word.X / scale), search.Y + (int)Math.Round(word.Y / scale),
-                    (int)Math.Round(word.Width / scale), (int)Math.Round(word.Height / scale));
+                var bounds = InFrame(word);
                 buttons.Add(new(kind, bounds, ReadLook(frame, bounds)));
             }
         }
+
+        void AddIndigo()
+        {
+            foreach (var word in FindOnIndigoDiscs(scene))
+            {
+                var bounds = InFrame(word);
+                buttons.Add(new(HarpoonButtonKind.Pull, bounds, ReadIndigoLook(frame, bounds)));
+            }
+        }
+
+        Rect InFrame(Rect word) => new(search.X + (int)Math.Round(word.X / scale), search.Y + (int)Math.Round(word.Y / scale),
+            (int)Math.Round(word.Width / scale), (int)Math.Round(word.Height / scale));
+    }
+
+    // The Halibut Harpoon Gun writes PULL! in black on a flat indigo disc (HSV 119,157,167).
+    // Every recorded one is an ordinary button. The narrow hue range and the black
+    // lettering keep it apart from the purple PULL! that must not be pressed.
+    private static List<Rect> FindOnIndigoDiscs(Mat scene)
+    {
+        var words = new List<Rect>();
+        using var bgr = new Mat(); using var hsv = new Mat(); using var indigo = new Mat(); using var value = new Mat();
+        if (scene.Channels() == 4) Cv2.CvtColor(scene, bgr, ColorConversionCodes.BGRA2BGR); else scene.CopyTo(bgr);
+        Cv2.CvtColor(bgr, hsv, ColorConversionCodes.BGR2HSV);
+        Cv2.InRange(hsv, new Scalar(114, 125, 125), new Scalar(124, 190, 200), indigo);
+        // The disc lies inside a thin dark ring, which lies inside the indigo rim.
+        Cv2.FindContours(indigo, out Point[][] shapes, out _, RetrievalModes.List, ContourApproximationModes.ApproxNone);
+        foreach (var shape in shapes)
+        {
+            if (shape.Length < 60) continue;
+            var disc = Cv2.BoundingRect(shape);
+            if (disc.Width < 24 || disc.Width > scene.Height / 3 || Math.Abs(disc.Width - disc.Height) > Math.Max(2, disc.Width * .08) ||
+                Math.Abs(Cv2.ContourArea(shape) / (Math.PI / 4 * disc.Width * disc.Height) - 1) > .1) continue;
+            if (value.Empty()) Cv2.ExtractChannel(hsv, value, 2);
+            using var inside = new Mat(value, disc);
+            using var ink = new Mat(); using var lettering = new Mat(disc.Size, MatType.CV_8UC1, Scalar.Black);
+            using var circle = new Mat(disc.Size, MatType.CV_8UC1, Scalar.Black);
+            Cv2.Circle(circle, new Point(disc.Width / 2, disc.Height / 2), (int)(disc.Width * .45), Scalar.White, -1);
+            Cv2.Threshold(inside, ink, 100, 255, ThresholdTypes.BinaryInv);
+            ink.CopyTo(lettering, circle);
+            foreach (var word in ObservedGlyphMatcher.FindAll(lettering, Pull.Value, ObservedGlyphMatcher.Ink.White, .9))
+            {
+                var placed = word + disc.Location;
+                if (word.Height >= 8 && words.All(w => (w & placed).Width <= 0 || (w & placed).Height <= 0)) words.Add(placed);
+            }
+        }
+        return words;
+    }
+
+    // Unlit, the button ends just inside this circle. Lit, a bright rim (HSV 119,157,255) covers it.
+    private static HarpoonLook ReadIndigoLook(Mat frame, Rect word)
+    {
+        using var rim = Circle(frame, word, .79); using var disc = Circle(frame, word, .6);
+        using var bright = new Mat();
+        Cv2.InRange(rim, new Scalar(112, 100, 190), new Scalar(126, 255, 255), bright);
+        return new(Lit: Cv2.CountNonZero(bright) >= Samples * .7, Colors: $"rim {Median(rim)} disc {Median(disc)}");
     }
 
     // The rim is a dim grey until the button can be pressed, then it lights up in a
@@ -80,14 +135,15 @@ public static class HarpoonButtonDetector
             Colors: $"rim {Median(rim)} disc {Median(disc)}");
 
         static int Count(Mat hsv, Scalar low, Scalar high) { using var mask = new Mat(); Cv2.InRange(hsv, low, high, mask); return Cv2.CountNonZero(mask); }
-        static string Median(Mat hsv)
-        {
-            var values = Enumerable.Range(0, Samples).Select(i => hsv.At<Vec3b>(0, i)).ToArray();
-            return string.Join(',', new Func<Vec3b, byte>[] { v => v.Item0, v => v.Item1, v => v.Item2 }.Select(part => values.Select(part).Order().ElementAt(Samples / 2)));
-        }
     }
 
     private const int Samples = 60;
+
+    private static string Median(Mat hsv)
+    {
+        var values = Enumerable.Range(0, Samples).Select(i => hsv.At<Vec3b>(0, i)).ToArray();
+        return string.Join(',', new Func<Vec3b, byte>[] { v => v.Item0, v => v.Item1, v => v.Item2 }.Select(part => values.Select(part).Order().ElementAt(Samples / 2)));
+    }
 
     /// <summary>HSV samples on a circle around the word, at a radius in word widths.</summary>
     private static Mat Circle(Mat frame, Rect word, double widths)
