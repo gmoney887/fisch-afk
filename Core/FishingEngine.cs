@@ -87,6 +87,9 @@ public class FishingEngine : IDisposable
     public bool IsHarpoonAssist => IsRunning && _harpoonAssist;
 
     public event Action<TelemetryData>? OnTelemetry;
+    /// <summary>Raised once when casts are being released by the timer because the power meter can't be read.</summary>
+    public event Action? OnCastTimerFallback;
+    private readonly CastTimerNotice _castTimerNotice = new();
 
     private readonly IFrameSource _capture;
     private readonly IFrameSource _shakeCapture;
@@ -1760,7 +1763,8 @@ public class FishingEngine : IDisposable
     /// <param name="MeterSeen">The meter was read at least once.</param>
     /// <param name="Predicted">The release was timed from the measured climb, not from a fallback.</param>
     /// <param name="ReleasedAt">Milliseconds since the press.</param>
-    private readonly record struct CastHold(bool MeterSeen, bool Predicted, double ReleasedAt);
+    /// <param name="UsedTimer">Nothing on screen said when to release.</param>
+    private readonly record struct CastHold(bool MeterSeen, bool Predicted, double ReleasedAt, bool UsedTimer);
 
     /// <summary>
     /// Finishes a cast whose mouse button is already down: follows the power meter, releases so that it stops
@@ -1781,7 +1785,7 @@ public class FishingEngine : IDisposable
         double leadMs = Config.LearnedCastLeadMs + trimMs;
         int blindReleaseMs = GetJitteredMs(Config.CastHoldMs, 8);
         double frameMs = 20, lastFill = 0;
-        bool seen = false, predicted = false;
+        bool seen = false, predicted = false, usedTimer = false;
 
         double? Read(string stage, out double at)
         {
@@ -1816,7 +1820,7 @@ public class FishingEngine : IDisposable
                 }
             }
             // Never seen: use the usual hold time. Seen but not timed: allow for one more climb.
-            if (now >= (seen ? Math.Max(Config.CastHoldMs + 220, 2600) : blindReleaseMs)) break;
+            if (now >= (seen ? Math.Max(Config.CastHoldMs + 220, 2600) : blindReleaseMs)) { usedTimer = true; break; }
 
             // The meter only appears about 100 ms after the press.
             if (now >= 100 && Read("HOLD", out double at) is double fill)
@@ -1872,7 +1876,7 @@ public class FishingEngine : IDisposable
         SessionLogger.Instance.Log("CAST", !seen ? $"Cast meter never seen; released after {releasedAt:F0}ms."
             : $"Released after {releasedAt:F0}ms ({(predicted ? "timed" : "not timed")}, {predictor.Rate * 100:F1}%/100ms, lead {usedLead + trimMs:F0}ms). " +
               $"Meter stopped at {(stoppedAt is double stop ? $"{stop:F1}%" : "unknown")}{(pastTop ? " on the way down" : "")}.");
-        return new CastHold(seen, predicted, releasedAt);
+        return new CastHold(seen, predicted, releasedAt, usedTimer);
     }
 
     private void PulseCentering()
@@ -2359,6 +2363,11 @@ public class FishingEngine : IDisposable
                     if (!TryBeginCast()) continue;
                     var hold = HoldCastToTop(robloxHwnd, winW, winH, _clock.Timestamp);
                     barEverFound = hold.MeterSeen;
+                    if (_castTimerNotice.Observe(hold.UsedTimer))
+                    {
+                        SessionLogger.Instance.Log("CAST", "Power meter can't be read; casts are on the timer.");
+                        OnCastTimerFallback?.Invoke();
+                    }
                 }
                 else
                 {
