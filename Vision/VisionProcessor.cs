@@ -2820,6 +2820,47 @@ public class VisionProcessor
     public bool DetectCatchNotification(Mat frame, int viewportHeight = 0)
         => DetectCatchNotification(frame, viewportHeight, out _);
 
+    // The text is drawn over the scene, so comparing plain brightness measures the
+    // background too: the same banner scored .54 to .80 depending on what was behind
+    // it. Thin bright strokes stay comparable over water, snow and wood. A companion
+    // reward shares "caught a" and loot shares "You just", so each part must match by itself.
+    private static bool MatchesPlayerCatchStrokes(Mat gray, double height)
+    {
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(5, 5));
+        using var strokes = new Mat();
+        using var pattern = new Mat();
+        using var scores = new Mat();
+        Cv2.MorphologyEx(gray, strokes, MorphTypes.TopHat, kernel);
+        foreach (double scale in new[] { 1.0, height / 1369.0 }.Distinct())
+        {
+            foreach (var template in new[] { MaximizedCatchPrefix.Value, SandCatchPrefix.Value })
+            {
+                using var sized = new Mat();
+                Cv2.Resize(template, sized, new Size(Math.Max(1, (int)Math.Round(template.Width * scale)),
+                    Math.Max(1, (int)Math.Round(template.Height * scale))));
+                if (sized.Width > strokes.Width || sized.Height > strokes.Height) continue;
+                Cv2.MorphologyEx(sized, pattern, MorphTypes.TopHat, kernel);
+                Cv2.MatchTemplate(strokes, pattern, scores, TemplateMatchModes.CCoeffNormed);
+                Cv2.MinMaxLoc(scores, out _, out double phrase, out _, out var at);
+                if (!double.IsFinite(phrase) || phrase < .5) continue;
+                int split = (int)(pattern.Width * .38);
+                if (PartMatches(0, split) && PartMatches(split, pattern.Width - split)) return true;
+
+                bool PartMatches(int from, int width)
+                {
+                    using var part = new Mat(pattern, new Rect(from, 0, width, pattern.Height));
+                    var near = new Rect(at.X + from - 1, at.Y - 1, width + 3, part.Height + 3) & new Rect(0, 0, strokes.Width, strokes.Height);
+                    using var candidate = new Mat(strokes, near);
+                    using var score = new Mat();
+                    Cv2.MatchTemplate(candidate, part, score, TemplateMatchModes.CCoeffNormed);
+                    Cv2.MinMaxLoc(score, out _, out double best);
+                    return double.IsFinite(best) && best >= .5;
+                }
+            }
+        }
+        return false;
+    }
+
     private bool DetectCatchNotification(Mat frame, int viewportHeight, out bool hasLettering)
     {
         hasLettering = false;
@@ -2838,6 +2879,7 @@ public class VisionProcessor
         hasLettering = HasNotificationLettering(roi, height);
         if (!hasLettering) return false;
         using var gray = new Mat(); Cv2.CvtColor(roi, gray, ColorConversionCodes.BGR2GRAY);
+        if (MatchesPlayerCatchStrokes(gray, height)) return true;
         using var scaled = new Mat();
         // Match the actual player catch phrase; arbitrary bright contours
         // and companion rewards are not evidence.
