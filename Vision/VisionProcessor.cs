@@ -21,6 +21,8 @@ public class DetectionResult : IDisposable
     public bool HasLiveReel => FishFound && (BarFound || ReelProgressFound);
     public MinigameTheme ResolvedTheme { get; set; } = MinigameTheme.Default;
     public int FishX { get; set; }
+    /// <summary>Left and right of the Halibut Harpoon's "!", which belongs inside the control bar.</summary>
+    public (double Left, double Right)? RailMark { get; set; }
     public double Error => FishFound && BarFound ? (FishX - BarCenter) : 0;
 
     public Mat? AnnotatedFrame { get; set; }
@@ -275,6 +277,39 @@ public class VisionProcessor
                 result?.Dispose();
                 result = null;
                 probedPointed = false;
+            }
+        }
+        if (automaticFamily || theme == MinigameTheme.HalibutHarpoon)
+        {
+            double height = scaleFactor * 1080;
+            var observed = HalibutReelDetector.Find(crop, absOffsetY, height);
+            if (observed.HasValue || theme == MinigameTheme.HalibutHarpoon)
+            {
+                result?.Dispose();
+                var reading = new DetectionResult { DetectorPath = "HalibutHarpoon", ResolvedTheme = MinigameTheme.HalibutHarpoon };
+                if (observed is { } reel)
+                {
+                    _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+                    _pointedCaptureHint = _pointedMeterHint = null;
+                    reading.BarFound = reading.FishFound = true;
+                    reading.BarLeft = absOffsetX + reel.Body.Left;
+                    reading.BarRight = absOffsetX + reel.Body.Right;
+                    reading.BarWidth = reel.Body.Width;
+                    reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
+                    reading.FishX = absOffsetX + reel.Marker.X + reel.Marker.Width / 2;
+                    if (reel.Mark is Rect mark) reading.RailMark = (absOffsetX + mark.Left, absOffsetX + mark.Right);
+                    reading.ReelProgressFound = HalibutReelDetector.MeasureFill(crop, absOffsetY, height).HasValue;
+                    if (generateDebug)
+                    {
+                        reading.AnnotatedFrame = crop.Clone();
+                        Cv2.Rectangle(reading.AnnotatedFrame, reel.Body, Scalar.LimeGreen, 2);
+                        Cv2.Rectangle(reading.AnnotatedFrame, reel.Marker, Scalar.Yellow, 2);
+                        if (reel.Mark is Rect shown) Cv2.Rectangle(reading.AnnotatedFrame, shown, Scalar.Yellow, 2);
+                    }
+                }
+                reading.FamilyProbeLatencyMs = familyMs;
+                reading.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                return reading;
             }
         }
         if (automaticFamily || theme == MinigameTheme.RandomRod)
@@ -1041,6 +1076,7 @@ public class VisionProcessor
     public static double? MeasureReelProgressFill(Mat crop, int offsetY, double viewportHeight, MinigameTheme theme=MinigameTheme.Default)
     {
         if(crop.Empty() || viewportHeight<200) return null;
+        if(theme==MinigameTheme.HalibutHarpoon)return HalibutReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme is MinigameTheme.Duskwire or MinigameTheme.RandomRod)
             return MeasureBlackReelFill(crop, offsetY, viewportHeight, theme == MinigameTheme.RandomRod ? 8 : 50);
         var fill=FindReelProgress(crop,offsetY,viewportHeight,false,true)
