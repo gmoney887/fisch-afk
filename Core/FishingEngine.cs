@@ -1708,66 +1708,8 @@ public class FishingEngine : IDisposable
         SetMouseDown(true);
         long startTicks = _clock.Timestamp;
         int calibratedMs = -1;
-        int maxHoldDuration = Math.Max(1150, Config.CastHoldMs + 250);
-
-        // Center-anchored height-scaled ROI for ultra-fast BitBlt capture (~1-2ms instead of ~50ms full-window)
-        // Works identically on 16:9, 16:10, 21:9 Ultrawide, and 32:9 Super Ultrawide
-        int roiHalfW = (int)Math.Round(winH * 0.28);
-        int roiX = Math.Max(0, (winW / 2) - roiHalfW);
-        int roiW = Math.Min(winW - roiX, roiHalfW * 2);
-        int roiY = (int)Math.Round(winH * 0.25);
-        int roiH = (int)Math.Round(winH * 0.50);
-
-        double lastFill = -1.0;
-        double lastFillElapsed = 0.0;
-        double fillRate = 0.135;
-        double leadMs = Config.CastPredictiveLeadMs > 0 ? Config.CastPredictiveLeadMs : 25.0;
-
-        while (GetElapsedMs(startTicks) < maxHoldDuration && !_operationCancellation.IsCancellationRequested)
-        {
-            double elapsed = GetElapsedMs(startTicks);
-            var frame = _shakeCapture.CaptureClientRegion(robloxHwnd, roiX, roiY, roiW, roiH);
-            if (frame != null && !frame.Empty())
-            {
-                var castRes = _vision.DetectCastBarROI(frame, winH, roiX, roiY, Config.SelectedTheme, Config.PreviewEnabled);
-                if (recordReplication)
-                {
-                    _recorder.RecordEvent("cast-observation", new { Stage = "HOLD", ElapsedMs = elapsed, castRes.Found, castRes.FillPercent });
-                }
-
-                if (castRes.Found)
-                {
-                    double currentFill = castRes.FillPercent;
-                    double predictedFill = AdvanceCastFillEstimate(currentFill, elapsed, leadMs, ref lastFill, ref lastFillElapsed, ref fillRate, out bool hitTarget);
-
-                    if (Config.PreviewEnabled && castRes.AnnotatedFrame != null)
-                    {
-                        var telem = new TelemetryData
-                        {
-                            State = MacroState.Casting,
-                            Action = $"🎯 Auto-Tuning: {currentFill:F0}% (Pred: {predictedFill:F0}%)",
-                            AnnotatedFrame = castRes.AnnotatedFrame
-                        };
-                        PopulateTelemetryStats(telem);
-                        OnTelemetry?.Invoke(telem);
-                    }
-
-                    bool capReached = castRes.WhiteTop > 0 && castRes.WhiteTop <= castRes.GreenY + 4;
-
-                    if (elapsed >= 300 && (hitTarget || capReached))
-                    {
-                        calibratedMs = (int)Math.Round(elapsed);
-                        frame.Dispose();
-                        break;
-                    }
-                }
-                frame.Dispose();
-            }
-
-            Delay(2);
-        }
-
-        SetMouseDown(false);
+        var hold = HoldCastToTop(robloxHwnd, winW, winH, startTicks, recordReplication);
+        if (hold.Predicted) calibratedMs = (int)Math.Round(hold.ReleasedAt);
         long releaseMs = (long)GetElapsedMs(startTicks);
         if (calibratedMs > 0)
         {
@@ -1797,28 +1739,122 @@ public class FishingEngine : IDisposable
         return calibratedMs;
     }
 
-    private static double AdvanceCastFillEstimate(double currentFill, double elapsed, double leadMs,
-        ref double lastFill, ref double lastFillElapsed, ref double fillRate, out bool hitTarget)
+    /// <param name="MeterSeen">The meter was read at least once.</param>
+    /// <param name="Predicted">The release was timed from the measured climb, not from a fallback.</param>
+    /// <param name="ReleasedAt">Milliseconds since the press.</param>
+    private readonly record struct CastHold(bool MeterSeen, bool Predicted, double ReleasedAt);
+
+    /// <summary>
+    /// Finishes a cast whose mouse button is already down: follows the power meter, releases so that it stops
+    /// at the top, then reads where it stopped to correct the timing of the next cast.
+    /// </summary>
+    private CastHold HoldCastToTop(IntPtr window, int winW, int winH, long startTicks, bool recordObservations = false)
     {
-        if (lastFill >= 0.0 && currentFill > lastFill && (elapsed - lastFillElapsed) >= 12.0)
+        // Height-scaled region around the character: a small capture is much faster than the whole window.
+        int roiHalfW = (int)Math.Round(winH * 0.28);
+        int roiX = Math.Max(0, (winW / 2) - roiHalfW);
+        int roiW = Math.Min(winW - roiX, roiHalfW * 2);
+        int roiY = (int)Math.Round(winH * 0.25);
+        int roiH = (int)Math.Round(winH * 0.50);
+
+        var meter = new CastMeterReader();
+        var predictor = new CastReleasePredictor();
+        double trimMs = Config.CastPredictiveLeadMs - 25; // The setting's default means "no adjustment".
+        double leadMs = Config.LearnedCastLeadMs + trimMs;
+        int blindReleaseMs = GetJitteredMs(Config.CastHoldMs, 8);
+        double frameMs = 20, lastFill = 0;
+        bool seen = false, predicted = false;
+
+        double? Read(string stage, out double at)
         {
-            double instantRate = (currentFill - lastFill) / (elapsed - lastFillElapsed);
-            if (instantRate >= 0.04 && instantRate <= 0.35)
+            using var frame = _shakeCapture.CaptureClientRegion(window, roiX, roiY, roiW, roiH);
+            at = GetElapsedMs(startTicks);
+            if (frame == null || frame.Empty()) return null;
+            var result = _vision.DetectCastBarROI(frame, winH, roiX, roiY, Config.SelectedTheme, Config.PreviewEnabled, meter);
+            if (recordObservations)
+                _recorder.RecordEvent("cast-observation", new { Stage = stage, ElapsedMs = at, result.Found, result.FillPercent });
+            if (result.AnnotatedFrame != null)
             {
-                fillRate = fillRate * 0.35 + instantRate * 0.65;
+                var telem = new TelemetryData { State = MacroState.Casting, Action = $"⚡ CAST: {result.FillPercent:F0}%", AnnotatedFrame = result.AnnotatedFrame };
+                PopulateTelemetryStats(telem);
+                OnTelemetry?.Invoke(telem);
             }
-            lastFill = currentFill;
-            lastFillElapsed = elapsed;
-        }
-        else if (lastFill < 0.0 && currentFill > 0.0)
-        {
-            lastFill = currentFill;
-            lastFillElapsed = elapsed;
+            return result.Found ? result.FillPercent : null;
         }
 
-        double predictedFill = currentFill + (fillRate * leadMs);
-        hitTarget = predictedFill >= 97.5 || currentFill >= 95.5;
-        return predictedFill;
+        while (!_operationCancellation.IsCancellationRequested)
+        {
+            double now = GetElapsedMs(startTicks);
+            if (predictor.AimAt is double aimAt && now >= 200)
+            {
+                double releaseAt = aimAt - leadMs;
+                // Stop looking once another frame would arrive too late, and wait out the remainder exactly.
+                // Well past it means the meter is already running down, so wait for the next climb.
+                if (releaseAt - now <= frameMs + 4 && now - releaseAt <= 35)
+                {
+                    while ((now = GetElapsedMs(startTicks)) < releaseAt - 0.5) Delay(1);
+                    predicted = true;
+                    break;
+                }
+            }
+            // Never seen: use the usual hold time. Seen but not timed: allow for one more climb.
+            if (now >= (seen ? Math.Max(Config.CastHoldMs + 220, 2600) : blindReleaseMs)) break;
+
+            // The meter only appears about 100 ms after the press.
+            if (now >= 100 && Read("HOLD", out double at) is double fill)
+            {
+                seen = true;
+                lastFill = fill;
+                predictor.Observe(at, fill);
+                frameMs = frameMs * 0.7 + (GetElapsedMs(startTicks) - now + 2) * 0.3;
+                // First readable only near the top: too late to time the climb, but still good.
+                if (at >= 300 && fill >= 95 && predictor.AimAt == null) break;
+            }
+            Delay(2);
+        }
+        SetMouseDown(false);
+        double releasedAt = GetElapsedMs(startTicks);
+
+        // The meter freezes for a moment before its result animation. That is the true cast power.
+        double? stoppedAt = null;
+        bool pastTop = false;
+        if (seen)
+        {
+            double highest = lastFill, previousAt = 0;
+            while (GetElapsedMs(startTicks) < releasedAt + 95 && !_operationCancellation.IsCancellationRequested)
+            {
+                double? reading = Read("RELEASED", out double at);
+                // The result animation tints and enlarges the meter, which ends the readable moment.
+                if (reading == null && stoppedAt != null) break;
+                if (reading is double fill)
+                {
+                    highest = Math.Max(highest, fill);
+                    if (at - releasedAt >= 30)
+                    {
+                        bool settled = stoppedAt is double before && Math.Abs(before - fill) < 0.6 && at - previousAt >= 8;
+                        stoppedAt = fill;
+                        previousAt = at;
+                        pastTop = highest - fill > 2.5;
+                        if (settled && at - releasedAt >= 60) break;
+                    }
+                }
+                Delay(2);
+            }
+        }
+        double usedLead = Config.LearnedCastLeadMs;
+        if (predicted && stoppedAt is double power && Config.EnableAutoTuneCastDelay)
+        {
+            Config.LearnedCastLeadMs = Math.Round(CastReleasePredictor.LearnLead(usedLead, trimMs, predictor.Rate, power, pastTop), 1);
+            // Only a timed release says how long a full cast takes; it is the fallback when the meter is hidden.
+            if (releasedAt is >= 350 and <= 1500) Config.CastHoldMs = (int)Math.Round(Config.CastHoldMs * 0.75 + releasedAt * 0.25);
+            Config.Save();
+        }
+        _recorder.RecordEvent("cast-release", new { MeterSeen = seen, Predicted = predicted, ReleasedMs = Math.Round(releasedAt, 1),
+            StoppedAtPercent = stoppedAt, PastTop = pastTop, RatePercentPerMs = Math.Round(predictor.Rate, 4), LeadMs = usedLead + trimMs });
+        SessionLogger.Instance.Log("CAST", !seen ? $"Cast meter never seen; released after {releasedAt:F0}ms."
+            : $"Released after {releasedAt:F0}ms ({(predicted ? "timed" : "not timed")}, {predictor.Rate * 100:F1}%/100ms, lead {usedLead + trimMs:F0}ms). " +
+              $"Meter stopped at {(stoppedAt is double stop ? $"{stop:F1}%" : "unknown")}{(pastTop ? " on the way down" : "")}.");
+        return new CastHold(seen, predicted, releasedAt);
     }
 
     private void PulseCentering()
@@ -2306,101 +2342,8 @@ public class FishingEngine : IDisposable
                 if (Config.EnableDynamicCastRelease)
                 {
                     if (!TryBeginCast()) continue;
-                    long castStartTicks = _clock.Timestamp;
-                    bool dynamicReleased = false;
-                    int maxTimeoutMs = Math.Max(1200, Config.CastHoldMs + 250);
-
-                    // Precompute ROI coordinates for ultra-fast BitBlt capture (~1-2ms instead of ~50ms full-window)
-                    // Center-anchored height-scaled around player avatar (works on 16:9, 16:10, 21:9, and 32:9 Super Ultrawide)
-                    int roiHalfW = (int)Math.Round(winH * 0.28);
-                    int roiX = Math.Max(0, (winW / 2) - roiHalfW);
-                    int roiW = Math.Min(winW - roiX, roiHalfW * 2);
-                    int roiY = (int)Math.Round(winH * 0.25);
-                    int roiH = (int)Math.Round(winH * 0.50);
-                    double lastFill = -1.0;
-                    double lastFillElapsed = 0.0;
-                    double fillRate = 0.135; // Baseline velocity ~0.135% per ms (~740ms 0->100%)
-                    double leadMs = Config.CastPredictiveLeadMs > 0 ? Config.CastPredictiveLeadMs : 25.0;
-
-                    while (GetElapsedMs(castStartTicks) < maxTimeoutMs && !ct.IsCancellationRequested)
-                    {
-                        double elapsed = GetElapsedMs(castStartTicks);
-
-                        // After initial ~100ms for bar animation to commence, scan at high speed
-                        if (elapsed >= 100)
-                        {
-                            using var castRoiFrame = _shakeCapture.CaptureClientRegion(robloxHwnd, roiX, roiY, roiW, roiH);
-                            if (castRoiFrame != null && !castRoiFrame.Empty())
-                            {
-                                var castResult = _vision.DetectCastBarROI(castRoiFrame, winH, roiX, roiY, Config.SelectedTheme, Config.PreviewEnabled);
-                                if (castResult.Found && castResult.FillPercent > 0.0)
-                                {
-                                    barEverFound = true;
-                                    double currentFill = castResult.FillPercent;
-
-                                    double predictedFill = AdvanceCastFillEstimate(currentFill, elapsed, leadMs, ref lastFill, ref lastFillElapsed, ref fillRate, out bool hitTarget);
-
-                                    if (Config.PreviewEnabled && castResult.AnnotatedFrame != null)
-                                    {
-                                        var castTelem = new TelemetryData
-                                        {
-                                            State = MacroState.Casting,
-                                            Action = $"⚡ CAST: {currentFill:F0}% (Pred: {predictedFill:F0}%)",
-                                            AnnotatedFrame = castResult.AnnotatedFrame
-                                        };
-                                        PopulateTelemetryStats(castTelem);
-                                        OnTelemetry?.Invoke(castTelem);
-                                    }
-
-                                    // Peak release trigger:
-                                    // Target is 97%–99% sweet spot.
-                                    // With ~25ms lead, predictedFill >= 97.5 dispatches mouse release when current fill is ~94-95%,
-                                    // arriving precisely within the 97-99% window when processed by Roblox.
-                                    // Safety fallback: if current fill already reached 95.5% or cap edge, release immediately.
-                                    bool capReached = castResult.WhiteTop > 0 && castResult.WhiteTop <= castResult.GreenY + 4;
-
-                                    if (elapsed >= 300 && (hitTarget || capReached))
-                                    {
-                                        SetMouseDown(false);
-                                        dynamicReleased = true;
-                                        int elapsedMs = (int)Math.Round(GetElapsedMs(castStartTicks));
-
-                                        // Adaptive auto-tuning: gently update baseline CastHoldMs
-                                        if (Config.EnableAutoTuneCastDelay && elapsedMs >= 450 && elapsedMs <= 1300)
-                                        {
-                                            Config.CastHoldMs = (int)Math.Round(Config.CastHoldMs * 0.75 + elapsedMs * 0.25);
-                                            Config.Save();
-                                        }
-
-                                        var telemDone = new TelemetryData
-                                        {
-                                            State = MacroState.Casting,
-                                            Action = $"🎯 PERFECT CAST! ({elapsedMs}ms, {currentFill:F1}%, pred: {predictedFill:F1}%)"
-                                        };
-                                        PopulateTelemetryStats(telemDone);
-                                        OnTelemetry?.Invoke(telemDone);
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-
-                        // Nominal fallback:
-                        // If bar was detected, allow it to rise to peak up to CastHoldMs + 220ms
-                        // If bar was never detected, release at nominal jittered CastHoldMs
-                        int releaseCutoff = barEverFound
-                            ? Math.Max(Config.CastHoldMs + 220, 1050)
-                            : GetJitteredMs(Config.CastHoldMs, 8);
-
-                        if (elapsed >= releaseCutoff && !dynamicReleased)
-                        {
-                            SetMouseDown(false);
-                            break;
-                        }
-
-                        Delay(2);
-                    }
-                    SetMouseDown(false);
+                    var hold = HoldCastToTop(robloxHwnd, winW, winH, _clock.Timestamp);
+                    barEverFound = hold.MeterSeen;
                 }
                 else
                 {

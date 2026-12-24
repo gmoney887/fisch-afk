@@ -2019,163 +2019,44 @@ public class VisionProcessor
     }
 
     /// <summary>
-    /// High-speed Cast Bar detection directly on a pre-cropped or isolated ROI frame.
-    /// Eliminates full-window BitBlt latency (~40-60ms down to ~1-2ms), enabling 150+ FPS real-time power tracking.
+    /// Cast meter detection on a pre-cropped frame. Pass the same <paramref name="reader"/> for every frame of one
+    /// cast so that it keeps following the meter it found.
     /// </summary>
-    public CastBarResult DetectCastBarROI(Mat roi, int fullClientH = 0, int roiOffsetX = 0, int roiOffsetY = 0, MinigameTheme theme = MinigameTheme.Default, bool generateDebug = true)
+    public CastBarResult DetectCastBarROI(Mat roi, int fullClientH = 0, int roiOffsetX = 0, int roiOffsetY = 0,
+        MinigameTheme theme = MinigameTheme.Default, bool generateDebug = true, CastMeterReader? reader = null)
     {
         var res = new CastBarResult();
         if (roi == null || roi.Empty()) return res;
-
-        int roiW = roi.Width;
-        int roiH = roi.Height;
-        if (roiW < 10 || roiH < 50) return res;
-
-        try
+        CastMeterReading? reading = (reader ?? new CastMeterReader()).Read(roi);
+        if (reading is { } meter)
         {
-            using Mat hsv = new Mat();
-            Cv2.CvtColor(roi, hsv, ColorConversionCodes.BGR2HSV);
-
-            // Cast bar cap is ALWAYS green in Fisch, regardless of the rod/reeling theme
-            using var greenMask = new Mat();
-            Cv2.InRange(hsv, new Scalar(40, 60, 60), new Scalar(85, 255, 255), greenMask);
-
-            Cv2.FindContours(greenMask, out Point[][] greenContours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
-
-            double scale = fullClientH > 0 ? (fullClientH / 1080.0) : (roiH / 540.0);
-            scale = Math.Clamp(scale, 0.35, 3.5);
-
-            int minCapW = 5;
-            int maxCapW = Math.Max(40, (int)Math.Round(65 * scale));
-            int minCapH = 2;
-            int maxCapH = Math.Max(20, (int)Math.Round(35 * scale));
-
-            Rect? bestCap = null;
-            Rect bestWhiteContour = default;
-            double bestScore = -1.0;
-            int bestTotalBarH = 0;
-            int bestScanX = 0;
-            int bestScanW = 0;
-
-            foreach (var c in greenContours)
-            {
-                Rect r = Cv2.BoundingRect(c);
-                if (r.Width >= minCapW && r.Width <= maxCapW && r.Height >= minCapH && r.Height <= maxCapH && 
-                    r.Width >= r.Height * 0.45 && (r.Width * r.Height) >= 20 &&
-                    (Cv2.ContourArea(c) >= r.Width * r.Height * 0.30 || (r.Width <= 10 && r.Height <= 10 && Cv2.ContourArea(c) >= 6.0)))
-                {
-                    // A meter cap has a compact filled shape. Thin scenery arcs (for
-                    // example a spawn shield above a white boat edge) are not caps.
-                    int capCenterX = r.X + r.Width / 2;
-                    int capBottomY = r.Y + r.Height;
-                    int expectedBarH = (int)Math.Round(r.Width * 20.0);
-                    int scanW = Math.Max(6, Math.Min(r.Width + 4, (int)Math.Round(24 * scale)));
-                    int scanX = Math.Clamp(capCenterX - scanW / 2, 0, roiW - scanW);
-                    int scanH = Math.Min(roiH - capBottomY, (int)Math.Round(expectedBarH * 1.85));
-                    if (scanH < 20) continue;
-
-                    using var colMat = new Mat(roi, new Rect(scanX, capBottomY, scanW, scanH));
-                    using var gray = new Mat();
-                    Cv2.CvtColor(colMat, gray, ColorConversionCodes.BGR2GRAY);
-                    using var whiteMask = new Mat();
-                    Cv2.Threshold(gray, whiteMask, 195, 255, ThresholdTypes.Binary);
-
-                    int kernelH = Math.Max(5, (int)Math.Round(15 * scale));
-                    using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(1, kernelH));
-                    using var closedMask = new Mat();
-                    Cv2.MorphologyEx(whiteMask, closedMask, MorphTypes.Close, kernel);
-
-                    Cv2.FindContours(closedMask, out Point[][] wContours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
-                    foreach (var wc in wContours)
-                    {
-                        Rect wr = Cv2.BoundingRect(wc);
-                        int minRunH = Math.Max(5, (int)Math.Round(6 * scale));
-                        int whiteBottom = wr.Y + wr.Height;
-
-                        bool isCapContact = wr.Y <= Math.Max(2, (int)Math.Round(3 * scale)) && wr.Height >= Math.Max(50, (int)Math.Round(60 * scale));
-
-                        // Solid vertical white column under green cap indicates active cast power bar
-                        if (wr.Height >= minRunH && (wr.Height >= 30 || whiteBottom >= (int)(expectedBarH * 0.40) || isCapContact))
-                        {
-                            int totalBarH = isCapContact
-                                ? wr.Height
-                                : Math.Max(whiteBottom, (int)Math.Round(r.Width * 14.0));
-                            double aspectMatch = isCapContact
-                                ? 1.0
-                                : (1.0 - Math.Min(1.0, Math.Abs(whiteBottom - expectedBarH) / (double)expectedBarH));
-                            double score = (wr.Height * 3.0) + (aspectMatch * 100.0) + (isCapContact ? 100.0 : 0.0);
-
-                            if (score > bestScore)
-                            {
-                                bestScore = score;
-                                bestCap = r;
-                                bestWhiteContour = new Rect(scanX + wr.X, capBottomY + wr.Y, wr.Width, wr.Height);
-                                bestTotalBarH = totalBarH;
-                                bestScanX = scanX;
-                                bestScanW = scanW;
-                            }
-                        }
-                    }
-                }
-            }
-
-            int minFillH = Math.Max(10, (int)Math.Round(12 * scale));
-            int fillH = bestWhiteContour.Height;
-
-            if (bestCap.HasValue && bestScore >= 200.0 && fillH >= minFillH)
-            {
-                var cap = bestCap.Value;
-                int localTargetY = cap.Y + (cap.Height / 2);
-                int localTargetX = cap.X + (cap.Width / 2);
-
-                res.Found = true;
-                res.GreenY = roiOffsetY + localTargetY;
-                res.WhiteTop = roiOffsetY + bestWhiteContour.Y;
-                res.WhiteBottom = roiOffsetY + bestWhiteContour.Y + bestWhiteContour.Height;
-                res.FillPercent = Math.Clamp((double)fillH * 100.0 / bestTotalBarH, 0.0, 100.0);
-                res.BarBounds = new Rect(roiOffsetX + bestScanX, roiOffsetY + cap.Y + cap.Height, bestScanW, bestTotalBarH);
-
-                if (generateDebug)
-                {
-                    Mat dbg = roi.Clone();
-                    // Draw Target Line & Cap
-                    Cv2.Rectangle(dbg, new Rect(cap.X, cap.Y, cap.Width, cap.Height), Scalar.FromRgb(0, 255, 128), 2);
-                    Cv2.Line(dbg, new Point(localTargetX - 35, localTargetY), new Point(localTargetX + 35, localTargetY), Scalar.FromRgb(0, 255, 128), 3);
-                    Cv2.PutText(dbg, "TARGET 100%", new Point(localTargetX + 40, localTargetY + 4), HersheyFonts.HersheySimplex, 0.45, Scalar.FromRgb(0, 255, 128), 1);
-
-                    // Draw Bar Container outline
-                    Cv2.Rectangle(dbg, new Rect(bestScanX, cap.Y + cap.Height, bestScanW, bestTotalBarH), Scalar.FromRgb(80, 80, 80), 1);
-
-                    // Draw White Fill Level line
-                    int whiteY = bestWhiteContour.Y;
-                    Cv2.Line(dbg, new Point(localTargetX - 25, whiteY), new Point(localTargetX + 25, whiteY), Scalar.FromRgb(0, 229, 255), 2);
-
-                    // Power percentage badge
-                    Scalar badgeColor = res.FillPercent >= 95.0 ? Scalar.FromRgb(0, 230, 118) : Scalar.FromRgb(0, 229, 255);
-                    string text = $"⚡ CAST POWER: {res.FillPercent:F0}% {(res.FillPercent >= 95.0 ? "[PERFECT!]" : "")}";
-                    Cv2.PutText(dbg, text, new Point(10, 25), HersheyFonts.HersheySimplex, 0.55, badgeColor, 2);
-                    res.AnnotatedFrame = dbg;
-                }
-            }
-            else
-            {
-                res.Found = false;
-                res.FillPercent = 0.0;
-                if (generateDebug)
-                {
-                    Mat dbg = roi.Clone();
-                    Cv2.PutText(dbg, "SEARCHING FOR CAST POWER BAR...", new Point(10, 25),
-                        HersheyFonts.HersheySimplex, 0.45, Scalar.FromRgb(148, 163, 184), 1);
-                    res.AnnotatedFrame = dbg;
-                }
-            }
-
-            return res;
+            Rect bar = meter.Bounds;
+            res.Found = true;
+            res.FillPercent = meter.FillPercent;
+            res.GreenY = roiOffsetY + bar.Y;
+            res.WhiteBottom = roiOffsetY + bar.Bottom - 1;
+            res.WhiteTop = res.WhiteBottom - (int)Math.Round((bar.Height - 1) * meter.FillPercent / 100.0);
+            res.BarBounds = new Rect(roiOffsetX + bar.X, roiOffsetY + bar.Y, bar.Width, bar.Height);
         }
-        catch
+        if (!generateDebug) return res;
+
+        Mat dbg = roi.Clone();
+        if (reading is { } shown)
         {
-            return res;
+            Rect bar = shown.Bounds;
+            int fillY = res.WhiteTop - roiOffsetY;
+            Cv2.Rectangle(dbg, new Rect(bar.X - 2, bar.Y - 2, bar.Width + 4, bar.Height + 4), Scalar.FromRgb(0, 255, 128), 1);
+            Cv2.Line(dbg, new Point(bar.X - 20, fillY), new Point(bar.Right + 20, fillY), Scalar.FromRgb(0, 229, 255), 2);
+            Cv2.PutText(dbg, $"CAST POWER: {res.FillPercent:F0}%", new Point(10, 25), HersheyFonts.HersheySimplex, 0.55,
+                res.FillPercent >= 94.0 ? Scalar.FromRgb(0, 230, 118) : Scalar.FromRgb(0, 229, 255), 2);
         }
+        else
+        {
+            Cv2.PutText(dbg, "SEARCHING FOR CAST POWER BAR...", new Point(10, 25),
+                HersheyFonts.HersheySimplex, 0.45, Scalar.FromRgb(148, 163, 184), 1);
+        }
+        res.AnnotatedFrame = dbg;
+        return res;
     }
 
     public enum UIColorType
