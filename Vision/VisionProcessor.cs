@@ -139,7 +139,7 @@ public class VisionProcessor
     private MinigameTheme? _lockedTheme;
     private MinigameTheme? _candidateTheme;
     private int _themeMatches;
-    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; }
+    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
     private static void MaskBar(Mat hsv, Mat output, MinigameTheme theme)
     {
         switch (theme)
@@ -721,7 +721,7 @@ public class VisionProcessor
     // Doomsekkar's bar width follows the player's Control stat (514 px at
     // 1369 px tall without it, ~1020 px with +0.2). Pumpkin bombs and the
     // capture edge can hide one end, so the last fully visible width is kept.
-    private readonly DoomsekkarBarState _doomBar = new();
+    private DoomsekkarBarState _doomBar = new();
 
     private DetectionResult ProcessDoomsekkar(Mat crop, int offsetX, int offsetY, double height, bool debug)
     {
