@@ -453,3 +453,9 @@ Unmodified crops at `(406, 746, 1108, 202)` of a 1920x1009 window, frames 104, 1
 away from the marker, a slash along the marker, the three zones, the bar after a wrong zone, and (104) a snowflake over dark
 clothing that was read as a reel. No player names or chat. The announcement over the middle of the window is drawn from measured
 colors in `NoiseformTests`, because its only recorded frame shows a player name. One reel on one PC, not independent validation.
+
+`never-after`: unchanged reel captures at (406, 746), 1108 x 202, on a 1920 x 1009 viewport:
+frames 16, 24, 42, 46, 47, 50, 56 and 60 of `session_20261225_033740_933_0f48c0575ad84e8faef08b029683d950`,
+Nate's Blade with the Never After skin. Frame 16 is the scenery before the reel. The installed
+v1.0.36-preview.1 read no correct bar on any of them. They hold no chat or player names.
+One reel on one PC, not independent validation.
