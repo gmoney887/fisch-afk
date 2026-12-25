@@ -84,7 +84,7 @@ public class VisionProcessor
     private bool _ordinaryLayoutHint;
     private bool _duskwireHint;
     private bool _randomRodHint;
-    private bool _oppressorHint;
+    private bool _oppressorHint, _neverAfterHint;
     private int _oppressorWidth, _oppressorMissed;
     // While the ball hits, the reel can be unreadable for a moment. Its frets
     // look like fish and bars to the other readers, so keep them off it.
@@ -94,7 +94,7 @@ public class VisionProcessor
     private Size _pointedViewport;
     public Rect GetReelCaptureRegion(Rect ordinary,Size viewport)
     {
-        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=false;_pointedViewport=viewport;}
+        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_neverAfterHint=false;_pointedViewport=viewport;}
         var region=_pointedCaptureHint is Rect hint?(ordinary|hint)&new Rect(0,0,viewport.Width,viewport.Height):ordinary;
         return _duskwireHint ? new Rect(region.X,region.Y,region.Width,viewport.Height-region.Y) : region;
     }
@@ -271,7 +271,7 @@ public class VisionProcessor
     private MinigameTheme? _lockedTheme;
     private MinigameTheme? _candidateTheme;
     private int _themeMatches;
-    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
+    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_neverAfterHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
     private static void MaskBar(Mat hsv, Mat output, MinigameTheme theme)
     {
         switch (theme)
@@ -508,6 +508,47 @@ public class VisionProcessor
                         reading.AnnotatedFrame = crop.Clone();
                         Cv2.Rectangle(reading.AnnotatedFrame, reel.Body, Scalar.LimeGreen, 2);
                         Cv2.Rectangle(reading.AnnotatedFrame, reel.Marker, Scalar.Yellow, 2);
+                    }
+                }
+                reading.FamilyProbeLatencyMs = familyMs;
+                reading.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                return reading;
+            }
+        }
+        if (automaticFamily || theme is MinigameTheme.NeverAfter or MinigameTheme.Ruinous)
+        {
+            double height = scaleFactor * 1080;
+            var fill = NeverAfterReelDetector.MeasureFill(crop, absOffsetY, height);
+            var observed = fill.HasValue ? NeverAfterReelDetector.Find(crop, absOffsetY, height) : null;
+            // Only a bar and fish together start this reel. After that, its meter
+            // shows that it goes on while an effect hides one of them.
+            bool active = observed is { Marker: not null } || _neverAfterHint && fill.HasValue;
+            if (!active) _neverAfterHint = false;
+            if (active || theme == MinigameTheme.NeverAfter)
+            {
+                result?.Dispose();
+                var reading = new DetectionResult { DetectorPath = "NeverAfter", ResolvedTheme = MinigameTheme.NeverAfter };
+                if (active)
+                {
+                    _neverAfterHint = true;
+                    _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+                    _pointedCaptureHint = _pointedMeterHint = null;
+                    reading.ReelProgressFound = true;
+                    if (generateDebug) reading.AnnotatedFrame = crop.Clone();
+                    if (observed is { } reel)
+                    {
+                        reading.BarFound = true;
+                        reading.BarLeft = absOffsetX + reel.Body.Left;
+                        reading.BarRight = absOffsetX + reel.Body.Right;
+                        reading.BarWidth = reel.Body.Width;
+                        reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
+                        if (reading.AnnotatedFrame is { } frame) Cv2.Rectangle(frame, reel.Body, Scalar.LimeGreen, 2);
+                        if (reel.Marker is Rect fish)
+                        {
+                            reading.FishFound = true;
+                            reading.FishX = absOffsetX + fish.X + fish.Width / 2;
+                            if (reading.AnnotatedFrame is { } shown) Cv2.Rectangle(shown, fish, Scalar.Yellow, 2);
+                        }
                     }
                 }
                 reading.FamilyProbeLatencyMs = familyMs;
@@ -1553,6 +1594,7 @@ public class VisionProcessor
     {
         if(crop.Empty() || viewportHeight<200) return null;
         if(theme==MinigameTheme.Oppressor) return OppressorReelDetector.MeasureFill(crop, offsetY, viewportHeight);
+        if(theme==MinigameTheme.NeverAfter) return NeverAfterReelDetector.MeasureFill(crop, offsetY, viewportHeight);
         if(theme==MinigameTheme.HalibutHarpoon)return HalibutReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme is MinigameTheme.Duskwire or MinigameTheme.RandomRod)
             return MeasureBlackReelFill(crop, offsetY, viewportHeight, theme == MinigameTheme.RandomRod ? 8 : 50);

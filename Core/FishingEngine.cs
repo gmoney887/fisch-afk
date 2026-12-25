@@ -621,11 +621,12 @@ public class FishingEngine : IDisposable
 
     internal void ConfigureReelDynamics(MinigameTheme observedTheme, int trackWidth, int windowWidth, int windowHeight)
     {
-        if (observedTheme == MinigameTheme.Ruinous) _detectedRodProfile = "Ruinous Oath";
+        // Nate's Blade in its ordinary look also resolves as Ruinous.
+        if (observedTheme is MinigameTheme.Ruinous or MinigameTheme.NeverAfter) _detectedRodProfile = "Ruinous Oath";
         if (observedTheme == MinigameTheme.Doomsekkar) _detectedRodProfile = "Doomsekkar";
         string profile = Config.RodProfile != "Standard" ? Config.RodProfile : ReelTheme switch
         {
-            MinigameTheme.Ruinous => "Ruinous Oath",
+            MinigameTheme.Ruinous or MinigameTheme.NeverAfter => "Ruinous Oath",
             MinigameTheme.Doomsekkar => "Doomsekkar",
             _ => _detectedRodProfile ?? "Standard"
         };
