@@ -1,6 +1,6 @@
 # Fisch AFK Pro v1.0.36
 
-This release adds support for two rods, times casts to the top of the power meter, and reads the reel in windows of more shapes. Shake clicks and crate opening are also much faster.
+This release adds support for four rods, times casts to the top of the power meter, and reads the reel in windows of more shapes. Shake clicks and crate opening are also much faster.
 
 ## Included improvements
 
@@ -10,6 +10,7 @@ This release adds support for two rods, times casts to the top of the power mete
 - Oppressor: the guitar-neck reel is recognized automatically, and the spiked ball is parried with a right click. Right click must be the special action button in Fisch's settings.
 - Halibut Harpoon, rod: recognized automatically. While the blue **!** is up, the bar is held over both the mark and the fish.
 - Halibut Harpoon, gun: Harpoon Assist also clicks its blue **PULL!** circles.
+- Fabulous Rod and Lemonade Serenade: both reels are recognized automatically. This was checked on recordings only, not in live play.
 - Doomsekkar: the bar is measured instead of assumed, so it is followed correctly with a high Control stat, behind pumpkin bombs and while dimmed.
 - Open crates: a stack takes about 4 to 5 seconds instead of about 20. Lost clicks are repeated, and a crate that won't open is skipped and reported. A summary at the end lists the crates opened and the items obtained.
 - Catch counting: catches over bright or busy scenery are no longer counted as Unknown because the text couldn't be read.
