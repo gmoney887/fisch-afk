@@ -10,6 +10,11 @@ public interface ICrateVision
     bool Selected(Mat frame, Point item);
     bool Empty(Mat frame);
     bool QuantityPresent(Mat frame);
+    /// <summary>Center of the occupied inventory cell after <paramref name="skip"/> others, in reading order.</summary>
+    Point? Crate(Mat frame, int skip);
+    /// <summary>Lettering of the visible inventory rows, for telling whether opening a crate changed them.</summary>
+    Mat? Contents(Mat frame);
+    bool ContentsChanged(Mat before, Mat after);
 }
 
 /// <summary>Text and panel geometry from the September 18 manual crate demonstration.</summary>
@@ -250,9 +255,65 @@ public sealed class CrateVision(string directory, bool useBundledTemplates = fal
         var header = Find(frame, "bag");
         if (header == null || Find(frame, "search") == null) return false;
         using var grid = new Mat(frame, Region(frame, -.220, header.Value.Y / (double)frame.Height + 75 / 1369.0, .222, Math.Min(.937, header.Value.Y / (double)frame.Height + 307 / 1369.0)));
-        using var gray = new Mat(); Cv2.CvtColor(grid, gray, ColorConversionCodes.BGR2GRAY);
-        Cv2.MinMaxLoc(gray, out _, out double maximum);
-        return maximum < 35;
+        // Bright scenery shows faintly through the translucent panel. Lettering is far brighter.
+        using var ink = Lettering(grid);
+        return Cv2.CountNonZero(ink) < 10;
+    }
+
+    // Inventory cells hang below the "Appraise Fish" button. Both observed layouts
+    // (97 and 108 reference pixels to the first row) keep these centers well inside a cell.
+    private const int Columns = 9, FullRows = 3;
+    private const double CellPitch = 69 / 1369.0, FirstColumn = -276 / 1369.0, FirstRow = 102 / 1369.0;
+
+    private static Mat Lettering(Mat region)
+    {
+        using var hsv = new Mat();
+        Cv2.CvtColor(region, hsv, ColorConversionCodes.BGR2HSV);
+        var ink = new Mat();
+        Cv2.InRange(hsv, new Scalar(0, 0, 140), new Scalar(180, 255, 255), ink);
+        return ink;
+    }
+
+    public Point? Crate(Mat frame, int skip)
+    {
+        // With the exact filter confirmed, every occupied cell is a crate. Picking by
+        // cell does not depend on reading labels, whose colors, wrapping and overlaps
+        // vary by mutation. Partly scrolled rows are left out: they have no full outline.
+        var header = Find(frame, "bag");
+        if (header == null || Find(frame, "search") == null) return null;
+        double top = header.Value.Y / (double)frame.Height;
+        for (int cell = 0; cell < Columns * FullRows; cell++)
+        {
+            double x = FirstColumn + cell % Columns * CellPitch, y = top + FirstRow + cell / Columns * CellPitch;
+            using var inside = new Mat(frame, Region(frame, x - CellPitch * .36, y - CellPitch * .36, x + CellPitch * .36, y + CellPitch * .36));
+            using var ink = Lettering(inside);
+            if (Cv2.CountNonZero(ink) < inside.Width * inside.Height * .02) continue;
+            if (skip-- <= 0) return new Point((int)Math.Round(frame.Width / 2.0 + x * frame.Height), (int)Math.Round(y * frame.Height));
+        }
+        return null;
+    }
+
+    public Mat? Contents(Mat frame)
+    {
+        var header = Find(frame, "bag");
+        if (header == null) return null;
+        double top = header.Value.Y / (double)frame.Height + FirstRow - CellPitch / 2;
+        using var grid = new Mat(frame, Region(frame, FirstColumn - CellPitch / 2, top,
+            FirstColumn + (Columns - .5) * CellPitch, top + FullRows * CellPitch));
+        return Lettering(grid);
+    }
+
+    public bool ContentsChanged(Mat before, Mat after)
+    {
+        if (before.Size() != after.Size()) return true;
+        using var difference = new Mat();
+        Cv2.BitwiseXor(before, after, difference);
+        // A tile is about one stack-count digit, so x94 becoming x93 still counts.
+        double tile = 12 / 69.0 * before.Height / FullRows;
+        using var tiles = new Mat();
+        Cv2.Resize(difference, tiles, new Size(Math.Max(1, (int)(before.Width / tile)), Math.Max(1, (int)(before.Height / tile))), 0, 0, InterpolationFlags.Area);
+        Cv2.MinMaxLoc(tiles, out _, out double most);
+        return most > 255 * .12;
     }
 
     public bool QuantityPresent(Mat frame)
@@ -296,13 +357,26 @@ public sealed class CrateVision(string directory, bool useBundledTemplates = fal
 public static class CrateWorkflow
 {
     public const string StackQuantityRequest = "999999";
+    /// <summary>Consecutive failed tries, or openings that changed nothing, before giving up.</summary>
+    private const int MaximumFailures = 3;
+    private const int PollMs = 30;
+    private const string SearchUnconfirmed = "The crate search text was not confirmed.";
+
+    /// <summary>
+    /// Opens up to <paramref name="limit"/> stacks. Every step waits for what it should see and no longer.
+    /// A stack counts as opened when its verified Yes closed the dialog. The next look at the inventory
+    /// then confirms that its contents changed, which costs nothing extra because the bag has to be reopened
+    /// anyway. The reward notification is not consulted: looking for one that is not there takes a second or
+    /// more, and its text is easily lost against the scenery behind it.
+    /// </summary>
     public static WorkflowResult Run(ICrateVision vision, Func<Mat?> capture, Action<int> delay,
-        Action<Point> click, Action<char> key, Action<string> replaceText, CancellationToken cancellation,
-        Action<string>? progress = null, IClock? clock = null)
+        Action<Point> click, Action<char> key, Action<string, bool> replaceText, CancellationToken cancellation,
+        Action<string>? progress = null, IClock? clock = null, int limit = 1, ICrateObserver? observer = null)
     {
         cancellation.ThrowIfCancellationRequested();
         var missing = vision.MissingTemplates();
         if (missing.Length > 0) return new(ActionOutcome.Unknown, "Crate automation templates missing: " + string.Join(", ", missing));
+        clock ??= new MonotonicClock();
         Mat Frame()
         {
             cancellation.ThrowIfCancellationRequested();
@@ -310,134 +384,182 @@ public static class CrateWorkflow
             if (frame == null || frame.Empty()) { frame?.Dispose(); throw new GameplayInterruptedException("Invalid crate capture."); }
             return frame;
         }
-        bool Await(Func<Mat, bool> predicate, int timeout = 4000)
+        bool See(Func<Mat, bool> predicate) { using var frame = Frame(); return predicate(frame); }
+        bool Await(Func<Mat, bool> predicate, int timeout, int holdMs = 0)
         {
-            long started = clock?.Timestamp ?? System.Diagnostics.Stopwatch.GetTimestamp();
-            double Elapsed() => clock?.ElapsedMilliseconds(started) ?? System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            int stable = 0;
-            while (Elapsed() <= timeout)
+            long started = clock.Timestamp;
+            long? since = null;
+            while (clock.ElapsedMilliseconds(started) <= timeout)
             {
-                using var frame = Frame();
-                stable = predicate(frame) ? stable + 1 : 0;
-                if (Elapsed() > timeout) return false;
-                if (stable >= 2) return true;
-                delay(Math.Min(100, Math.Max(1, (int)(timeout - Elapsed()))));
+                bool seen = See(predicate);
+                if (clock.ElapsedMilliseconds(started) > timeout) return false;
+                if (!seen) since = null;
+                else if (since == null) since = clock.Timestamp;
+                else if (clock.ElapsedMilliseconds(since.Value) >= holdMs) return true;
+                delay(PollMs);
             }
             return false;
         }
-        WorkflowResult Unknown(string reason) => new(ActionOutcome.Unknown, reason);
-        bool CloseBag()
+        bool Shows(Mat frame, string name) => vision.Find(frame, name) != null;
+        void Look() { if (observer != null) { using var frame = Frame(); observer.Reward(frame); } }
+        // Repeats an input that Roblox can drop, but only while its effect is still missing.
+        bool Until(Func<Mat, bool> predicate, Action act, int tries = 3, int timeout = 1500)
         {
-            using (var frame = Frame()) { if (vision.Find(frame, "bag") == null) return true; }
-            key('g');
-            return Await(f => vision.Find(f, "bag") == null);
+            for (int i = 0; i < tries; i++) { act(); if (Await(predicate, timeout)) return true; }
+            return false;
         }
-        bool Reward(Mat frame)
-        {
-            var opened = vision.Find(frame, "opened");
-            if (!opened.HasValue) return false;
-            var crate = vision.Find(frame, "reward-word");
-            return crate.HasValue && crate.Value.X > opened.Value.X &&
-                Math.Abs(crate.Value.Y - opened.Value.Y) < frame.Height * .012;
-        }
+        bool CloseBag() => See(f => !Shows(f, "bag")) || Until(f => !Shows(f, "bag"), () => key('g'), 2, 2000);
 
-        progress?.Invoke("Searching the inventory for crates...");
-        using (var frame = Frame())
+        // Returns null once the filtered inventory is open and has stopped moving.
+        string? OpenBag()
         {
-            if (vision.Find(frame, "dialog") != null) return Unknown("Close the existing crate dialog before starting.");
-            if (vision.Find(frame, "bag") == null) key('g');
-        }
-        Point? previousHeader = null;
-        if (!Await(f =>
-        {
-            var header = vision.Find(f, "bag");
-            bool settled = header.HasValue && previousHeader.HasValue &&
-                Math.Abs(header.Value.X - previousHeader.Value.X) <= 2 &&
-                Math.Abs(header.Value.Y - previousHeader.Value.Y) <= 2;
-            previousHeader = header;
-            return settled;
-        }))
-            return Unknown("Inventory did not open after G. No equipment tool was selected.");
-        bool filterReady;
-        using (var frame = Frame())
-        {
-            var header = vision.Find(frame, "bag");
-            if (header == null) return Unknown("Inventory disappeared before focusing search.");
-            var savedFilter = vision.Find(frame, "search");
-            filterReady = savedFilter != null;
-            if (!filterReady) click(new Point(frame.Width / 2 + (int)(frame.Height * .08), header.Value.Y + (int)(43 * frame.Height / 1369.0)));
-        }
-        if (!filterReady)
-        {
-            delay(250); // Let Roblox focus the field before replacing a saved filter.
-            replaceText("crate");
-        }
-        if (!Await(f => vision.Find(f, "bag") != null && vision.Find(f, "search") != null))
-            return Unknown("The crate search text was not confirmed.");
-        Point? item = null;
-        bool empty = false;
-        if (!Await(f => { item = vision.Find(f, "item"); empty = item == null && vision.Empty(f); return empty || item != null; }))
-            return Unknown("No recognizable crate or verified empty result grid was found.");
-        if (empty) return CloseBag() ? new(ActionOutcome.ConfirmedSuccess, "Empty inventory and inventory closure visually confirmed")
-            : Unknown("Empty inventory detected, but inventory closure was not confirmed.");
-        using (var frame = Frame())
-        {
-            item = vision.Find(frame, "item");
-            if (!item.HasValue) return Unknown("Crate disappeared before selection.");
-            if (!vision.Selected(frame, item.Value)) click(item.Value);
-        }
-        if (!Await(f => vision.Selected(f, item!.Value))) return Unknown("Crate selection was not confirmed.");
-        if (!CloseBag()) return Unknown("Inventory did not close.");
-        // Let earlier reward notifications clear before opening another crate.
-        progress?.Invoke("Waiting for the previous crate notification to clear...");
-        if (!Await(f => !Reward(f), 15000)) return Unknown("Previous crate notification did not clear.");
-        progress?.Invoke("Opening the selected crate stack...");
-        using (var frame = Frame()) click(new Point(frame.Width / 2, (int)(frame.Height * .65)));
-        if (!Await(f => vision.Find(f, "dialog") != null)) return Unknown("The selected crate did not open a confirmation dialog.");
-        using (var frame = Frame())
-        {
-            click(new Point(frame.Width / 2, (int)(frame.Height * .576)));
-            delay(250);
-            replaceText(StackQuantityRequest);
-            // Commit the field without confirming the purchase/open action.
-            click(new Point(frame.Width / 2, (int)(frame.Height * .40)));
-        }
-        if (!Await(f => vision.Find(f, "dialog") != null && vision.QuantityPresent(f)))
-            return Unknown("The crate quantity field is blank or unreadable after requesting the full stack.");
-        using (var frame = Frame())
-        {
-            var yes = vision.Find(frame, "yes");
-            if (yes == null || vision.Find(frame, "dialog") == null || !vision.QuantityPresent(frame) || Reward(frame))
-                return Unknown("Crate confirmation changed before opening.");
-            click(yes.Value);
-        }
-        bool Opened(Mat f) => vision.Find(f, "dialog") == null && Reward(f);
-        if (!Await(Opened, 8000))
-        {
-            // A missed toast is uncertainty, not evidence that the crate failed.
-            // Retry input only when the same actionable dialog is still visible.
+            Point? previous = null;
+            bool Settled(Mat frame)
+            {
+                var header = vision.Find(frame, "bag");
+                bool settled = header.HasValue && previous.HasValue &&
+                    Math.Abs(header.Value.X - previous.Value.X) <= 2 && Math.Abs(header.Value.Y - previous.Value.Y) <= 2;
+                previous = header;
+                return settled;
+            }
+            if (!Until(Settled, () => { if (See(f => !Shows(f, "bag"))) key('g'); }, 2, 2000))
+                return "Inventory did not open after G. No equipment tool was selected.";
+            if (Await(f => Shows(f, "search"), 300)) return null; // The game keeps the filter between openings.
+            Point field;
             using (var frame = Frame())
             {
-                if (vision.Find(frame, "dialog") != null)
-                {
-                    var yes = vision.Find(frame, "yes");
-                    if (yes == null || !vision.QuantityPresent(frame) || Reward(frame))
-                        return Unknown("Crate dialog changed during confirmation recovery.");
-                    progress?.Invoke("Confirmation dialog is still open; retrying its verified Yes button...");
-                    click(yes.Value);
-                }
-                else progress?.Invoke("Dialog closed; checking again for delayed reward evidence...");
+                var header = vision.Find(frame, "bag");
+                if (header == null) return "Inventory disappeared before focusing search.";
+                field = new Point(frame.Width / 2 + (int)(frame.Height * .08), header.Value.Y + (int)(43 * frame.Height / 1369.0));
             }
-            if (!Await(Opened, 8000))
+            click(field);
+            delay(250); // Field focus has no visible sign to wait for.
+            replaceText("crate", true);
+            return Await(f => Shows(f, "bag") && Shows(f, "search"), 3000) ? null : SearchUnconfirmed;
+        }
+
+        // Returns null once the verified Yes button has closed the dialog.
+        string? Confirm(bool thorough)
+        {
+            using (var frame = Frame()) click(new Point(frame.Width / 2, (int)(frame.Height * .576)));
+            delay(150); // Field focus has no visible sign to wait for.
+            replaceText(StackQuantityRequest, thorough);
+            // Commit the field without confirming the open action.
+            using (var frame = Frame()) click(new Point(frame.Width / 2, (int)(frame.Height * .40)));
+            Point? yes = null;
+            if (!Await(f => Shows(f, "dialog") && vision.QuantityPresent(f) && (yes = vision.Find(f, "yes")) != null, 2000))
+                return "The crate quantity field is blank or unreadable after requesting the full stack.";
+            return Until(f => !Shows(f, "dialog"), () =>
             {
+                // Never click where the button used to be.
                 using var frame = Frame();
-                bool closed = vision.Find(frame, "dialog") == null;
-                return new(ActionOutcome.Unknown,
-                    closed ? "Dialog closed but reward remains unconfirmed; inventory must be reacquired."
-                        : "Crate dialog remained open after two verified confirmation attempts.",
-                    RetryableWithoutRecovery: closed);
+                if (Shows(frame, "dialog") && vision.QuantityPresent(frame) && vision.Find(frame, "yes") is { } button)
+                {
+                    observer?.Confirming(frame);
+                    click(button);
+                }
+            }, 3, 2000) ? null : "Crate dialog remained open after three verified confirmation attempts.";
+        }
+
+        WorkflowResult GiveUp(string reason)
+        {
+            // Leave no dialog or inventory over the game. No mirrors Yes about the screen center.
+            using (var frame = Frame())
+                if (Shows(frame, "dialog") && vision.Find(frame, "yes") is { } yes) click(new Point(frame.Width - yes.X, yes.Y));
+            CloseBag();
+            return new(ActionOutcome.Unknown, reason);
+        }
+
+        if (See(f => Shows(f, "dialog"))) return new(ActionOutcome.Unknown, "Close the existing crate dialog before starting.");
+        int opened = 0, failures = 0, unchanged = 0, skip = 0;
+        bool verify = false; // The last stack's effect on the inventory has not been checked yet.
+        Mat? contents = null;
+        long stackStarted = clock.Timestamp;
+        try
+        {
+            while (true)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                string? problem = null;
+                if (See(f => Shows(f, "dialog"))) problem = Confirm(thorough: true); // Left open by the previous try.
+                else
+                {
+                    progress?.Invoke("Looking for crates in the inventory...");
+                    problem = OpenBag();
+                    // Do not keep typing into a field that cannot be read back.
+                    if (problem == SearchUnconfirmed) return GiveUp(problem);
+                    if (problem == null && verify)
+                    {
+                        // The server takes a moment to remove the opened stack.
+                        bool changed = Await(f =>
+                        {
+                            using var now = vision.Contents(f);
+                            return now != null && (contents == null || vision.ContentsChanged(contents, now));
+                        }, 1500);
+                        verify = false;
+                        if (changed) unchanged = 0;
+                        else
+                        {
+                            observer?.NotOpened();
+                            opened--; skip++;
+                            if (++unchanged >= MaximumFailures)
+                                return GiveUp($"The game accepted {MaximumFailures} openings in a row, but the inventory did not change. Opened {opened} before that.");
+                        }
+                    }
+                    if (problem == null && opened > 0) Look();
+                    if (problem == null && opened >= limit)
+                        return CloseBag() ? new(ActionOutcome.ConfirmedSuccess, $"Opened {opened} crate stack(s); inventory change confirmed", RewardClaimed: true)
+                            : new(ActionOutcome.Unknown, $"Opened {opened} crate stack(s), but the inventory did not close.");
+                    Point? target = null;
+                    if (problem == null)
+                    {
+                        Point? Choose(Mat f) => failures == 1 ? vision.Find(f, "item") ?? vision.Crate(f, skip)
+                            : vision.Crate(f, skip) ?? (skip == 0 ? vision.Find(f, "item") : null);
+                        if (!Await(f => (target = Choose(f)) != null, 1000))
+                        {
+                            // Results can appear late, so an empty grid has to stay empty.
+                            if (Await(vision.Empty, 2000, 600))
+                            {
+                                if (opened > 0) Look();
+                                return CloseBag() ? new(ActionOutcome.ConfirmedSuccess, $"Empty inventory and inventory closure visually confirmed; opened {opened} crate stack(s)", RewardClaimed: opened > 0)
+                                    : new(ActionOutcome.Unknown, "Empty inventory detected, but inventory closure was not confirmed.");
+                            }
+                            if (skip > 0) return GiveUp($"Opened {opened} crate stack(s). {skip} could not be opened.");
+                            problem = "No recognizable crate or verified empty result grid was found.";
+                        }
+                    }
+                    if (problem == null)
+                    {
+                        contents?.Dispose();
+                        using (var frame = Frame()) contents = vision.Contents(frame);
+                        // Clicking a selected cell would deselect it.
+                        if (!Until(f => vision.Selected(f, target!.Value), () => { if (See(f => !vision.Selected(f, target!.Value))) click(target!.Value); }, 2, 1000))
+                        { problem = "Crate selection was not confirmed."; skip++; }
+                    }
+                    if (problem == null && !CloseBag()) problem = "Inventory did not close.";
+                    if (problem == null)
+                    {
+                        progress?.Invoke("Opening the selected crate stack...");
+                        if (opened > 0) Look(); // Opening the dialog hides the last notification.
+                        if (!Until(f => Shows(f, "dialog"), () => { using var frame = Frame(); click(new Point(frame.Width / 2, (int)(frame.Height * .65))); }))
+                        { problem = "The selected crate did not open a confirmation dialog."; skip++; }
+                    }
+                    problem ??= Confirm(thorough: false);
+                }
+                if (problem != null)
+                {
+                    if (++failures >= MaximumFailures) return GiveUp(opened > 0 ? $"{problem} Opened {opened} crate stack(s) before that." : problem);
+                    progress?.Invoke($"{problem} Trying again ({failures}/{MaximumFailures - 1})...");
+                    continue;
+                }
+                failures = 0;
+                opened++;
+                observer?.Opened();
+                verify = true;
+                progress?.Invoke($"Opened crate stack {opened} in {clock.ElapsedMilliseconds(stackStarted) / 1000:F1}s");
+                stackStarted = clock.Timestamp;
             }
         }
-        return new(ActionOutcome.ConfirmedSuccess, "Crate batch opened; new reward notification confirmed", RewardClaimed: true);
+        finally { contents?.Dispose(); }
     }
 }

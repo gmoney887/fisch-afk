@@ -41,6 +41,7 @@ public partial class MainWindow : Window
 
             _engine = new FishingEngine(_settings);
             _engine.OnTelemetry += Engine_OnTelemetry;
+            _engine.OnCastTimerFallback += Engine_OnCastTimerFallback;
 
             _keyboardHook = new GlobalKeyboardHook();
             _keyboardHook.OnToggle += () => Dispatcher.BeginInvoke(ToggleMacro);
@@ -479,6 +480,12 @@ public partial class MainWindow : Window
         ApplyAfkDisplay();
         _settings.Save();
     }
+
+    private void Engine_OnCastTimerFallback() =>
+        Dispatcher.BeginInvoke(() => BorderCastTimerNotice.Visibility = Visibility.Visible);
+
+    private void BtnCloseCastTimerNotice_Click(object sender, RoutedEventArgs e) =>
+        BorderCastTimerNotice.Visibility = Visibility.Collapsed;
 
     private void Engine_OnTelemetry(TelemetryData t)
     {
@@ -1505,14 +1512,17 @@ public partial class MainWindow : Window
 
         }
 
-        if (!success && !ct.IsCancellationRequested)
-        {
-            string reason = _engine.PauseReason ?? _engine.LastCrateEvidence
+        bool stopped = ct.IsCancellationRequested;
+        string outcome = success ? "Finished opening crates."
+            : stopped ? "Stopped."
+            : _engine.PauseReason ?? _engine.LastCrateEvidence
                 ?? "Crate opening was not confirmed. Review the local recording for details.";
-            TxtAction.Text = reason;
-            if (!_closing)
-                MessageBox.Show(reason, "Auto Crate Opener", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+        if (!success && !stopped) TxtAction.Text = outcome;
+        if (_closing) return;
+        if (_engine.LastCrateSummary is { } summary)
+            new CrateSummaryDialog(outcome, summary) { Owner = this }.ShowDialog();
+        else if (!success && !stopped)
+            MessageBox.Show(outcome, "Auto Crate Opener", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
 
@@ -1657,6 +1667,7 @@ public partial class MainWindow : Window
         Win32.UnregisterHotKey(_hwnd, HOTKEY_ID_END);
         _crateCts?.Cancel();
         _engine.OnTelemetry -= Engine_OnTelemetry;
+        _engine.OnCastTimerFallback -= Engine_OnCastTimerFallback;
         // Keep the dispatcher pumping until coordinator callbacks and recorder writes finish.
         if (_diagnosticTask != null)
         {

@@ -87,6 +87,9 @@ public class FishingEngine : IDisposable
     public bool IsHarpoonAssist => IsRunning && _harpoonAssist;
 
     public event Action<TelemetryData>? OnTelemetry;
+    /// <summary>Raised once when casts are being released by the timer because the power meter can't be read.</summary>
+    public event Action? OnCastTimerFallback;
+    private readonly CastTimerNotice _castTimerNotice = new();
 
     private readonly IFrameSource _capture;
     private readonly IFrameSource _shakeCapture;
@@ -190,6 +193,8 @@ public class FishingEngine : IDisposable
     public string? LastAquariumEvidence { get; private set; }
     public ActionOutcome LastCrateOutcome { get; private set; }
     public string? LastCrateEvidence { get; private set; }
+    /// <summary>Crates and items of the last run, however it ended. Null when it opened nothing.</summary>
+    public string? LastCrateSummary { get; private set; }
 
     private void ValidateGameplay()
     {
@@ -616,11 +621,12 @@ public class FishingEngine : IDisposable
 
     internal void ConfigureReelDynamics(MinigameTheme observedTheme, int trackWidth, int windowWidth, int windowHeight)
     {
-        if (observedTheme == MinigameTheme.Ruinous) _detectedRodProfile = "Ruinous Oath";
+        // Nate's Blade in its ordinary look also resolves as Ruinous.
+        if (observedTheme is MinigameTheme.Ruinous or MinigameTheme.NeverAfter) _detectedRodProfile = "Ruinous Oath";
         if (observedTheme == MinigameTheme.Doomsekkar) _detectedRodProfile = "Doomsekkar";
         string profile = Config.RodProfile != "Standard" ? Config.RodProfile : ReelTheme switch
         {
-            MinigameTheme.Ruinous => "Ruinous Oath",
+            MinigameTheme.Ruinous or MinigameTheme.NeverAfter => "Ruinous Oath",
             MinigameTheme.Doomsekkar => "Doomsekkar",
             _ => _detectedRodProfile ?? "Standard"
         };
@@ -677,6 +683,17 @@ public class FishingEngine : IDisposable
         }
     }
 
+    // Right click works whatever the "Special Action Keybind" setting says: the
+    // 2026-12-24 session parried with it while that setting was on Shift. Shift can
+    // also toggle Roblox's shift lock.
+    private void PressSpecialAction(ParryMark mark, int barLeft, int barRight)
+    {
+        _input.mouse_event((int)Win32.MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
+        try { Delay(30); }
+        finally { _input.mouse_event((int)Win32.MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0); }
+        _recorder.RecordEvent("parry", new { mark.Left, mark.Right, BarLeft = barLeft, BarRight = barRight });
+    }
+
     // Feature 5: Personal Aquarium Auto-Claim Rewards (Hourly)
     private readonly AquariumSchedule _aquariumSchedule;
     private bool _isAquariumClaimPending = false;
@@ -704,7 +721,7 @@ public class FishingEngine : IDisposable
 
     private sealed class RewardReelDetectedException : Exception { }
 
-    private WorkflowResult RunRewardWorkflow(bool aquarium, Action<string>? progress = null, ICrateVision? sharedCrateVision = null)
+    private WorkflowResult RunRewardWorkflow(bool aquarium, Action<string>? progress = null, int crateLimit = 1, ICrateObserver? crateObserver = null)
     {
         ValidateGameplay();
         int w = _activeGeometry.Width, h = _activeGeometry.Height;
@@ -722,9 +739,10 @@ public class FishingEngine : IDisposable
             // Allow Roblox's GUI pointer handling to settle before the hardware click.
             _input.SendHardwareMouseMove(screen.X, screen.Y, window: _activeWindow);
             _input.SendRelativeMove(2, 1);
-            Delay(25);
+            // Crate steps verify each click and repeat a missed one, so they need less settling.
+            Delay(aquarium ? 25 : 15);
             _input.SendRelativeMove(-2, -1);
-            Delay(100);
+            Delay(aquarium ? 100 : 50);
             // A new bite can arrive during GUI settling, including immediately
             // after the previous catch. Never send a reward click into that reel.
             if (aquarium)
@@ -755,10 +773,26 @@ public class FishingEngine : IDisposable
                 CaptureWorkflow, Delay, Click, _operationCancellation,
                 message => { SessionLogger.Instance.Log("AQUARIUM", message); _recorder.RecordEvent("workflow-evidence", new { Workflow = "Aquarium", Evidence = message }); progress?.Invoke(message); });
         }
-        using var crateVision = sharedCrateVision == null ? new CrateVision(_workflowTemplateDirectory, _useBundledWorkflowTemplates) : null;
-        return CrateWorkflow.Run(sharedCrateVision ?? crateVision!, CaptureWorkflow, Delay, Click, _input.SendKeyPress,
-            text => { _input.SelectAllAndClear(); _input.SendKeyString(text); }, _operationCancellation,
-            message => { SessionLogger.Instance.Log("CRATE-STEP", message); progress?.Invoke(message); }, _clock);
+        using var crateVision = new CrateVision(_workflowTemplateDirectory, _useBundledWorkflowTemplates);
+        void Press(byte key)
+        {
+            _input.keybd_event(key, 0, 0, 0);
+            try { Delay(25); } finally { _input.keybd_event(key, 0, Win32.KEYEVENTF_KEYUP, 0); }
+            Delay(15);
+        }
+        void ReplaceText(string text, bool thorough)
+        {
+            if (thorough) { _input.SelectAllAndClear(); _input.SendKeyString(text); return; }
+            // Home, then Shift+End, selects a single-line field; typing replaces the selection.
+            Press(0x24);
+            _input.keybd_event(0x10, 0, 0, 0);
+            try { Delay(20); Press(0x23); } finally { _input.keybd_event(0x10, 0, Win32.KEYEVENTF_KEYUP, 0); }
+            Delay(20);
+            foreach (char key in text) Press((byte)char.ToUpperInvariant(key));
+        }
+        return CrateWorkflow.Run(crateVision, CaptureWorkflow, Delay, Click, _input.SendKeyPress, ReplaceText, _operationCancellation,
+            message => { SessionLogger.Instance.Log("CRATE-STEP", message); _recorder.RecordEvent("workflow-evidence", new { Workflow = "Crates", Evidence = message }); progress?.Invoke(message); },
+            _clock, crateLimit, crateObserver);
     }
 
     public string ExecuteAppraisals(string item, string mutation, int limit, Action<string> progress, CancellationToken ct)
@@ -852,7 +886,7 @@ public class FishingEngine : IDisposable
     {
         if (!_coordinator.IsOwner)
         {
-            LastCrateEvidence = null;
+            LastCrateEvidence = LastCrateSummary = null;
             LastCrateOutcome = ActionOutcome.Unknown;
             return RunQueued(() => ExecuteAutoOpenCrates(maxCrateTypes, onProgress, ct), false, ct, demonstration: true);
         }
@@ -861,46 +895,35 @@ public class FishingEngine : IDisposable
         {
             _recorder.RecordEvent("crate-workflow-start", new { Mode = "Manual crate workflow" });
         }
-        // The saved setting name is retained for compatibility; each pass requests the full selected stack.
+        // The saved setting name is retained for compatibility; each opening requests the full selected stack.
         int limit = maxCrateTypes > 0 ? Math.Min(maxCrateTypes, 999) : 999;
-        using var crateVision = new CrateVision(_workflowTemplateDirectory, _useBundledWorkflowTemplates);
-        int uncertainAttempts = 0;
-        for (int i = 0; i < limit; i++)
+        LastCrateSummary = null;
+        var reader = new Lazy<AppraisalTextReader>();
+        using var tally = new CrateTally((image, scale) => reader.Value.Read(image, scale, CancellationToken.None));
+        WorkflowResult result;
+        try { result = RunRewardWorkflow(false, onProgress, limit, tally); }
+        finally
         {
-            ct.ThrowIfCancellationRequested();
-            var result = RunRewardWorkflow(false, onProgress, crateVision);
-            LastCrateEvidence = result.Evidence;
-            SessionLogger.Instance.Log("CRATES", result.Evidence);
-            onProgress?.Invoke(result.Evidence);
-            if (result.Outcome != ActionOutcome.ConfirmedSuccess)
+            // Also after Stop or an interruption: the crates opened until then still count.
+            LastCrateSummary = tally.Summary();
+            if (LastCrateSummary != null)
             {
-                LastCrateOutcome = result.Outcome;
-                _recorder.RecordEvent("crate-outcome", result);
-                if (result.RetryableWithoutRecovery && ++uncertainAttempts < 3)
-                {
-                    onProgress?.Invoke("Reward uncertain; reacquiring the filtered inventory before another attempt...");
-                    // Re-run selection from fresh inventory evidence. Never replay
-                    // the old confirmation coordinates after its dialog closed.
-                    i--;
-                    continue;
-                }
-                return false;
-            }
-            uncertainAttempts = 0;
-            LastCrateOutcome = result.Outcome;
-            _recorder.RecordEvent("crate-outcome", result);
-            if (result.Evidence.StartsWith("Empty inventory", StringComparison.Ordinal))
-            {
-                EnsureRodEquipped(_activeWindow, _activeGeometry.Width, _activeGeometry.Height);
-                return true;
+                SessionLogger.Instance.Log("CRATES", LastCrateSummary);
+                _recorder.RecordEvent("crate-summary", new { Summary = LastCrateSummary });
             }
         }
+        LastCrateOutcome = result.Outcome;
+        LastCrateEvidence = result.Evidence;
+        SessionLogger.Instance.Log("CRATES", result.Evidence);
+        _recorder.RecordEvent("crate-outcome", result);
+        onProgress?.Invoke(result.Evidence);
+        if (result.Outcome != ActionOutcome.ConfirmedSuccess) return false;
         EnsureRodEquipped(_activeWindow, _activeGeometry.Width, _activeGeometry.Height);
-        if (maxCrateTypes == 0 || maxCrateTypes > limit)
+        if (maxCrateTypes == 0 && !result.Evidence.StartsWith("Empty inventory", StringComparison.Ordinal))
         {
             LastCrateOutcome = ActionOutcome.Unknown;
             LastCrateEvidence = "Per-command limit reached; empty inventory not confirmed";
-            _recorder.RecordEvent("crate-outcome", new { Outcome = "Unknown", Evidence = "Per-command limit reached; empty inventory not confirmed" });
+            _recorder.RecordEvent("crate-outcome", new { Outcome = "Unknown", Evidence = LastCrateEvidence });
             return false;
         }
         return true;
@@ -958,7 +981,10 @@ public class FishingEngine : IDisposable
     private readonly ReelLaserAvoidance _laserAvoidance = new();
     private readonly ReelHazardAvoidance _hazardAvoidance = new();
     private double _nextHazardScanMs;
+    private readonly OppressorParry _parry = new();
     private readonly ReelMarkFollower _markFollower = new();
+    private readonly NoiseformZones _noiseformZones = new();
+    private double _nextWarningScanMs;
     private readonly Lazy<AutomationCoordinator> _frameWorker = new(() => new AutomationCoordinator());
     private readonly Lazy<FrameWorkWaiter> _frameWaiter = new(() => new FrameWorkWaiter());
     private double _centeringUntil, _nextCenteringPulse;
@@ -1706,66 +1732,8 @@ public class FishingEngine : IDisposable
         SetMouseDown(true);
         long startTicks = _clock.Timestamp;
         int calibratedMs = -1;
-        int maxHoldDuration = Math.Max(1150, Config.CastHoldMs + 250);
-
-        // Center-anchored height-scaled ROI for ultra-fast BitBlt capture (~1-2ms instead of ~50ms full-window)
-        // Works identically on 16:9, 16:10, 21:9 Ultrawide, and 32:9 Super Ultrawide
-        int roiHalfW = (int)Math.Round(winH * 0.28);
-        int roiX = Math.Max(0, (winW / 2) - roiHalfW);
-        int roiW = Math.Min(winW - roiX, roiHalfW * 2);
-        int roiY = (int)Math.Round(winH * 0.25);
-        int roiH = (int)Math.Round(winH * 0.50);
-
-        double lastFill = -1.0;
-        double lastFillElapsed = 0.0;
-        double fillRate = 0.135;
-        double leadMs = Config.CastPredictiveLeadMs > 0 ? Config.CastPredictiveLeadMs : 25.0;
-
-        while (GetElapsedMs(startTicks) < maxHoldDuration && !_operationCancellation.IsCancellationRequested)
-        {
-            double elapsed = GetElapsedMs(startTicks);
-            var frame = _shakeCapture.CaptureClientRegion(robloxHwnd, roiX, roiY, roiW, roiH);
-            if (frame != null && !frame.Empty())
-            {
-                var castRes = _vision.DetectCastBarROI(frame, winH, roiX, roiY, Config.SelectedTheme, Config.PreviewEnabled);
-                if (recordReplication)
-                {
-                    _recorder.RecordEvent("cast-observation", new { Stage = "HOLD", ElapsedMs = elapsed, castRes.Found, castRes.FillPercent });
-                }
-
-                if (castRes.Found)
-                {
-                    double currentFill = castRes.FillPercent;
-                    double predictedFill = AdvanceCastFillEstimate(currentFill, elapsed, leadMs, ref lastFill, ref lastFillElapsed, ref fillRate, out bool hitTarget);
-
-                    if (Config.PreviewEnabled && castRes.AnnotatedFrame != null)
-                    {
-                        var telem = new TelemetryData
-                        {
-                            State = MacroState.Casting,
-                            Action = $"🎯 Auto-Tuning: {currentFill:F0}% (Pred: {predictedFill:F0}%)",
-                            AnnotatedFrame = castRes.AnnotatedFrame
-                        };
-                        PopulateTelemetryStats(telem);
-                        OnTelemetry?.Invoke(telem);
-                    }
-
-                    bool capReached = castRes.WhiteTop > 0 && castRes.WhiteTop <= castRes.GreenY + 4;
-
-                    if (elapsed >= 300 && (hitTarget || capReached))
-                    {
-                        calibratedMs = (int)Math.Round(elapsed);
-                        frame.Dispose();
-                        break;
-                    }
-                }
-                frame.Dispose();
-            }
-
-            Delay(2);
-        }
-
-        SetMouseDown(false);
+        var hold = HoldCastToTop(robloxHwnd, winW, winH, startTicks, recordReplication);
+        if (hold.Predicted) calibratedMs = (int)Math.Round(hold.ReleasedAt);
         long releaseMs = (long)GetElapsedMs(startTicks);
         if (calibratedMs > 0)
         {
@@ -1795,28 +1763,126 @@ public class FishingEngine : IDisposable
         return calibratedMs;
     }
 
-    private static double AdvanceCastFillEstimate(double currentFill, double elapsed, double leadMs,
-        ref double lastFill, ref double lastFillElapsed, ref double fillRate, out bool hitTarget)
+    /// <param name="MeterSeen">The meter was read at least once.</param>
+    /// <param name="Predicted">The release was timed from the measured climb, not from a fallback.</param>
+    /// <param name="ReleasedAt">Milliseconds since the press.</param>
+    /// <param name="UsedTimer">Nothing on screen said when to release.</param>
+    private readonly record struct CastHold(bool MeterSeen, bool Predicted, double ReleasedAt, bool UsedTimer);
+
+    /// <summary>
+    /// Finishes a cast whose mouse button is already down: follows the power meter, releases so that it stops
+    /// at the top, then reads where it stopped to correct the timing of the next cast.
+    /// </summary>
+    private CastHold HoldCastToTop(IntPtr window, int winW, int winH, long startTicks, bool recordObservations = false)
     {
-        if (lastFill >= 0.0 && currentFill > lastFill && (elapsed - lastFillElapsed) >= 12.0)
+        // Height-scaled region around the character: a small capture is much faster than the whole window.
+        int roiHalfW = (int)Math.Round(winH * 0.28);
+        int roiX = Math.Max(0, (winW / 2) - roiHalfW);
+        int roiW = Math.Min(winW - roiX, roiHalfW * 2);
+        int roiY = (int)Math.Round(winH * 0.25);
+        int roiH = (int)Math.Round(winH * 0.50);
+
+        var meter = new CastMeterReader();
+        var predictor = new CastReleasePredictor();
+        double trimMs = Config.CastPredictiveLeadMs - 25; // The setting's default means "no adjustment".
+        double leadMs = Config.LearnedCastLeadMs + trimMs;
+        int blindReleaseMs = GetJitteredMs(Config.CastHoldMs, 8);
+        double frameMs = 20, lastFill = 0;
+        int meterHeight = 0;
+        bool seen = false, predicted = false, usedTimer = false;
+
+        double? Read(string stage, out double at)
         {
-            double instantRate = (currentFill - lastFill) / (elapsed - lastFillElapsed);
-            if (instantRate >= 0.04 && instantRate <= 0.35)
+            using var frame = _shakeCapture.CaptureClientRegion(window, roiX, roiY, roiW, roiH);
+            at = GetElapsedMs(startTicks);
+            if (frame == null || frame.Empty()) return null;
+            var result = _vision.DetectCastBarROI(frame, winH, roiX, roiY, Config.SelectedTheme, Config.PreviewEnabled, meter);
+            if (recordObservations)
+                _recorder.RecordEvent("cast-observation", new { Stage = stage, ElapsedMs = at, result.Found, result.FillPercent });
+            if (result.AnnotatedFrame != null)
             {
-                fillRate = fillRate * 0.35 + instantRate * 0.65;
+                var telem = new TelemetryData { State = MacroState.Casting, Action = $"⚡ CAST: {result.FillPercent:F0}%", AnnotatedFrame = result.AnnotatedFrame };
+                PopulateTelemetryStats(telem);
+                OnTelemetry?.Invoke(telem);
             }
-            lastFill = currentFill;
-            lastFillElapsed = elapsed;
-        }
-        else if (lastFill < 0.0 && currentFill > 0.0)
-        {
-            lastFill = currentFill;
-            lastFillElapsed = elapsed;
+            if (!result.Found) return null;
+            if (stage == "HOLD") meterHeight = result.BarBounds.Height;
+            return result.FillPercent;
         }
 
-        double predictedFill = currentFill + (fillRate * leadMs);
-        hitTarget = predictedFill >= 97.5 || currentFill >= 95.5;
-        return predictedFill;
+        while (!_operationCancellation.IsCancellationRequested)
+        {
+            double now = GetElapsedMs(startTicks);
+            if (predictor.AimAt is double aimAt && now >= 200)
+            {
+                double releaseAt = aimAt - leadMs;
+                // Stop looking once another frame would arrive too late, and wait out the remainder exactly.
+                // Well past it means the meter is already running down, so wait for the next climb.
+                if (releaseAt - now <= frameMs + 4 && now - releaseAt <= 35)
+                {
+                    while ((now = GetElapsedMs(startTicks)) < releaseAt - 0.5) Delay(1);
+                    predicted = true;
+                    break;
+                }
+            }
+            // Never seen: use the usual hold time. Seen but not timed: allow for one more climb.
+            if (now >= (seen ? Math.Max(Config.CastHoldMs + 220, 2600) : blindReleaseMs)) { usedTimer = true; break; }
+
+            // The meter only appears about 100 ms after the press.
+            if (now >= 100 && Read("HOLD", out double at) is double fill)
+            {
+                seen = true;
+                lastFill = fill;
+                predictor.Observe(at, fill);
+                frameMs = frameMs * 0.7 + (GetElapsedMs(startTicks) - now + 2) * 0.3;
+                // First readable only near the top: too late to time the climb, but still good.
+                if (at >= 300 && fill >= 95 && predictor.AimAt == null) break;
+            }
+            Delay(2);
+        }
+        SetMouseDown(false);
+        double releasedAt = GetElapsedMs(startTicks);
+
+        // The meter freezes for a moment before its result animation. That is the true cast power.
+        double? stoppedAt = null;
+        bool pastTop = false;
+        if (seen)
+        {
+            double highest = lastFill, previousAt = 0;
+            while (GetElapsedMs(startTicks) < releasedAt + 95 && !_operationCancellation.IsCancellationRequested)
+            {
+                double? reading = Read("RELEASED", out double at);
+                // The result animation tints and enlarges the meter, which ends the readable moment.
+                if (reading == null && stoppedAt != null) break;
+                if (reading is double fill)
+                {
+                    highest = Math.Max(highest, fill);
+                    if (at - releasedAt >= 30)
+                    {
+                        bool settled = stoppedAt is double before && Math.Abs(before - fill) < 0.6 && at - previousAt >= 8;
+                        stoppedAt = fill;
+                        previousAt = at;
+                        pastTop = highest - fill > 2.5;
+                        if (settled && at - releasedAt >= 60) break;
+                    }
+                }
+                Delay(2);
+            }
+        }
+        double usedLead = Config.LearnedCastLeadMs;
+        if (predicted && stoppedAt is double power && Config.EnableAutoTuneCastDelay)
+        {
+            Config.LearnedCastLeadMs = Math.Round(CastReleasePredictor.LearnLead(usedLead, trimMs, predictor.Rate, power, pastTop), 1);
+            // Only a timed release says how long a full cast takes; it is the fallback when the meter is hidden.
+            if (releasedAt is >= 350 and <= 1500) Config.CastHoldMs = (int)Math.Round(Config.CastHoldMs * 0.75 + releasedAt * 0.25);
+            Config.Save();
+        }
+        _recorder.RecordEvent("cast-release", new { MeterSeen = seen, Predicted = predicted, ReleasedMs = Math.Round(releasedAt, 1),
+            StoppedAtPercent = stoppedAt, PastTop = pastTop, RatePercentPerMs = Math.Round(predictor.Rate, 4), LeadMs = usedLead + trimMs, MeterHeight = meterHeight });
+        SessionLogger.Instance.Log("CAST", !seen ? $"Cast meter never seen; released after {releasedAt:F0}ms."
+            : $"Released after {releasedAt:F0}ms ({(predicted ? "timed" : "not timed")}, {predictor.Rate * 100:F1}%/100ms, lead {usedLead + trimMs:F0}ms). " +
+              $"Meter stopped at {(stoppedAt is double stop ? $"{stop:F1}%" : "unknown")}{(pastTop ? " on the way down" : "")} ({meterHeight}px tall).");
+        return new CastHold(seen, predicted, releasedAt, usedTimer);
     }
 
     private void PulseCentering()
@@ -1969,7 +2035,10 @@ public class FishingEngine : IDisposable
         _observedBarVelocity = _lastObservedBarMs = 0;
         _laserAvoidance.Reset();
         _hazardAvoidance.Reset();
+        _parry.Reset();
         _markFollower.Reset();
+        _noiseformZones.Reset();
+        _nextWarningScanMs = 0;
         _nextHazardScanMs = 0;
         _starburstUntilMs = 0;
         _starburstActive = false;
@@ -2064,6 +2133,25 @@ public class FishingEngine : IDisposable
         }
     }
 
+    /// <summary>A place on the round Shake button that this app's own window leaves open: its middle if possible.</summary>
+    private Point? FindUncoveredShakePoint(IntPtr window, int centerX, int centerY, int width, int height)
+    {
+        uint own = (uint)Environment.ProcessId;
+        double radius = height * 0.048 * 0.7; // The button is about 66 px in radius in a 1369 px high window.
+        for (int i = 0; i <= 8; i++)
+        {
+            double angle = (i - 1) * Math.PI / 4;
+            var point = i == 0 ? new Point(centerX, centerY)
+                : new Point((int)Math.Round(centerX + radius * Math.Cos(angle)), (int)Math.Round(centerY + radius * Math.Sin(angle)));
+            if (point.X < 0 || point.Y < 0 || point.X >= width || point.Y >= height) continue;
+            var screen = new Win32.POINT { X = point.X, Y = point.Y };
+            if (!_desktop.ClientToScreen(window, ref screen)) return null;
+            _desktop.GetWindowThreadProcessId(_desktop.WindowFromPoint(screen), out uint pid);
+            if (pid != own) return point;
+        }
+        return null;
+    }
+
     private bool CheckFishingView()
     {
         // Scene-only recovery must not preempt the bounded catch-verification
@@ -2089,6 +2177,15 @@ public class FishingEngine : IDisposable
             // Separate detector state prevents the safety check from altering the reel controller.
             using var evidence = _viewReelVision.ProcessReelContext(frame,ReelTheme);
             liveReel = evidence.HasLiveReel;
+            if (!liveReel && CurrentState == MacroState.Luring && Config.ShakeMode == "Visual")
+            {
+                var button = _viewReelVision.DetectShakeIcon(frame, 0, 0, frame.Height / 1080.0, false, incremental: true);
+                if (button.Found)
+                {
+                    _viewSafety.ConfirmShakeButton();
+                    return false;
+                }
+            }
             if (!_viewSafety.IsSuspected)
                 _recorder.RecordEvent("position-suspected", new { State = CurrentState.ToString(),
                     Evidence = "Scene differs from the learned view; checking fishing evidence", LiveReel = liveReel, Outcome = "Unknown" });
@@ -2101,7 +2198,7 @@ public class FishingEngine : IDisposable
                 WaitForFishingRetry("Returned to the saved fishing spot; verifying gameplay before the next cast", 1000, newRecoveryCycle: true);
                 return true;
             }
-            WaitForFishingRetry("Fishing view changed; cooling down before another verified fishing attempt", 60000, newRecoveryCycle: true);
+            WaitForFishingRetry("Fishing view changed; cooling down before another verified fishing attempt", _viewSafety.NextCooldownMs(), newRecoveryCycle: true);
             return true;
         }
         return HoldNewInputs();
@@ -2300,101 +2397,13 @@ public class FishingEngine : IDisposable
                 if (Config.EnableDynamicCastRelease)
                 {
                     if (!TryBeginCast()) continue;
-                    long castStartTicks = _clock.Timestamp;
-                    bool dynamicReleased = false;
-                    int maxTimeoutMs = Math.Max(1200, Config.CastHoldMs + 250);
-
-                    // Precompute ROI coordinates for ultra-fast BitBlt capture (~1-2ms instead of ~50ms full-window)
-                    // Center-anchored height-scaled around player avatar (works on 16:9, 16:10, 21:9, and 32:9 Super Ultrawide)
-                    int roiHalfW = (int)Math.Round(winH * 0.28);
-                    int roiX = Math.Max(0, (winW / 2) - roiHalfW);
-                    int roiW = Math.Min(winW - roiX, roiHalfW * 2);
-                    int roiY = (int)Math.Round(winH * 0.25);
-                    int roiH = (int)Math.Round(winH * 0.50);
-                    double lastFill = -1.0;
-                    double lastFillElapsed = 0.0;
-                    double fillRate = 0.135; // Baseline velocity ~0.135% per ms (~740ms 0->100%)
-                    double leadMs = Config.CastPredictiveLeadMs > 0 ? Config.CastPredictiveLeadMs : 25.0;
-
-                    while (GetElapsedMs(castStartTicks) < maxTimeoutMs && !ct.IsCancellationRequested)
+                    var hold = HoldCastToTop(robloxHwnd, winW, winH, _clock.Timestamp);
+                    barEverFound = hold.MeterSeen;
+                    if (_castTimerNotice.Observe(hold.UsedTimer))
                     {
-                        double elapsed = GetElapsedMs(castStartTicks);
-
-                        // After initial ~100ms for bar animation to commence, scan at high speed
-                        if (elapsed >= 100)
-                        {
-                            using var castRoiFrame = _shakeCapture.CaptureClientRegion(robloxHwnd, roiX, roiY, roiW, roiH);
-                            if (castRoiFrame != null && !castRoiFrame.Empty())
-                            {
-                                var castResult = _vision.DetectCastBarROI(castRoiFrame, winH, roiX, roiY, Config.SelectedTheme, Config.PreviewEnabled);
-                                if (castResult.Found && castResult.FillPercent > 0.0)
-                                {
-                                    barEverFound = true;
-                                    double currentFill = castResult.FillPercent;
-
-                                    double predictedFill = AdvanceCastFillEstimate(currentFill, elapsed, leadMs, ref lastFill, ref lastFillElapsed, ref fillRate, out bool hitTarget);
-
-                                    if (Config.PreviewEnabled && castResult.AnnotatedFrame != null)
-                                    {
-                                        var castTelem = new TelemetryData
-                                        {
-                                            State = MacroState.Casting,
-                                            Action = $"⚡ CAST: {currentFill:F0}% (Pred: {predictedFill:F0}%)",
-                                            AnnotatedFrame = castResult.AnnotatedFrame
-                                        };
-                                        PopulateTelemetryStats(castTelem);
-                                        OnTelemetry?.Invoke(castTelem);
-                                    }
-
-                                    // Peak release trigger:
-                                    // Target is 97%–99% sweet spot.
-                                    // With ~25ms lead, predictedFill >= 97.5 dispatches mouse release when current fill is ~94-95%,
-                                    // arriving precisely within the 97-99% window when processed by Roblox.
-                                    // Safety fallback: if current fill already reached 95.5% or cap edge, release immediately.
-                                    bool capReached = castResult.WhiteTop > 0 && castResult.WhiteTop <= castResult.GreenY + 4;
-
-                                    if (elapsed >= 300 && (hitTarget || capReached))
-                                    {
-                                        SetMouseDown(false);
-                                        dynamicReleased = true;
-                                        int elapsedMs = (int)Math.Round(GetElapsedMs(castStartTicks));
-
-                                        // Adaptive auto-tuning: gently update baseline CastHoldMs
-                                        if (Config.EnableAutoTuneCastDelay && elapsedMs >= 450 && elapsedMs <= 1300)
-                                        {
-                                            Config.CastHoldMs = (int)Math.Round(Config.CastHoldMs * 0.75 + elapsedMs * 0.25);
-                                            Config.Save();
-                                        }
-
-                                        var telemDone = new TelemetryData
-                                        {
-                                            State = MacroState.Casting,
-                                            Action = $"🎯 PERFECT CAST! ({elapsedMs}ms, {currentFill:F1}%, pred: {predictedFill:F1}%)"
-                                        };
-                                        PopulateTelemetryStats(telemDone);
-                                        OnTelemetry?.Invoke(telemDone);
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-
-                        // Nominal fallback:
-                        // If bar was detected, allow it to rise to peak up to CastHoldMs + 220ms
-                        // If bar was never detected, release at nominal jittered CastHoldMs
-                        int releaseCutoff = barEverFound
-                            ? Math.Max(Config.CastHoldMs + 220, 1050)
-                            : GetJitteredMs(Config.CastHoldMs, 8);
-
-                        if (elapsed >= releaseCutoff && !dynamicReleased)
-                        {
-                            SetMouseDown(false);
-                            break;
-                        }
-
-                        Delay(2);
+                        SessionLogger.Instance.Log("CAST", "Power meter can't be read; casts are on the timer.");
+                        OnCastTimerFallback?.Invoke();
                     }
-                    SetMouseDown(false);
                 }
                 else
                 {
@@ -2572,9 +2581,12 @@ public class FishingEngine : IDisposable
                             int maxBypassTicks = Math.Max(30, Config.ShakeRepeatBypass * 3);
                             if (_shakeRepeatCounter <= maxBypassTicks)
                             {
+                                _viewSafety.ConfirmShakeButton();
                                 // Strictly clamp click coordinates within the Roblox game client area
                                 int safeClickX = Math.Clamp(clickClientX, 0, winW - 1);
                                 int safeClickY = Math.Clamp(clickClientY, 0, winH - 1);
+                                if (FindUncoveredShakePoint(robloxHwnd, safeClickX, safeClickY, winW, winH) is { } open)
+                                    (safeClickX, safeClickY) = (open.X, open.Y);
 
                                 // Convert client coords to physical screen coordinates
                                 Win32.POINT screenPt = new Win32.POINT { X = safeClickX, Y = safeClickY };
@@ -2602,6 +2614,11 @@ public class FishingEngine : IDisposable
                                     else
                                     {
                                         luringAction = "⚠️ Shake circle covered by macro window";
+                                        if (_shakeRepeatCounter == 0)
+                                        {
+                                            SessionLogger.Instance.Log("SHAKE", "The Shake button is behind this app's window. Move the window off the game.");
+                                            _recorder.RecordEvent("shake-covered", new { X = safeClickX, Y = safeClickY });
+                                        }
                                     }
                                 }
                             }
@@ -2648,15 +2665,16 @@ public class FishingEngine : IDisposable
 
             // Capture track crop directly from the Desktop DWM frame for REELING
             visionSw.Restart();
+            Mat? CaptureReel(Rect area, Action? heartbeat) => _capture is RecordingFrameSource recorded
+                ? recorded.CaptureReadOnly(robloxHwnd,area.X,area.Y,area.Width,area.Height,heartbeat)
+                : heartbeat is not null && _capture is ICooperativeFrameSource cooperative
+                ? cooperative.CaptureClientRegion(robloxHwnd,area.X,area.Y,area.Width,area.Height,heartbeat)
+                : _capture.CaptureClientRegion(robloxHwnd,area.X,area.Y,area.Width,area.Height);
             (Mat Crop, DetectionResult Detection, long Ticks, double Ms) Observe(Action? heartbeat)
             {
                 long ticks = _clock.Timestamp;
                 double ms = _clock.ElapsedMilliseconds(0);
-                Mat pixels = (_capture is RecordingFrameSource recorded
-                    ? recorded.CaptureReadOnly(robloxHwnd,reelCapture.X,reelCapture.Y,reelCapture.Width,reelCapture.Height,heartbeat)
-                    : heartbeat is not null && _capture is ICooperativeFrameSource cooperative
-                    ? cooperative.CaptureClientRegion(robloxHwnd,reelCapture.X,reelCapture.Y,reelCapture.Width,reelCapture.Height,heartbeat)
-                    : _capture.CaptureClientRegion(robloxHwnd,reelCapture.X,reelCapture.Y,reelCapture.Width,reelCapture.Height))
+                Mat pixels = CaptureReel(reelCapture, heartbeat)
                     ?? throw new GameplayInterruptedException("Invalid gameplay capture. Resume explicitly.");
                 try { return (pixels,_vision.ProcessReel(pixels,reelCapture.X,reelCapture.Y,window,ReelTheme,
                     shouldGenerateDebug&&CurrentState==MacroState.Reeling),ticks,ms); }
@@ -2769,7 +2787,7 @@ public class FishingEngine : IDisposable
                     _recorder.StartSession(reelCapture.Width, reelCapture.Height);
                 }
 
-                if (detect.BarFound || detect.HasLiveReel)
+                if (detect.BarFound || detect.HasLiveReel || detect.ControlStunned)
                     _lastBarSeenTime = _clock.Timestamp;
 
                 ConfigureReelDynamics(detect.HasLiveReel ? detect.ResolvedTheme : MinigameTheme.Default, trackW, winW, winH);
@@ -2807,7 +2825,10 @@ public class FishingEngine : IDisposable
                 // recognised; that half-bar dragged the bar estimate far off.
                 // A sudden collapse in width is not trusted until it persists
                 // (a real width change holds; a clipped read does not).
-                if (detect.BarFound && _prevBarWidth > 0 && detect.BarWidth < _prevBarWidth * .85)
+                // A missed Oppressor parry really does shrink the bar to 0.85x.
+                // A wrong Noiseform zone shrinks it to 0.72x.
+                double clippedBar = detect.ResolvedTheme switch { MinigameTheme.Oppressor => .8, MinigameTheme.Noiseform => .65, _ => .85 };
+                if (detect.BarFound && _prevBarWidth > 0 && detect.BarWidth < _prevBarWidth * clippedBar)
                 {
                     if (_narrowBarSinceMs <= 0 || Math.Abs(detect.BarWidth - _narrowBarWidth) > _narrowBarWidth * .05)
                     { _narrowBarSinceMs = observationMs; _narrowBarWidth = detect.BarWidth; }
@@ -3005,6 +3026,34 @@ public class FishingEngine : IDisposable
                     controlVelocity = current.Velocity;
                     targetFishX += _fishVelocity * Math.Clamp((decisionMs - observationMs) / 1000.0, 0, 0.25);
                 }
+                // The Oppressor's spiked ball must be parried: keep the bar over its
+                // landing spot and press the special action when the spot lights up.
+                bool coveringParry = false;
+                if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.Oppressor && !detect.ControlStunned)
+                {
+                    int spotBarLeft = targetBarLeft, spotBarRight = targetBarRight;
+                    // A brief unread bar must not cost the parry: an unanswered spot
+                    // is a certain miss, so press on the last evidence there is.
+                    if (_parry.Observe(observationMs, detect.Parry, spotBarLeft, spotBarRight, hasBarTarget))
+                        PressSpecialAction(detect.Parry!.Value, spotBarLeft, spotBarRight);
+                    if (hasBarTarget && _parry.TryTarget(decisionMs, barW, hasFishTarget ? targetFishX : targetBarCenter, out double coverX))
+                    { targetFishX = coverX; hasFishTarget = coveringParry = true; }
+                }
+                // Only the zone with the announced shape helps; the others shrink the
+                // bar. They are up for about two seconds, in which losing the fish
+                // costs less progress than the right zone gives.
+                bool coveringZone = false;
+                if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.Noiseform)
+                {
+                    if (_noiseformZones.ObserveZones(observationMs, detect.Zones))
+                        _recorder.RecordEvent("noiseform-zones", new { Announced = _noiseformZones.Announced?.ToString(),
+                            Zones = detect.Zones!.Select(z => new { Shape = z.Shape.ToString(), z.Left, z.Right }) });
+                    double railInset = trackW * .034;
+                    if (hasBarTarget && _noiseformZones.TryTarget(decisionMs, barW, hasFishTarget ? targetFishX : targetBarCenter,
+                        trackX1 + railInset, trackX2 - railInset, out double zoneX))
+                    { targetFishX = zoneX; hasFishTarget = coveringZone = true; }
+                }
+                bool coveringSpot = coveringParry || coveringZone;
                 // Dynamic Bar-Relative Geometry (Calibrated via active Rod Profile)
                 double dynEdgeMargin = Math.Clamp(barW * _edgeMarginFactor, 20.0, 95.0);
                 double dynDeadzone = Math.Clamp(barW * _deadzoneFactor, 2.0, 6.0);
@@ -3022,7 +3071,7 @@ public class FishingEngine : IDisposable
                     // zone between scans, so one scan per 40ms is enough and keeps
                     // fast capture cadences from paying for it on every frame.
                     IReadOnlyList<ReelHazard>? hazards = null;
-                    if (Config.EnableHazardDodge && !avoidingLaser && detect.BarFound && detect.FishFound &&
+                    if (Config.EnableHazardDodge && !avoidingLaser && !coveringSpot && detect.BarFound && detect.FishFound &&
                         decisionMs >= _nextHazardScanMs)
                     {
                         hazards = OlympianHazardDetector.Find(reelCrop, reelView.X, reelView.OffsetY, reelView.Height);
@@ -3045,8 +3094,10 @@ public class FishingEngine : IDisposable
                         && Math.Abs(markTarget - targetFishX) > .5;
                     if (holdingMark) aimX = markTarget;
                     double release = (Config.EnableAdaptiveRodDynamics ? _releaseEstimator?.Pull ?? _gravityFallAccel / 1188.0 : _gravityFallAccel / 1188.0) * trackW;
-                    _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, aimX, dodging || holdingMark ? 0 : _fishVelocity,
+                    _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, aimX, dodging || coveringSpot || holdingMark ? 0 : _fishVelocity,
                         _estRodPullAccel, release, _isMouseDown, trackLeft: trackX1, trackRight: trackX2, barHalfWidth: barW / 2.0);
+                    // The spot closes in about a second and a half; normal centring needs longer.
+                    if (coveringSpot) _centeringPlan.Hurry();
                     _centeringUntil = decisionMs + 250;
                     _nextCenteringPulse = decisionMs + 16;
 
@@ -3075,6 +3126,13 @@ public class FishingEngine : IDisposable
                             SetMouseDown(_reelPulses.Choose(_clock.ElapsedMilliseconds(0), duty));
                         }
                         action = avoidingLaser ? "Avoiding laser pulse" : "Dodging " + _hazardAvoidance.Describe();
+                    }
+                    else if (coveringSpot)
+                    {
+                        // Stop on the spot instead of chasing the fish edge.
+                        _centeringPlan.TryDuty(decisionMs, out double duty);
+                        SetMouseDown(_reelPulses.Choose(_clock.ElapsedMilliseconds(0), duty));
+                        action = coveringZone ? $"Covering the {_noiseformZones.Announced} zone" : "Covering parry spot";
                     }
                     else
                     {
@@ -3135,9 +3193,13 @@ public class FishingEngine : IDisposable
                         }
                     }
                 }
-                else if (hasBarTarget)
+                else if (hasBarTarget || detect.ResolvedTheme == MinigameTheme.Oppressor && !detect.ControlStunned &&
+                    !_catchBannerSeen && _parry.AwaitingReturn(observationMs))
                 {
-                    action = "Searching for Needle...";
+                    // The hit shakes the reel. Hover so the bar stays about where it
+                    // is; letting go drops it to the far left before the ball returns.
+                    if (!hasBarTarget) _lastBarSeenTime = _clock.Timestamp;
+                    action = hasBarTarget ? "Searching for Needle..." : "Holding through the parry";
                     if (GetElapsedMs(_lastPulseTime) >= _pulseDuration)
                     {
                         _pulseState = !_pulseState;
@@ -3148,7 +3210,7 @@ public class FishingEngine : IDisposable
                 }
                 else
                 {
-                    action = "Bar Disappeared / Concluding...";
+                    action = detect.ControlStunned ? "Bar stunned; waiting" : "Bar Disappeared / Concluding...";
                     SetMouseDown(false);
                 }
 
@@ -3286,6 +3348,22 @@ public class FishingEngine : IDisposable
                 else
                 {
                     telem.Dispose();
+                }
+
+                // The announcement flashes over the middle of the window, outside the
+                // reel's capture. Look only after this frame's input has been sent.
+                if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.Noiseform && detect.HasLiveReel &&
+                    !_noiseformZones.ZonesUp(observationMs) && decisionMs >= _nextWarningScanMs)
+                {
+                    bool pulses = _capture is ICooperativeFrameSource or RecordingFrameSource { SupportsHeartbeat: true };
+                    using var middle = CaptureReel(NoiseformReelDetector.WarningRegion(window), pulses ? PulseCentering : null);
+                    double warningMs = _clock.ElapsedMilliseconds(0);
+                    _nextWarningScanMs = warningMs + 80;
+                    if (middle is not null && NoiseformReelDetector.FindWarning(middle, winH) is { } announced)
+                    {
+                        _noiseformZones.ObserveWarning(warningMs, announced);
+                        _recorder.RecordEvent("noiseform-warning", new { Shape = announced.ToString() });
+                    }
                 }
             }
             // ==============================================================

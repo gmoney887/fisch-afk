@@ -18,7 +18,12 @@ public enum MinigameTheme
     Hammyshork,
     RandomRod = 10,
     Wishkeeper = 11,
-    HalibutHarpoon = 13 // 12 is the Oppressor rod
+    Oppressor = 12,
+    HalibutHarpoon = 13,
+    Noiseform = 14,
+    NeverAfter = 15,
+    Fabulous = 16,
+    LemonadeSerenade = 17
 }
 
 public class Settings
@@ -92,7 +97,8 @@ public class Settings
     // Dynamic Perfect Cast Vision & Auto-Tuning
     public bool EnableDynamicCastRelease { get; set; } = true;
     public bool EnableAutoTuneCastDelay { get; set; } = true;
-    public int CastPredictiveLeadMs { get; set; } = 25; // Predictive lead (ms) so mouse release lands at 97-99% sweet spot
+    public int CastPredictiveLeadMs { get; set; } = 25; // Player's trim of the release: 25 = none, higher releases earlier
+    public double LearnedCastLeadMs { get; set; } = CastReleasePredictor.DefaultLeadMs; // Release-to-stop delay, corrected after each cast
 
     private static readonly string ConfigPath = AppDataPaths.FilePath("config.json");
     private static readonly object SaveGate = new();
@@ -110,6 +116,8 @@ public class Settings
             settings.CastHoldMs = 760;
         if (settings.CastPredictiveLeadMs <= 0)
             settings.CastPredictiveLeadMs = 25;
+        if (!(settings.LearnedCastLeadMs >= 0 && settings.LearnedCastLeadMs <= CastReleasePredictor.MaxLeadMs))
+            settings.LearnedCastLeadMs = CastReleasePredictor.DefaultLeadMs;
         if (string.IsNullOrEmpty(settings.ShakeMode))
             settings.ShakeMode = settings.EnableShakeClicks ? "Navigation" : "Disabled";
         if (string.IsNullOrEmpty(settings.RodProfile))

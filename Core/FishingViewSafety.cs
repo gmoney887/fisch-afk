@@ -43,12 +43,36 @@ public sealed class FishingViewSafety(IClock clock)
         _recoveryAttemptUsed = false;
         _recoveryBudgetMs = 0;
     }
+    private const int ShakeEvidenceMs = 20000;
+    private long? _lastShakeAt;
+    private bool _quickRetryUsed;
+
+    /// <summary>The game only shows a Shake button while a bobber is in the water, so the place still fishes.</summary>
+    public void ConfirmShakeButton()
+    {
+        ClearSuspicion();
+        _lastShakeAt = clock.Timestamp;
+        _quickRetryUsed = false;
+    }
+
+    /// <summary>
+    /// Other players, pets and menus change the scene too. Try one cast promptly, and only wait out the
+    /// long cooldown when that cast brought no sign of fishing either.
+    /// </summary>
+    public int NextCooldownMs()
+    {
+        if (_quickRetryUsed) return 60000;
+        _quickRetryUsed = true;
+        return 1000;
+    }
+
     public bool IsSuspected => _suspectedAt.HasValue;
     public bool HasLiveReel { get; private set; }
-    public void ConfirmReelProgress() => _lastReelProgressAt = clock.Timestamp;
+    public void ConfirmReelProgress() { _lastReelProgressAt = clock.Timestamp; _quickRetryUsed = false; }
     public void EndReel() => _lastReelProgressAt = null;
     public bool HasRecentProgress => _lastConfirmedCatchAt.HasValue &&
-        clock.ElapsedMilliseconds(_lastConfirmedCatchAt.Value) < _nextCycleBudgetMs;
+        clock.ElapsedMilliseconds(_lastConfirmedCatchAt.Value) < _nextCycleBudgetMs ||
+        _lastShakeAt.HasValue && clock.ElapsedMilliseconds(_lastShakeAt.Value) < ShakeEvidenceMs;
 
     public bool Observe(FishingViewStatus status, bool liveReel, int reelTimeoutMs)
     {
@@ -77,6 +101,7 @@ public sealed class FishingViewSafety(IClock clock)
         // animation changes the scene after the catch was finalized. Only another
         // confirmed catch renews this deadline; stable frames/reel UI do not.
         _lastConfirmedCatchAt = clock.Timestamp;
+        _quickRetryUsed = false;
         _recoveryAttemptAt = null; _recoveryAttemptUsed = false;
         _nextCycleBudgetMs = Math.Max(0, nextCycleBudgetMs);
         return revalidate;
@@ -86,7 +111,8 @@ public sealed class FishingViewSafety(IClock clock)
     public void Reset()
     {
         ClearSuspicion();
-        _lastConfirmedCatchAt = null;
+        _lastConfirmedCatchAt = _lastShakeAt = null;
+        _quickRetryUsed = false;
         _lastReelProgressAt = null;
         _nextCycleBudgetMs = 0;
         _recoveryAttemptAt = null; _recoveryAttemptUsed = false;
