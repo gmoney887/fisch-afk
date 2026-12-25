@@ -845,6 +845,7 @@
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.Wishkeeper}" Content="Santa's Wishkeeper (Red / blue)"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.Oppressor}" Content="Oppressor (Guitar neck)"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.HalibutHarpoon}" Content="Halibut Harpoon (Indigo / gold)"/>
+                                        <ComboBoxItem Tag="{x:Static core:MinigameTheme.Noiseform}" Content="Noiseform (Green)"/>
                                     </ComboBox>
                                 </StackPanel>
 
