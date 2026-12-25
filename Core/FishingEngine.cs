@@ -982,6 +982,8 @@ public class FishingEngine : IDisposable
     private double _nextHazardScanMs;
     private readonly OppressorParry _parry = new();
     private readonly ReelMarkFollower _markFollower = new();
+    private readonly NoiseformZones _noiseformZones = new();
+    private double _nextWarningScanMs;
     private readonly Lazy<AutomationCoordinator> _frameWorker = new(() => new AutomationCoordinator());
     private readonly Lazy<FrameWorkWaiter> _frameWaiter = new(() => new FrameWorkWaiter());
     private double _centeringUntil, _nextCenteringPulse;
@@ -2034,6 +2036,8 @@ public class FishingEngine : IDisposable
         _hazardAvoidance.Reset();
         _parry.Reset();
         _markFollower.Reset();
+        _noiseformZones.Reset();
+        _nextWarningScanMs = 0;
         _nextHazardScanMs = 0;
         _starburstUntilMs = 0;
         _starburstActive = false;
@@ -2660,15 +2664,16 @@ public class FishingEngine : IDisposable
 
             // Capture track crop directly from the Desktop DWM frame for REELING
             visionSw.Restart();
+            Mat? CaptureReel(Rect area, Action? heartbeat) => _capture is RecordingFrameSource recorded
+                ? recorded.CaptureReadOnly(robloxHwnd,area.X,area.Y,area.Width,area.Height,heartbeat)
+                : heartbeat is not null && _capture is ICooperativeFrameSource cooperative
+                ? cooperative.CaptureClientRegion(robloxHwnd,area.X,area.Y,area.Width,area.Height,heartbeat)
+                : _capture.CaptureClientRegion(robloxHwnd,area.X,area.Y,area.Width,area.Height);
             (Mat Crop, DetectionResult Detection, long Ticks, double Ms) Observe(Action? heartbeat)
             {
                 long ticks = _clock.Timestamp;
                 double ms = _clock.ElapsedMilliseconds(0);
-                Mat pixels = (_capture is RecordingFrameSource recorded
-                    ? recorded.CaptureReadOnly(robloxHwnd,reelCapture.X,reelCapture.Y,reelCapture.Width,reelCapture.Height,heartbeat)
-                    : heartbeat is not null && _capture is ICooperativeFrameSource cooperative
-                    ? cooperative.CaptureClientRegion(robloxHwnd,reelCapture.X,reelCapture.Y,reelCapture.Width,reelCapture.Height,heartbeat)
-                    : _capture.CaptureClientRegion(robloxHwnd,reelCapture.X,reelCapture.Y,reelCapture.Width,reelCapture.Height))
+                Mat pixels = CaptureReel(reelCapture, heartbeat)
                     ?? throw new GameplayInterruptedException("Invalid gameplay capture. Resume explicitly.");
                 try { return (pixels,_vision.ProcessReel(pixels,reelCapture.X,reelCapture.Y,window,ReelTheme,
                     shouldGenerateDebug&&CurrentState==MacroState.Reeling),ticks,ms); }
@@ -2820,7 +2825,8 @@ public class FishingEngine : IDisposable
                 // A sudden collapse in width is not trusted until it persists
                 // (a real width change holds; a clipped read does not).
                 // A missed Oppressor parry really does shrink the bar to 0.85x.
-                double clippedBar = detect.ResolvedTheme == MinigameTheme.Oppressor ? .8 : .85;
+                // A wrong Noiseform zone shrinks it to 0.72x.
+                double clippedBar = detect.ResolvedTheme switch { MinigameTheme.Oppressor => .8, MinigameTheme.Noiseform => .65, _ => .85 };
                 if (detect.BarFound && _prevBarWidth > 0 && detect.BarWidth < _prevBarWidth * clippedBar)
                 {
                     if (_narrowBarSinceMs <= 0 || Math.Abs(detect.BarWidth - _narrowBarWidth) > _narrowBarWidth * .05)
@@ -3032,6 +3038,21 @@ public class FishingEngine : IDisposable
                     if (hasBarTarget && _parry.TryTarget(decisionMs, barW, hasFishTarget ? targetFishX : targetBarCenter, out double coverX))
                     { targetFishX = coverX; hasFishTarget = coveringParry = true; }
                 }
+                // Only the zone with the announced shape helps; the others shrink the
+                // bar. They are up for about two seconds, in which losing the fish
+                // costs less progress than the right zone gives.
+                bool coveringZone = false;
+                if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.Noiseform)
+                {
+                    if (_noiseformZones.ObserveZones(observationMs, detect.Zones))
+                        _recorder.RecordEvent("noiseform-zones", new { Announced = _noiseformZones.Announced?.ToString(),
+                            Zones = detect.Zones!.Select(z => new { Shape = z.Shape.ToString(), z.Left, z.Right }) });
+                    double railInset = trackW * .034;
+                    if (hasBarTarget && _noiseformZones.TryTarget(decisionMs, barW, hasFishTarget ? targetFishX : targetBarCenter,
+                        trackX1 + railInset, trackX2 - railInset, out double zoneX))
+                    { targetFishX = zoneX; hasFishTarget = coveringZone = true; }
+                }
+                bool coveringSpot = coveringParry || coveringZone;
                 // Dynamic Bar-Relative Geometry (Calibrated via active Rod Profile)
                 double dynEdgeMargin = Math.Clamp(barW * _edgeMarginFactor, 20.0, 95.0);
                 double dynDeadzone = Math.Clamp(barW * _deadzoneFactor, 2.0, 6.0);
@@ -3049,7 +3070,7 @@ public class FishingEngine : IDisposable
                     // zone between scans, so one scan per 40ms is enough and keeps
                     // fast capture cadences from paying for it on every frame.
                     IReadOnlyList<ReelHazard>? hazards = null;
-                    if (Config.EnableHazardDodge && !avoidingLaser && !coveringParry && detect.BarFound && detect.FishFound &&
+                    if (Config.EnableHazardDodge && !avoidingLaser && !coveringSpot && detect.BarFound && detect.FishFound &&
                         decisionMs >= _nextHazardScanMs)
                     {
                         hazards = OlympianHazardDetector.Find(reelCrop, reelView.X, reelView.OffsetY, reelView.Height);
@@ -3072,10 +3093,10 @@ public class FishingEngine : IDisposable
                         && Math.Abs(markTarget - targetFishX) > .5;
                     if (holdingMark) aimX = markTarget;
                     double release = (Config.EnableAdaptiveRodDynamics ? _releaseEstimator?.Pull ?? _gravityFallAccel / 1188.0 : _gravityFallAccel / 1188.0) * trackW;
-                    _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, aimX, dodging || coveringParry || holdingMark ? 0 : _fishVelocity,
+                    _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, aimX, dodging || coveringSpot || holdingMark ? 0 : _fishVelocity,
                         _estRodPullAccel, release, _isMouseDown, trackLeft: trackX1, trackRight: trackX2, barHalfWidth: barW / 2.0);
                     // The spot closes in about a second and a half; normal centring needs longer.
-                    if (coveringParry) _centeringPlan.Hurry();
+                    if (coveringSpot) _centeringPlan.Hurry();
                     _centeringUntil = decisionMs + 250;
                     _nextCenteringPulse = decisionMs + 16;
 
@@ -3105,12 +3126,12 @@ public class FishingEngine : IDisposable
                         }
                         action = avoidingLaser ? "Avoiding laser pulse" : "Dodging " + _hazardAvoidance.Describe();
                     }
-                    else if (coveringParry)
+                    else if (coveringSpot)
                     {
-                        // Stop on the landing spot instead of chasing the fish edge.
+                        // Stop on the spot instead of chasing the fish edge.
                         _centeringPlan.TryDuty(decisionMs, out double duty);
                         SetMouseDown(_reelPulses.Choose(_clock.ElapsedMilliseconds(0), duty));
-                        action = "Covering parry spot";
+                        action = coveringZone ? $"Covering the {_noiseformZones.Announced} zone" : "Covering parry spot";
                     }
                     else
                     {
@@ -3326,6 +3347,22 @@ public class FishingEngine : IDisposable
                 else
                 {
                     telem.Dispose();
+                }
+
+                // The announcement flashes over the middle of the window, outside the
+                // reel's capture. Look only after this frame's input has been sent.
+                if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.Noiseform && detect.HasLiveReel &&
+                    !_noiseformZones.ZonesUp(observationMs) && decisionMs >= _nextWarningScanMs)
+                {
+                    bool pulses = _capture is ICooperativeFrameSource or RecordingFrameSource { SupportsHeartbeat: true };
+                    using var middle = CaptureReel(NoiseformReelDetector.WarningRegion(window), pulses ? PulseCentering : null);
+                    double warningMs = _clock.ElapsedMilliseconds(0);
+                    _nextWarningScanMs = warningMs + 80;
+                    if (middle is not null && NoiseformReelDetector.FindWarning(middle, winH) is { } announced)
+                    {
+                        _noiseformZones.ObserveWarning(warningMs, announced);
+                        _recorder.RecordEvent("noiseform-warning", new { Shape = announced.ToString() });
+                    }
                 }
             }
             // ==============================================================

@@ -446,3 +446,10 @@ word except "KE". It holds no chat or player names.
 `hotbar-snow`: 640x73 crops at (640, 936) of a 1920x1009 viewport. `bag-selected` is frame 1 of
 `session_20261225_033937_788`, `bag-selected-rod-colored` is the 3.8 s frame of `session_20261225_033843_370`,
 `rod-selected` is the 6.6 s frame of the first session. The rod check called slot 9 selected in all three.
+
+### Noiseform (`noiseform/`)
+Unmodified crops at `(406, 746, 1108, 202)` of a 1920x1009 window, frames 104, 146, 152, 155, 157, 166 and 173 of
+`session_20261225_033633_977_392ef2065b514d0cb5aa0804a272dcd0` (v1.0.36-preview.1, PNG frames). They cover the bar under and
+away from the marker, a slash along the marker, the three zones, the bar after a wrong zone, and (104) a snowflake over dark
+clothing that was read as a reel. No player names or chat. The announcement over the middle of the window is drawn from measured
+colors in `NoiseformTests`, because its only recorded frame shows a player name. One reel on one PC, not independent validation.
