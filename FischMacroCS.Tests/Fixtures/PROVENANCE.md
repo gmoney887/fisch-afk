@@ -403,6 +403,11 @@ first session ended Unknown or hit the stall timeout. Expected fill widths are t
 - `frame_00040340.png` SHA256: `E2E62E650354738EB499D30F2C24AD7918847D4C7E2F819FF25D18036E71DF10`
 - `frame_00040344.png` SHA256: `AA3E6F03561E8EFCA959B28BE91A82ACCA9A58C18A7A619F72680A4C174625B0`
 
+### Oppressor (`oppressor/`)
+Crops at `(968, 1027, 1504, 259)` on a `3440x1369` viewport, frames 235, 236, 238, 252, 264, 344, 345, 346, 348, 349 and 350 of `session_20261224_174828_324_a3d5d3bb36ad40768f8bcf9c7425de08`. They cover the neck sliding in and out, the still start of a reel, a slash over the blade, the parry reticle open, nearly closed and glowing, the spiked ball, the red stun after a missed parry, and the catch text.
+
+Frames 299, 380, 388, 391, 394, 396, 397, 398, 399, 401, 402, 418, 438, 440, 446 and 448 use the same crop from `session_20261224_193724_705_21bbc4f49bb74efc83304441e92d9bad` (build 1316fc6). They cover the reel lost to an unpressed parry, with the bar drawn dark while the fish is outside it, the reel over bright water, a second landing spot, a stunned red reel (299), and frames without a reel. `parry_*` 355, 358, 420, 424, 429 and 431 are the same crop from `session_20261224_195447_569` (build 19ff743): the reticle over either end of the bar, and the ball's hit after a live parry (431).
+
 `halibut`: Halibut Harpoon reel-region crops at (968, 1013) on a 3440×1369
 viewport from 2026-12-24. `frame_*` are frames 17, 26, 28, 33 and 47 of
 `session_20261224_200844_904_bb2751649e784d13b786f4533041ba10` (PNG source).
@@ -413,8 +418,49 @@ the marker, a burning progress fill and the marker outside the bar. The gun's
 buttons are drawn from measured colors in `HalibutHarpoonTests` because its
 recorded frames show chat and player names.
 
+### Crate summary (`crate_summary_*.png`)
+From Garret's 13-stack run, `session_20261224_201355_470_63962ebd70274850a15e734aa68b0e44` (3440x1369, JPEG frames).
+`two`, `bait`, `money` and `cosmetic` are the reward rows (2824,930,616,130) of frames 10, 14, 24 and 44, with the game's
+own changelog buttons behind them. `prompt` is the dialog question (1570,600,300,34) of frame 46. No player names or chat.
+
+`overlap_long` (3090,805,350,255), `overlap_mixed` (3090,890,350,160) and `overlap_heading` (3090,965,350,85) are frames 94, 36
+and 43 of the 23-stack run `session_20261224_212849_936_c483248af4944ef9bb05710331f799aa`: rewards drawn over the text and
+buttons of the game's event window. No player names or chat.
+
 ## Covered Shake button, 2026-12-24
 
 `shake_covered.png` is an unmodified 260x200 crop at (1720, 900) of a 3440x1369 live
 luring frame (`session_20261224_201736`, frame 706). A caught-fish popup hides all of the
 word except "KE". It holds no chat or player names.
+
+`cast-meter`: tight crops around the cast power meter on a 3440×1369 viewport, 2026-12-24.
+`water-*` from `session_20261224_195447_569` (frames 312, 381), `dusk-*` from `session_20261224_200324_622`
+(180, 181; the second was taken 81 ms after release, so the meter had stopped), `sand-*` from
+`session_20261224_174828_324` (321, 322) and `zoomed-out-*` from `session_20261224_180304_581`
+(44101, 44103). The previous reader returned 100, 81, 100, 100, 69, 60, nothing and nothing for them.
+
+`doom_control_195.png`, `doom_control_214.png`, `doom_control_300.png` and `doom_control_335.png` are unchanged reel crops (frames 195, 214, 300, 335) from Doomsekkar session `session_20261224_200324_622_c4bd9bea6236445aa4a685fbf6db9872`, viewport 3440 x 1369, crop origin (968,1013), 1504 x 273. They hold only the reel track and progress meter. The rod has a high Control stat, so its bar is about 1030 px wide; pumpkin bombs cover parts of the bar, its right end runs past the capture, and in frame 300 the bar is dimmed because the fish is outside it. One session and PC, not independent validation.
+
+## Hotbar on snow, 2026-12-25
+
+`hotbar-snow`: 640x73 crops at (640, 936) of a 1920x1009 viewport. `bag-selected` is frame 1 of
+`session_20261225_033937_788`, `bag-selected-rod-colored` is the 3.8 s frame of `session_20261225_033843_370`,
+`rod-selected` is the 6.6 s frame of the first session. The rod check called slot 9 selected in all three.
+
+### Noiseform (`noiseform/`)
+Unmodified crops at `(406, 746, 1108, 202)` of a 1920x1009 window, frames 104, 146, 152, 155, 157, 166 and 173 of
+`session_20261225_033633_977_392ef2065b514d0cb5aa0804a272dcd0` (v1.0.36-preview.1, PNG frames). They cover the bar under and
+away from the marker, a slash along the marker, the three zones, the bar after a wrong zone, and (104) a snowflake over dark
+clothing that was read as a reel. No player names or chat. The announcement over the middle of the window is drawn from measured
+colors in `NoiseformTests`, because its only recorded frame shows a player name. One reel on one PC, not independent validation.
+
+`never-after`: unchanged reel captures at (406, 746), 1108 x 202, on a 1920 x 1009 viewport:
+frames 16, 24, 42, 46, 47, 50, 56 and 60 of `session_20261225_033740_933_0f48c0575ad84e8faef08b029683d950`,
+Nate's Blade with the Never After skin. Frame 16 is the scenery before the reel. The installed
+v1.0.36-preview.1 read no correct bar on any of them. They hold no chat or player names.
+One reel on one PC, not independent validation.
+
+`fabulous` and `lemonade-serenade`: unchanged reel crops at (406, 746), 1108x202, on a 1920x1009 viewport, from
+`session_20261225_033544_245_32d6cfcce88f4ae6b46b8ccc9ec93e8f` and `session_20261225_033821_599_c431f8ca9ca54b0da54832f8f9b5349d`
+(PNG source). They cover the lit and dimmed Fabulous bar, a slash over the marker and the meter, the Lemonade Serenade
+marker over the end of its bar and outside it, and one frame of each without a reel. No player names or chat.

@@ -397,6 +397,14 @@
                             </DockPanel>
                         </Border>
 
+                        <!-- Shown once when the cast power meter can't be read -->
+                        <Border x:Name="BorderCastTimerNotice" Visibility="Collapsed" Background="#2E2410" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="6" Padding="8,4.5" Margin="0,6,0,0">
+                            <DockPanel LastChildFill="True">
+                                <Button x:Name="BtnCloseCastTimerNotice" Click="BtnCloseCastTimerNotice_Click" Content="✕" ToolTip="Dismiss" DockPanel.Dock="Right" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Top"/>
+                                <TextBlock Text="Can't read the cast power meter, so casts are on a timer and may miss Perfect. Try zooming the camera in." FontSize="10" FontWeight="SemiBold" Foreground="#FDE68A" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </DockPanel>
+                        </Border>
+
                         <!-- CATEGORIZED ACTION TOOLBARS -->
                         <StackPanel Margin="0,10,0,0">
                         <Grid Margin="0,0,0,0">
@@ -815,8 +823,8 @@
 
                                 <!-- Predictive Lead -->
                                 <StackPanel Grid.Column="1" Margin="0,0,8,10">
-                                    <TextBlock Text="CAST LEAD (MS)" Style="{StaticResource MetricLabel}" ToolTip="Adjust the auto-cast predictive release delay. 25ms is default. Adjust only when comparing recorded cast results."/>
-                                    <TextBox x:Name="TxtCastLead" Text="25" Height="30" FontSize="11" TextAlignment="Center" Margin="0,2,0,0" ToolTip="Adjust the auto-cast predictive release delay. 25ms is default. Adjust only when comparing recorded cast results."/>
+                                    <TextBlock Text="CAST LEAD (MS)" Style="{StaticResource MetricLabel}" ToolTip="Fine-tunes when the cast is released. 25 is the default and the app corrects its own timing after each cast. Higher releases earlier."/>
+                                    <TextBox x:Name="TxtCastLead" Text="25" Height="30" FontSize="11" TextAlignment="Center" Margin="0,2,0,0" ToolTip="Fine-tunes when the cast is released. 25 is the default and the app corrects its own timing after each cast. Higher releases earlier."/>
                                 </StackPanel>
 
                                 <!-- Minigame Theme -->
@@ -835,7 +843,12 @@
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.Hammyshork}" Content="Hammyshork"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.RandomRod}" Content="Random Rod (Black / white)"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.Wishkeeper}" Content="Santa's Wishkeeper (Red / blue)"/>
+                                        <ComboBoxItem Tag="{x:Static core:MinigameTheme.Oppressor}" Content="Oppressor (Guitar neck)"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.HalibutHarpoon}" Content="Halibut Harpoon (Indigo / gold)"/>
+                                        <ComboBoxItem Tag="{x:Static core:MinigameTheme.Noiseform}" Content="Noiseform (Green)"/>
+                                        <ComboBoxItem Tag="{x:Static core:MinigameTheme.NeverAfter}" Content="Nate's Blade: Never After skin"/>
+                                        <ComboBoxItem Tag="{x:Static core:MinigameTheme.Fabulous}" Content="Fabulous Rod (Pink / cyan)"/>
+                                        <ComboBoxItem Tag="{x:Static core:MinigameTheme.LemonadeSerenade}" Content="Lemonade Serenade (Yellow / white)"/>
                                     </ComboBox>
                                 </StackPanel>
 

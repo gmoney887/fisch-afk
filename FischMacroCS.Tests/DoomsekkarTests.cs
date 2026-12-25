@@ -69,8 +69,9 @@ public class DoomsekkarTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData("doom_live_08.png", 1799, 1225)]
-    [InlineData("doom_live_10.png", 1355, 1686)]
+    // The bar runs past the left edge of this crop: 967 to 1894 is what it shows.
+    [InlineData("doom_live_08.png", 1799, 1431)]
+    [InlineData("doom_live_10.png", 1355, 1490)]
     public void AutoCalibrate_LiveSessionFrames_ResolvesDoomsekkarAndAccurateTracking(string fixtureName, int expectedFishX, int expectedBarCenter)
     {
         string path = Path.Combine(AppContext.BaseDirectory, "Fixtures", fixtureName);
@@ -104,6 +105,57 @@ public class DoomsekkarTests(ITestOutputHelper output)
         Assert.InRange(result.FishX, expectedFishX - 45, expectedFishX + 45);
         Assert.InRange(result.BarCenter, expectedBarCenter - 30, expectedBarCenter + 30);
         Assert.NotNull(result.AnnotatedFrame);
+    }
+
+    // A recorded reel with a high Control stat: the bar is about 1030 px wide
+    // here, not the 514 px of a bar without it.
+    private static DetectionResult ReadControlFrame(VisionProcessor vp, int frame)
+    {
+        using var crop = Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", $"doom_control_{frame}.png"));
+        Assert.False(crop.Empty());
+        return vp.ProcessTrack(crop, 968, 1013, 1369 / 1080.0, MinigameTheme.AutoCalibrate, generateDebug: false);
+    }
+
+    [Fact]
+    public void Doomsekkar_WideControlBar_IsMeasuredNotAssumed()
+    {
+        var vp = new VisionProcessor();
+        using var r = ReadControlFrame(vp, 195);
+        Assert.True(r.BarFound);
+        Assert.True(r.ReelProgressFound, "The magenta-to-green meter must count as progress");
+        Assert.InRange(r.BarLeft, 1205 - 15, 1205 + 15);
+        Assert.InRange(r.BarRight, 2235 - 15, 2235 + 15);
+        Assert.InRange(r.FishX, 1723 - 15, 1723 + 15);
+    }
+
+    [Fact]
+    public void Doomsekkar_BombsAndCaptureEdge_KeepTheLearnedWidth()
+    {
+        var vp = new VisionProcessor();
+        ReadControlFrame(vp, 195).Dispose();
+        ReadControlFrame(vp, 195).Dispose();
+
+        // Bombs cover the bar's left part and its right end is past the capture.
+        using var covered = ReadControlFrame(vp, 335);
+        Assert.True(covered.BarFound);
+        Assert.InRange(covered.BarLeft, 1537 - 25, 1537 + 25);
+        Assert.InRange(covered.BarWidth, 1030 - 20, 1030 + 20);
+        Assert.InRange(covered.FishX, 2091 - 15, 2091 + 15);
+
+        // The fish is outside the bar, so it is dimmed, and three bombs sit on it.
+        using var dim = ReadControlFrame(vp, 300);
+        Assert.True(dim.BarFound, "A dimmed bar must still be read, not taken for the end of the reel");
+        Assert.InRange(dim.BarRight, 1796 - 40, 1796 + 40);
+        Assert.InRange(dim.FishX, 2152 - 15, 2152 + 15);
+    }
+
+    [Fact]
+    public void Doomsekkar_BurningPumpkin_IsFoundByItsStalk()
+    {
+        // The pumpkin's top is on fire, not green; sparkles must not be taken for it.
+        using var r = ReadControlFrame(new VisionProcessor(), 214);
+        Assert.True(r.FishFound);
+        Assert.InRange(r.FishX, 1258 - 20, 1258 + 20);
     }
 
     [Fact]

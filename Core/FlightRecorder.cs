@@ -170,12 +170,12 @@ public sealed class FlightRecorder : IDisposable
                     File.WriteAllText(Path.Combine(directory, "first-incident.json"), JsonSerializer.Serialize(new
                     { entry.Timestamp, entry.Kind, TimestampFrequency = Stopwatch.Frequency, BeforeSeconds = 15, AfterSeconds = 5 }, Json));
                 }
-                if (entry.Kind.Contains("outcome", StringComparison.Ordinal) || entry.Kind == "recovery-context" || movementIncident)
+                if (entry.Kind.Contains("outcome", StringComparison.Ordinal) || entry.Kind is "recovery-context" or "parry" || movementIncident)
                 {
                     bool success = data.GetRawText().Contains("ConfirmedSuccess", StringComparison.Ordinal);
                     if (!success || ++successes % 10 == 0)
                     {
-                        bool failure = !success && entry.Kind != "recovery-context";
+                        bool failure = !success && entry.Kind is not ("recovery-context" or "parry");
                         preserveUntil = entry.Timestamp + 5 * Stopwatch.Frequency;
                         if (failure)
                         {

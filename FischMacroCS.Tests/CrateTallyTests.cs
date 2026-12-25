@@ -1,0 +1,159 @@
+using FischMacroCS.Core;
+using FischMacroCS.Vision;
+using OpenCvSharp;
+
+namespace FischMacroCS.Tests;
+
+public class CrateTallyTests
+{
+    private const int Width = 616, Height = 548; // Notification region at 1369 pixels.
+
+    /// <summary>A recognized line that ends at the notification's right margin.</summary>
+    private static AppraisalTextReader.Word[] Line(string text, int y, int right = 591)
+    {
+        int width = text.Length * 8;
+        return [new(text, new Rect(right - width, y, width, 18))];
+    }
+
+    private static List<CrateRewardReader.Item>? Newest(params AppraisalTextReader.Word[][][] views)
+    {
+        using var region = new Mat(Height, Width, MatType.CV_8UC3, Scalar.Black);
+        int next = 0;
+        return CrateRewardReader.ReadNewest(region, 1369, (_, _) => views[Math.Min(next++, views.Length - 1)]);
+    }
+
+    [Fact]
+    public void OnlyTheNewestOfTwoNotificationsIsRead()
+    {
+        var items = Newest([Line("Opened Giant Holly Bait Crate", 398), Line("x6 Garbage (Bait)", 423),
+            Line("e ed-Giant-leicled-Bait-Crate", 448), Line("x2 Worm (Bait)", 474)]);
+        Assert.Equal([new("Worm (Bait)", 2)], items);
+    }
+
+    [Fact]
+    public void SeveralItemLinesAreReadInOrder()
+    {
+        var items = Newest([Line("Opened Bait Crate", 398), Line("x12 Worm (Bait)", 423), Line("Trout", 448), Line("+1,377 CS", 474)]);
+        Assert.Equal([new("Worm (Bait)", 12), new("Trout", 1), new("C$", 1377)], items);
+    }
+
+    [Fact]
+    public void ACrateWithoutAnItemLineIsReadableButEmpty() =>
+        Assert.Empty(Newest([Line("Opened Giant Mastered Bloop Cosmetic Crate", 468)])!);
+
+    [Fact]
+    public void TextWithoutAnOpenedHeadingIsNotAReward()
+    {
+        Assert.Null(Newest([[]]));
+        Assert.Null(Newest([Line("Are you sure?", 413, 574)]));
+        Assert.Null(Newest([Line("Fischmas rod!", 200), Line("x2 Worm (Bait)", 474)]));
+    }
+
+    [Fact]
+    public void ViewsOutvoteALostCountAndAMisreadName()
+    {
+        var items = Newest(
+            [Line("Opened Bait Crate", 448), Line("x5 (nstant Catcher (Bait)", 474)],
+            [Line("Opened Bait Crate", 448), Line("Instant Catcher (Bait)", 474)],
+            [Line("Opened Bait Crate", 448), Line("x5 Instant Catcher (Bait)", 474)],
+            [Line("nothing useful", 474)]);
+        Assert.Equal([new("Instant Catcher (Bait)", 5)], items);
+    }
+
+    [Theory]
+    [InlineData("+185 cs", "C$", 185)]
+    [InlineData("x6 Soper Fiak.es (Bait)", "Super Flakes (Bait)", 6)]
+    [InlineData("x3 (nstant Catcher (Balt)", "Instant Catcher (Bait)", 3)]
+    [InlineData("x6SeaweeU(Bäit)", "Seaweed (Bait)", 6)]
+    [InlineData("x4 Moon Berry (Bait)", "Moon Berry (Bait)", 4)] // Not in the list of known baits.
+    public void MisreadItemsAreCorrected(string text, string name, int count) =>
+        Assert.Equal([new(name, count)], Newest([Line("Opened Bait Crate", 448), Line(text, 474)]));
+
+    [Fact]
+    public void ARowThatNoViewCanReadIsReportedInsteadOfLost()
+    {
+        var region = new[] { Line("Opened Common Crate", 409), Line("+270 C$", 434), Line("Minnow", 474) };
+        Assert.Equal([new("C$", 270), new("Unread item", 1, false), new("Minnow", 1)],
+            Newest(region, region, region, region, region, region, region, region, []));
+    }
+
+    [Fact]
+    public void ALostBaitAmountIsReadFromTheRowAloneOrMarkedUncertain()
+    {
+        AppraisalTextReader.Word[][] whole = [Line("Opened", 448, 425), Line("Seaweed (Bait)", 474)];
+        Assert.Equal([new("Seaweed (Bait)", 5)], Newest(whole, whole, whole, whole, whole, whole, whole, whole, [Line("x5 Seaweed (Bait)", 20)]));
+        Assert.Equal([new("Seaweed (Bait)", 1, false)], Newest(whole));
+    }
+
+    [Theory]
+    [InlineData("Open x1 [Quality Bait Crate]?", "Quality Bait Crate", 1)]
+    [InlineData("Open x94 (Bait Crate]?", "Bait Crate", 94)]
+    [InlineData("Open xi fCommon Crate}?", "Common Crate", 1)]
+    [InlineData("Open x1,204 [Carbon Crate]?", "Carbon Crate", 1204)]
+    // The opening bracket is read as a digit or letter, and scenery distorts the name.
+    [InlineData("Open x11Quality Bait Crate]?", "Quality Bait Crate", 1)]
+    [InlineData("Open x1 '(Common Cratéj?", "Common Crate", 1)]
+    [InlineData("Open x1fCarbbncCrate]?", "Carbon Crate", 1)]
+    [InlineData("Open xd (Common Crate]?", "Common Crate", 1)]
+    [InlineData("Open XIO (Common Crate]?", "Common Crate", 10)]
+    [InlineData("Open x11 [Bait Crate]?", "Bait Crate", 11)]
+    [InlineData("Open x2 [Moonlit Crate]?", "Moonlit Crate", 2)] // Not in the list of known crates.
+    public void PromptGivesTheTypeAndCount(string text, string crate, int count)
+    {
+        using var prompt = new Mat(68, 684, MatType.CV_8UC3, Scalar.Black);
+        Assert.Equal((crate, count), CrateRewardReader.ReadPrompt(prompt, 1369, (_, _) => [Line(text, 20)]));
+    }
+
+    [Fact]
+    public void SummaryAddsUpTheWholeRun()
+    {
+        var prompts = new List<string>(["Open x3 [Bait Crate]?", "Open x1 [Common Crate]?", "Open x2 [Bait Crate]?", "Open x1 [Bait Crate]?", "Open x1 [Bloop Cosmetic Crate]?"]);
+        // The first stack's latest look is blank, so its earlier one is used. The third is never readable.
+        AppraisalTextReader.Word[][] Bait(string item) => [Line("Opened Bait Crate", 448), Line(item, 474)];
+        var rewards = new Dictionary<int, AppraisalTextReader.Word[][]>
+        {
+            [10] = Bait("x6 Worm (Bait)"), [20] = [], [30] = Bait("+377 C$"), [40] = [], [50] = Bait("x4 Worm (Bait)"), [60] = [Line("Opened Bloop Cosmetic Crate", 468)],
+        };
+        // Each prompt and each look is a frame with a white strip of that many pixels, which every view keeps as black or white.
+        static int Look(Mat image)
+        {
+            using var gray = new Mat();
+            Cv2.CvtColor(image, gray, ColorConversionCodes.BGR2GRAY);
+            int white = Cv2.CountNonZero(gray);
+            return Math.Min(white, image.Rows * image.Cols - white);
+        }
+        using var tally = new CrateTally((image, _) => image.Rows < 100 ? [Line(prompts[Look(image) - 1], 20)] : rewards.GetValueOrDefault(Look(image), []));
+        int stack = 0;
+        void Open(params int[] looks)
+        {
+            using (var dialog = new Mat(1369, 2400, MatType.CV_8UC3, Scalar.Black))
+            {
+                Cv2.Rectangle(dialog, new Rect(1200, 600, ++stack, 1), Scalar.White, -1);
+                tally.Confirming(dialog);
+            }
+            tally.Opened();
+            foreach (int look in looks)
+            {
+                using var frame = new Mat(1369, 2400, MatType.CV_8UC3, Scalar.Black);
+                Cv2.Rectangle(frame, new Rect(2000, 800, look, 1), Scalar.White, -1);
+                tally.Reward(frame);
+            }
+        }
+        Assert.Null(tally.Summary());
+        Open(10, 20); Open(30); Open(40); Open(50); Open(60);
+        string summary = tally.Summary()!.ReplaceLineEndings("\n");
+        Assert.StartsWith("Opened 8 crates from 5 stacks.", summary);
+        Assert.Contains("Crates opened\n  6 × Bait Crate\n  1 × Bloop Cosmetic Crate\n  1 × Common Crate", summary);
+        Assert.Contains("Items obtained\n  377 C$\n  10 × Worm (Bait)", summary);
+        Assert.Contains("items from 1 stack could not be read", summary);
+        Assert.Contains("did not list an item for 1 stack.", summary);
+    }
+
+    [Fact]
+    public void AStackThatWasNotOpenedIsNotCounted()
+    {
+        using var tally = new CrateTally((_, _) => []);
+        tally.Opened(); tally.Opened(); tally.NotOpened();
+        Assert.StartsWith("Opened 1 crate from 1 stack.", tally.Summary());
+    }
+}

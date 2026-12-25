@@ -17,12 +17,18 @@ public class DetectionResult : IDisposable
 
     public bool FishFound { get; set; }
     public bool ReelProgressFound { get; set; }
+    /// <summary>The reel is running, but the game has taken control of the bar away.</summary>
+    public bool ControlStunned { get; set; }
+    /// <summary>The Oppressor's landing spot in this frame, in client pixels.</summary>
+    public ParryMark? Parry { get; set; }
     public bool? CatchNotificationFound { get; set; }
     public bool HasLiveReel => FishFound && (BarFound || ReelProgressFound);
     public MinigameTheme ResolvedTheme { get; set; } = MinigameTheme.Default;
     public int FishX { get; set; }
     /// <summary>Left and right of the Halibut Harpoon's "!", which belongs inside the control bar.</summary>
     public (double Left, double Right)? RailMark { get; set; }
+    /// <summary>The Noiseform's zones in this frame, in client pixels.</summary>
+    public IReadOnlyList<NoiseformZone>? Zones { get; set; }
     public double Error => FishFound && BarFound ? (FishX - BarCenter) : 0;
 
     public Mat? AnnotatedFrame { get; set; }
@@ -80,12 +86,21 @@ public class VisionProcessor
     private bool _ordinaryLayoutHint;
     private bool _duskwireHint;
     private bool _randomRodHint;
+    private bool _oppressorHint, _neverAfterHint;
+    private int _oppressorWidth, _oppressorMissed;
+    // While the ball hits, the reel can be unreadable for a moment. Its frets
+    // look like fish and bars to the other readers, so keep them off it.
+    private const int OppressorMissesAllowed = 45;
+    private bool _noiseformHint;
+    private int _noiseformWidth, _noiseformBarless;
+    // Its meter resembles other rods' meters, so it cannot hold the reel for long without the bar.
+    private const int NoiseformBarlessAllowed = 45;
     private Rect? _pointedCaptureHint;
     private Rect? _pointedMeterHint;
     private Size _pointedViewport;
     public Rect GetReelCaptureRegion(Rect ordinary,Size viewport)
     {
-        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=false;_pointedViewport=viewport;}
+        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=false;_pointedViewport=viewport;}
         var region=_pointedCaptureHint is Rect hint?(ordinary|hint)&new Rect(0,0,viewport.Width,viewport.Height):ordinary;
         return _duskwireHint ? new Rect(region.X,region.Y,region.Width,viewport.Height-region.Y) : region;
     }
@@ -262,7 +277,7 @@ public class VisionProcessor
     private MinigameTheme? _lockedTheme;
     private MinigameTheme? _candidateTheme;
     private int _themeMatches;
-    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; }
+    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
     private static void MaskBar(Mat hsv, Mat output, MinigameTheme theme)
     {
         switch (theme)
@@ -366,6 +381,18 @@ public class VisionProcessor
                 return reading;
             }
         }
+        if (theme is MinigameTheme.Oppressor or MinigameTheme.AutoCalibrate or MinigameTheme.Default
+            && ReadOppressor(crop, absOffsetX, absOffsetY, scaleFactor * 1080, theme, generateDebug) is { } oppressor)
+        {
+            oppressor.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            return oppressor;
+        }
+        if (theme is MinigameTheme.Noiseform or MinigameTheme.AutoCalibrate or MinigameTheme.Default
+            && ReadNoiseform(crop, absOffsetX, absOffsetY, scaleFactor * 1080, theme, generateDebug) is { } noiseform)
+        {
+            noiseform.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            return noiseform;
+        }
         // Re-prove the acquired pointed layout before scanning other families.
         // A miss still probes Duskwire and ordinary rods on this same frame.
         double familyMs = 0;
@@ -428,6 +455,17 @@ public class VisionProcessor
                         if (reel.Mark is Rect shown) Cv2.Rectangle(reading.AnnotatedFrame, shown, Scalar.Yellow, 2);
                     }
                 }
+                reading.FamilyProbeLatencyMs = familyMs;
+                reading.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                return reading;
+            }
+        }
+        if (automaticFamily || theme is MinigameTheme.Fabulous or MinigameTheme.LemonadeSerenade)
+        {
+            double height = scaleFactor * 1080;
+            if (ReadPainted(crop, absOffsetX, absOffsetY, height, theme, generateDebug) is { } reading)
+            {
+                result?.Dispose();
                 reading.FamilyProbeLatencyMs = familyMs;
                 reading.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 return reading;
@@ -500,6 +538,47 @@ public class VisionProcessor
                 return reading;
             }
         }
+        if (automaticFamily || theme is MinigameTheme.NeverAfter or MinigameTheme.Ruinous)
+        {
+            double height = scaleFactor * 1080;
+            var fill = NeverAfterReelDetector.MeasureFill(crop, absOffsetY, height);
+            var observed = fill.HasValue ? NeverAfterReelDetector.Find(crop, absOffsetY, height) : null;
+            // Only a bar and fish together start this reel. After that, its meter
+            // shows that it goes on while an effect hides one of them.
+            bool active = observed is { Marker: not null } || _neverAfterHint && fill.HasValue;
+            if (!active) _neverAfterHint = false;
+            if (active || theme == MinigameTheme.NeverAfter)
+            {
+                result?.Dispose();
+                var reading = new DetectionResult { DetectorPath = "NeverAfter", ResolvedTheme = MinigameTheme.NeverAfter };
+                if (active)
+                {
+                    _neverAfterHint = true;
+                    _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+                    _pointedCaptureHint = _pointedMeterHint = null;
+                    reading.ReelProgressFound = true;
+                    if (generateDebug) reading.AnnotatedFrame = crop.Clone();
+                    if (observed is { } reel)
+                    {
+                        reading.BarFound = true;
+                        reading.BarLeft = absOffsetX + reel.Body.Left;
+                        reading.BarRight = absOffsetX + reel.Body.Right;
+                        reading.BarWidth = reel.Body.Width;
+                        reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
+                        if (reading.AnnotatedFrame is { } frame) Cv2.Rectangle(frame, reel.Body, Scalar.LimeGreen, 2);
+                        if (reel.Marker is Rect fish)
+                        {
+                            reading.FishFound = true;
+                            reading.FishX = absOffsetX + fish.X + fish.Width / 2;
+                            if (reading.AnnotatedFrame is { } shown) Cv2.Rectangle(shown, fish, Scalar.Yellow, 2);
+                        }
+                    }
+                }
+                reading.FamilyProbeLatencyMs = familyMs;
+                reading.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                return reading;
+            }
+        }
         var duskwire=ReadDuskwire(crop,absOffsetX,absOffsetY,scaleFactor*1080,theme,generateDebug);
         if(duskwire is not null || theme==MinigameTheme.Duskwire)
         {
@@ -533,6 +612,132 @@ public class VisionProcessor
         result.FamilyProbeLatencyMs=familyMs;
         result.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         return result;
+    }
+
+    /// <summary>
+    /// Reads the Fabulous Rod and Lemonade Serenade. Null when neither is shown,
+    /// unless one of them is the selected theme.
+    /// </summary>
+    private DetectionResult? ReadPainted(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
+    {
+        Rect body, marker;
+        MinigameTheme rod;
+        if (theme != MinigameTheme.LemonadeSerenade && FabulousReelDetector.Find(crop, y, height) is { } fabulous)
+            (body, marker, rod) = (fabulous.Body, fabulous.Marker, MinigameTheme.Fabulous);
+        else if (theme != MinigameTheme.Fabulous && LemonadeSerenadeReelDetector.Find(crop, y, height) is { } lemonade)
+            (body, marker, rod) = (lemonade.Body, lemonade.Marker, MinigameTheme.LemonadeSerenade);
+        else return theme is MinigameTheme.Fabulous or MinigameTheme.LemonadeSerenade
+            ? new DetectionResult { DetectorPath = theme.ToString(), ResolvedTheme = theme } : null;
+
+        _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+        _pointedCaptureHint = _pointedMeterHint = null;
+        var reading = new DetectionResult { DetectorPath = rod.ToString(), ResolvedTheme = rod,
+            BarFound = true, BarLeft = x + body.Left, BarRight = x + body.Right, BarWidth = body.Width,
+            BarCenter = x + body.Left + body.Width / 2.0,
+            FishFound = true, FishX = x + marker.X + marker.Width / 2,
+            ReelProgressFound = MeasureReelProgressFill(crop, y, height, rod).HasValue };
+        if (debug)
+        {
+            reading.AnnotatedFrame = crop.Clone();
+            Cv2.Rectangle(reading.AnnotatedFrame, body, Scalar.LimeGreen, 2);
+            Cv2.Rectangle(reading.AnnotatedFrame, marker, Scalar.Yellow, 2);
+        }
+        return reading;
+    }
+
+    private DetectionResult? ReadOppressor(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
+    {
+        bool selected = theme == MinigameTheme.Oppressor;
+        if (!_oppressorHint) _oppressorWidth = _oppressorMissed = 0;
+        var observed = OppressorReelDetector.Find(crop, y, height, _oppressorHint || selected, _oppressorWidth, out bool wholeBar, out bool shaken);
+        double? fill = OppressorReelDetector.MeasureFill(crop, y, height);
+        // Bar and blade together identify the rod. After that, the bar, the
+        // fretboard or the stun keeps the frets away from the other readers.
+        bool acquired = observed is { Blade: not null };
+        bool stunned = !acquired && (_oppressorHint || selected) && OppressorReelDetector.IsStunned(crop, y, height);
+        bool neck = observed.HasValue || stunned || shaken || (_oppressorHint || selected) && OppressorReelDetector.ShowsNeck(crop, y, height);
+        bool continuing = (_oppressorHint || selected) && neck;
+        if (!acquired && !continuing)
+        {
+            if (_oppressorHint && ++_oppressorMissed <= OppressorMissesAllowed)
+                return new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor,
+                    Parry = OppressorParryDetector.Find(crop, x, y, height) };
+            _oppressorHint = false;
+            return selected ? new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor } : null;
+        }
+        _oppressorHint = true;
+        _oppressorMissed = 0;
+        if (wholeBar && observed is { } full) _oppressorWidth = full.Body.Width;
+        _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+        _pointedCaptureHint = _pointedMeterHint = null;
+        var reading = new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor,
+            ReelProgressFound = fill.HasValue && neck, ControlStunned = stunned,
+            Parry = stunned ? null : OppressorParryDetector.Find(crop, x, y, height), AnnotatedFrame = debug ? crop.Clone() : null };
+        // The reel is still up, so there is no catch to look for yet. That search
+        // takes about ten times longer than a frame and outlasts the parry window.
+        if (observed.HasValue || stunned) reading.CatchNotificationFound = false;
+        if (observed is not { } reel) return reading;
+        reading.BarFound = true;
+        reading.BarLeft = x + reel.Body.Left;
+        reading.BarRight = x + reel.Body.Right;
+        reading.BarWidth = reel.Body.Width;
+        reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
+        if (reel.Blade is Rect blade)
+        {
+            reading.FishFound = true;
+            reading.FishX = x + blade.X + blade.Width / 2;
+        }
+        if (reading.AnnotatedFrame is { } frame)
+        {
+            Cv2.Rectangle(frame, reel.Body, Scalar.LimeGreen, 2);
+            if (reel.Blade is Rect marker) Cv2.Rectangle(frame, marker, Scalar.Yellow, 2);
+        }
+        return reading;
+    }
+
+    private DetectionResult? ReadNoiseform(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
+    {
+        bool selected = theme == MinigameTheme.Noiseform;
+        if (!_noiseformHint) _noiseformWidth = _noiseformBarless = 0;
+        var observed = NoiseformReelDetector.Find(crop, y, height, _noiseformWidth);
+        bool acquired = observed is { BothArrows: true, Marker: not null };
+        _noiseformBarless = observed is { Body: not null } ? 0 : _noiseformBarless + 1;
+        if (_noiseformBarless > NoiseformBarlessAllowed) _noiseformHint = false;
+        double? fill = acquired || _noiseformHint || selected ? NoiseformReelDetector.MeasureFill(crop, y, height) : null;
+        // Arrows, marker and meter together identify the rod. After that, any of
+        // them keeps its green decoration away from the other readers.
+        if (!(acquired && fill.HasValue) && !((_noiseformHint || selected) && (observed.HasValue || fill.HasValue)))
+        {
+            _noiseformHint = false;
+            return selected ? new DetectionResult { DetectorPath = "Noiseform", ResolvedTheme = MinigameTheme.Noiseform } : null;
+        }
+        _noiseformHint = true;
+        _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+        _pointedCaptureHint = _pointedMeterHint = null;
+        var reading = new DetectionResult { DetectorPath = "Noiseform", ResolvedTheme = MinigameTheme.Noiseform,
+            ReelProgressFound = fill.HasValue, AnnotatedFrame = debug ? crop.Clone() : null };
+        if (observed is not { } reel) return reading;
+        reading.Zones = reel.Zones.Select(z => new NoiseformZone(z.Shape, x + z.Left, x + z.Right)).ToArray();
+        if (reel.Body is Rect body)
+        {
+            if (reel.BothArrows) _noiseformWidth = body.Width;
+            reading.BarFound = true;
+            reading.BarLeft = x + body.Left;
+            reading.BarRight = x + body.Right;
+            reading.BarWidth = body.Width;
+            reading.BarCenter = reading.BarLeft + body.Width / 2.0;
+        }
+        if (reel.Marker is Rect marker)
+        {
+            reading.FishFound = true;
+            reading.FishX = x + marker.X + marker.Width / 2;
+        }
+        if (reading.AnnotatedFrame is { } frame)
+        {
+            if (reel.Body is Rect shownBody) Cv2.Rectangle(frame, shownBody, Scalar.LimeGreen, 2);
+            if (reel.Marker is Rect shownMarker) Cv2.Rectangle(frame, shownMarker, Scalar.Yellow, 2);
+        }
+        return reading;
     }
 
     private DetectionResult ProcessTrackLegacy(Mat crop, int absOffsetX, int absOffsetY, double scaleFactor, MinigameTheme theme, bool generateDebug)
@@ -704,6 +909,14 @@ public class VisionProcessor
         // Catch text and the displayed fish can satisfy both bar and needle
         // geometry after Glorp's track vanishes. A confirmed player catch
         // banner without a progress meter must end that false reel.
+        // A blurred snowflake drifting over dark clothing passes for a tiny bar
+        // with a needle. No bar this narrow has been seen without its meter.
+        if (result.BarFound && !result.ReelProgressFound && result.BarWidth < viewportHeight * .06)
+        {
+            result.BarFound = result.FishFound = false;
+            result.BarLeft = result.BarRight = result.BarWidth = result.FishX = 0;
+            result.BarCenter = 0;
+        }
         if (result.BarFound && !result.ReelProgressFound)
         {
             var (banner, bannerHeight) = _bannerContext ?? (crop, viewportHeight);
@@ -875,7 +1088,12 @@ public class VisionProcessor
         return result;
     }
 
-    private static DetectionResult ProcessDoomsekkar(Mat crop, int offsetX, int offsetY, double height, bool debug)
+    // Doomsekkar's bar width follows the player's Control stat (514 px at
+    // 1369 px tall without it, ~1020 px with +0.2). Pumpkin bombs and the
+    // capture edge can hide one end, so the last fully visible width is kept.
+    private DoomsekkarBarState _doomBar = new();
+
+    private DetectionResult ProcessDoomsekkar(Mat crop, int offsetX, int offsetY, double height, bool debug)
     {
         var result = new DetectionResult { ResolvedTheme = MinigameTheme.Doomsekkar };
 
@@ -954,6 +1172,10 @@ public class VisionProcessor
                 }
             }
         }
+        // The current meter is a purple frame (about 0.73 h wide, starting about
+        // 0.36 h left of centre) whose fill runs magenta to green, so a green
+        // strip at the rail never appears while progress is low.
+        if (!result.ReelProgressFound) result.ReelProgressFound = FindDoomsekkarMeter(crop, offsetY, height);
 
         // 3. Fish Target (Green Pumpkin Flame/Contour + Black Stalk Projection)
         int fTop = 0;
@@ -1006,8 +1228,43 @@ public class VisionProcessor
                 }
             }
 
+            // The stalk itself is near-black (V <= 35) and runs most of the strip.
+            // It is the steadiest mark: the pumpkin's top can be on fire instead
+            // of green, and falling bombs have green outlines of their own.
+            using var stalkMask = new Mat();
+            Cv2.InRange(fHsv, new Scalar(0, 0, 0), new Scalar(179, 255, 35), stalkMask);
+            using var stalkCols = new Mat();
+            Cv2.Reduce(stalkMask, stalkCols, ReduceDimension.Row, ReduceTypes.Avg, MatType.CV_32F);
+            // It also reaches down to the bar, unlike dark spots higher up.
+            using var stalkLower = new Mat(stalkMask, new Rect(0, stalkMask.Height / 2, stalkMask.Width, stalkMask.Height - stalkMask.Height / 2));
+            using var lowerCols = new Mat();
+            Cv2.Reduce(stalkLower, lowerCols, ReduceDimension.Row, ReduceTypes.Avg, MatType.CV_32F);
+            // It is narrow, so dark scenery (rocks, shadow) is ruled out by
+            // requiring the columns a little to either side to be much lighter.
+            int stalkSide = Math.Max(4, (int)(height * 0.02));
+            int stalkX = -1; float stalkBest = 0;
+            for (int x = 0; x < crop.Width; x++)
+            {
+                float v = stalkCols.At<float>(0, x);
+                if (v < 90 || lowerCols.At<float>(0, x) < 90) continue;
+                // At the capture edge only the inner side can be checked.
+                float side = Math.Max(x >= stalkSide ? stalkCols.At<float>(0, x - stalkSide) : 0,
+                    x + stalkSide < crop.Width ? stalkCols.At<float>(0, x + stalkSide) : 0);
+                if (v - side >= 60 && v - side > stalkBest) { stalkBest = v - side; stalkX = x; }
+            }
+            // A green pumpkin with a strong stalk under it is still preferred:
+            // the stalk can bend, which spreads it over several columns.
+            float pumpkinStalk = 0;
+            for (int x = Math.Max(0, (int)(detectedX - stalkSide)); x <= Math.Min(crop.Width - 1, (int)(detectedX + stalkSide)); x++)
+                pumpkinStalk = Math.Max(pumpkinStalk, stalkCols.At<float>(0, x));
+            bool pumpkinAnchored = bestFishScore > 0 && pumpkinStalk >= 60 && detectedX >= railMinX - height * 0.04 && detectedX <= railMaxX + height * 0.04;
+            if (!pumpkinAnchored && stalkX >= 0 && stalkX >= railMinX - height * 0.04 && stalkX <= railMaxX + height * 0.04)
+            {
+                result.FishFound = true;
+                result.FishX = offsetX + stalkX;
+            }
             // A valid pumpkin fish glyph must be anchored to a dark stalk
-            if (bestFishScore > 0 && bestStalkVal >= 50 && detectedX >= railMinX - height * 0.04 && detectedX <= railMaxX + height * 0.04)
+            else if (bestFishScore > 0 && bestStalkVal >= 50 && detectedX >= railMinX - height * 0.04 && detectedX <= railMaxX + height * 0.04)
             {
                 result.FishFound = true;
                 result.FishX = offsetX + (int)Math.Round(detectedX);
@@ -1055,120 +1312,22 @@ public class VisionProcessor
         }
 
         // 4. Control Bar Extraction
+        // The bar is a bright purple body over the dark purple track (V ~50), and
+        // its width follows the player's Control stat, so it is measured rather
+        // than assumed. Pumpkin bombs are the same purple but hang below the
+        // bar; their columns neither extend nor end the bar.
+        if (result.FishFound || result.ReelProgressFound)
         {
-            Cv2.BitwiseOr(purple, lime, combined);
-
-                using var colSum = new Mat();
-                Cv2.Reduce(combined, colSum, ReduceDimension.Row, ReduceTypes.Avg, MatType.CV_32F);
-                using var colThresh = new Mat();
-                Cv2.InRange(colSum, new Scalar(255 * 0.30), new Scalar(255), colThresh);
-
-                using var sBridge = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(Math.Max(5, (int)(height * 0.015)), 1));
-                Cv2.MorphologyEx(colThresh, colThresh, MorphTypes.Close, sBridge);
-                Cv2.FindContours(colThresh, out Point[][] bContours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
-
-                var segments = new List<Rect>();
-                foreach (var c in bContours)
-                {
-                    var b = Cv2.BoundingRect(c);
-                    if (b.Width >= height * 0.05)
-                    {
-                        segments.Add(b);
-                    }
-                }
-                segments.Sort((a, b) => a.X.CompareTo(b.X));
-
-                double expectedBarW = height * 0.3755;
-                double maxAllowedW = height * 0.44;
-                double maxGap = height * 0.085;
-                var merged = new List<Rect>();
-                foreach (var seg in segments)
-                {
-                    if (merged.Count > 0)
-                    {
-                        var last = merged[^1];
-                        int gap = seg.X - (last.X + last.Width);
-                        int combinedW = (seg.X + seg.Width) - last.X;
-                        if (gap >= 0 && gap <= maxGap && combinedW <= maxAllowedW)
-                        {
-                            merged[^1] = new Rect(last.X, last.Y, combinedW, Math.Max(last.Height, seg.Height));
-                            continue;
-                        }
-                    }
-                    merged.Add(seg);
-                }
-
-                Rect? bestBar = null;
-                double minDiff = double.MaxValue;
-                foreach (var box in merged)
-                {
-                    Rect candidate = box;
-                    // If bar fused with left rail, extract the bar at the right end
-                    if (candidate.X <= railMinX + height * 0.05 && candidate.Width > expectedBarW + height * 0.04)
-                    {
-                        int right = candidate.Right;
-                        int left = Math.Max((int)railMinX, right - (int)expectedBarW);
-                        candidate = new Rect(left, candidate.Y, right - left, candidate.Height);
-                    }
-                    // If bar fused with right rail, extract the bar at the left end
-                    else if (candidate.Right >= railMaxX - height * 0.05 && candidate.Width > expectedBarW + height * 0.04)
-                    {
-                        int left = candidate.X;
-                        int right = Math.Min((int)railMaxX, left + (int)expectedBarW);
-                        candidate = new Rect(left, candidate.Y, right - left, candidate.Height);
-                    }
-
-                    if (candidate.Width >= height * 0.25 && candidate.Width <= height * 0.65)
-                    {
-                        if (candidate.X < railMinX - height * 0.05 || candidate.Right > railMaxX + height * 0.05)
-                            continue;
-
-                        double diff = Math.Abs(candidate.Width - expectedBarW);
-                        if (diff < minDiff)
-                        {
-                            minDiff = diff;
-                            bestBar = candidate;
-                        }
-                    }
-                }
-
-                if (bestBar is Rect bar && (result.FishFound || result.ReelProgressFound))
-                {
-                    double left = bar.Left;
-                    double right = bar.Right;
-                    double width = bar.Width;
-
-                    if (width > expectedBarW + height * 0.025)
-                    {
-                        bool atLeftWall = Math.Abs(bar.Left - railMinX) < height * 0.04;
-                        bool atRightWall = Math.Abs(bar.Right - railMaxX) < height * 0.04;
-
-                        if (atLeftWall)
-                        {
-                            left = railMinX;
-                            right = left + expectedBarW;
-                        }
-                        else if (atRightWall)
-                        {
-                            right = railMaxX;
-                            left = right - expectedBarW;
-                        }
-                        else
-                        {
-                            double center = (bar.Left + bar.Right) / 2.0;
-                            left = center - expectedBarW / 2.0;
-                            right = center + expectedBarW / 2.0;
-                        }
-                        width = right - left;
-                    }
-
-                    result.BarFound = true;
-                    result.BarLeft = offsetX + (int)Math.Round(left);
-                    result.BarRight = offsetX + (int)Math.Round(right);
-                    result.BarWidth = (int)Math.Round(width);
-                    result.BarCenter = (result.BarLeft + result.BarRight) / 2.0;
-                }
+            var bar = MeasureDoomsekkarBar(crop, offsetY, height, _doomBar);
+            if (bar is { } b)
+            {
+                result.BarFound = true;
+                result.BarLeft = offsetX + b.Left;
+                result.BarRight = offsetX + b.Right;
+                result.BarWidth = b.Right - b.Left;
+                result.BarCenter = (result.BarLeft + result.BarRight) / 2.0;
             }
+        }
 
         if (!result.FishFound && !result.BarFound)
         {
@@ -1192,12 +1351,360 @@ public class VisionProcessor
         return result;
     }
 
+    private static Mat DoomsekkarPurple(Mat bgr)
+    {
+        using var hsv = new Mat();
+        Cv2.CvtColor(bgr, hsv, ColorConversionCodes.BGR2HSV);
+        var mask = new Mat();
+        Cv2.InRange(hsv, new Scalar(120, 60, 110), new Scalar(170, 255, 255), mask);
+        return mask;
+    }
+
+    /// <summary>
+    /// Finds the Doomsekkar progress meter by its solid purple frame border:
+    /// a row with an unbroken purple run of at least half the viewport height
+    /// starting about 0.36 h left of the capture centre.
+    /// </summary>
+    internal static bool FindDoomsekkarMeter(Mat crop, int offsetY, double height)
+    {
+        int top = Math.Max(0, (int)(height * 0.915) - offsetY);
+        int bottom = Math.Min(crop.Height, (int)(height * 0.965) - offsetY);
+        if (bottom - top < 3) return false;
+        using var strip = new Mat(crop, new Rect(0, top, crop.Width, bottom - top));
+        using var purple = DoomsekkarPurple(strip);
+        int gapAllowed = Math.Max(2, (int)(height * 0.02));
+        double expectedLeft = crop.Width / 2.0 - height * 0.362;
+        var idx = purple.GetGenericIndexer<byte>();
+        for (int y = 0; y < purple.Height; y++)
+        {
+            int runStart = -1, lastOn = -1;
+            for (int x = 0; x <= purple.Width; x++)
+            {
+                bool on = x < purple.Width && idx[y, x] != 0;
+                if (on)
+                {
+                    if (runStart < 0 || x - lastOn > gapAllowed) runStart = x;
+                    lastOn = x;
+                    continue;
+                }
+                if (runStart >= 0 && (x == purple.Width || x - lastOn > gapAllowed))
+                {
+                    if (lastOn - runStart >= height * 0.5 && Math.Abs(runStart - expectedLeft) <= height * 0.07)
+                        return true;
+                    runStart = -1;
+                }
+            }
+        }
+        return false;
+    }
+
+    internal readonly record struct DoomsekkarBar(int Left, int Right);
+
+    /// <summary>
+    /// Measures the Doomsekkar control bar in crop coordinates. Columns under a
+    /// pumpkin bomb are unknown: they join bar columns on both sides but never
+    /// end the bar. An end hidden by a bomb or cut off by the capture edge takes
+    /// the last fully visible width.
+    /// </summary>
+    internal static DoomsekkarBar? MeasureDoomsekkarBar(Mat crop, int offsetY, double height, DoomsekkarBarState state)
+    {
+        int bandTop = Math.Max(0, (int)(height * 0.80) - offsetY);
+        int bandBottom = Math.Min(crop.Height, (int)(height * 0.905) - offsetY);
+        if (bandBottom - bandTop < 10) return null;
+        using var band = new Mat(crop, new Rect(0, bandTop, crop.Width, bandBottom - bandTop));
+        using var purple = DoomsekkarPurple(band);
+        using var bandHsv = new Mat();
+        using var lime = new Mat();
+        Cv2.CvtColor(band, bandHsv, ColorConversionCodes.BGR2HSV);
+        // The bar's outline and teeth, and a fading bomb, are lime green.
+        Cv2.InRange(bandHsv, new Scalar(35, 40, 90), new Scalar(85, 255, 255), lime);
+        using var any = new Mat();
+        Cv2.BitwiseOr(purple, lime, any);
+        int w = purple.Width, h = purple.Height;
+        var idx = purple.GetGenericIndexer<byte>();
+        var anyIdx = any.GetGenericIndexer<byte>();
+        // Bombs are a paler lavender than the bar, with a lime mouth.
+        using var pale = new Mat();
+        Cv2.InRange(bandHsv, new Scalar(115, 25, 100), new Scalar(170, 255, 255), pale);
+        var paleIdx = pale.GetGenericIndexer<byte>();
+
+        // Bar rows: wide purple rows (bombs alone are about 0.08 h each).
+        var rowCount = new int[h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (idx[y, x] != 0) rowCount[y]++;
+        // A row of bombs can be as wide as a short bar; the bar's rows are wider.
+        double wideRow = Math.Max(height * 0.28, rowCount.DefaultIfEmpty(0).Max() * 0.6);
+        int bestTop = -1, bestBottom = -1, runTop = -1, gap = 0;
+        for (int y = 0; y <= h; y++)
+        {
+            bool wide = y < h && rowCount[y] >= wideRow;
+            if (wide) { if (runTop < 0) runTop = y; gap = 0; continue; }
+            if (runTop >= 0 && y < h && ++gap <= 2) continue;
+            if (runTop >= 0)
+            {
+                int end = y - gap;
+                if (end - runTop > bestBottom - bestTop) { bestTop = runTop; bestBottom = end; }
+                runTop = -1; gap = 0;
+            }
+        }
+        int barH = bestBottom - bestTop;
+        if (bestTop < 0 || barH < height * 0.012) return MeasureDimDoomsekkarBar(bandHsv, anyIdx, paleIdx, height, state);
+
+        int coreTop = bestTop + barH / 4, coreBottom = Math.Max(coreTop + 1, bestBottom - barH / 4);
+        // Bombs hang about 0.025 h below the bar; the bar's pale lower edge ends sooner.
+        int margin = Math.Max(6, (int)(height * 0.012)), probe = Math.Max(6, (int)(height * 0.010));
+        int belowTop = Math.Min(h, bestBottom + margin), belowBottom = Math.Min(h, belowTop + probe);
+        int aboveBottom = Math.Max(0, bestTop - margin), aboveTop = Math.Max(0, aboveBottom - probe);
+
+        // 'B' bar, 'P' bomb (purple beyond the bar's rows), 'N' neither.
+        var kind = new char[w];
+        for (int x = 0; x < w; x++)
+        {
+            int core = 0, below = 0, above = 0;
+            for (int y = coreTop; y < coreBottom; y++) if (anyIdx[y, x] != 0) core++;
+            for (int y = belowTop; y < belowBottom; y++) if (paleIdx[y, x] != 0 || anyIdx[y, x] != 0) below++;
+            for (int y = aboveTop; y < aboveBottom; y++) if (paleIdx[y, x] != 0) above++;
+            bool bomb = belowBottom > belowTop && below * 10 >= (belowBottom - belowTop) * 4;
+            kind[x] = bomb ? 'P' : core * 2 >= coreBottom - coreTop ? 'B' : 'N';
+        }
+        // Only bomb-wide purple counts: the bar's own end caps rise a few pixels
+        // past its rows. A bomb's round sides reach the bar rows but not the
+        // probe rows, so each bomb is widened before use.
+        int pad = Math.Max(2, (int)(height * 0.02));
+        int minBomb = Math.Max(4, (int)(height * 0.03));
+        var bombCols = new bool[w];
+        for (int x = 0; x < w;)
+        {
+            if (kind[x] != 'P') { x++; continue; }
+            int end = x; while (end < w && kind[end] == 'P') end++;
+            if (end - x >= minBomb) for (int i = x; i < end; i++) bombCols[i] = true;
+            else for (int i = x; i < end; i++) kind[i] = 'B';
+            x = end;
+        }
+        for (int x = 0; x < w; x++)
+            if (bombCols[x])
+                for (int i = Math.Max(0, x - pad); i <= Math.Min(w - 1, x + pad); i++) kind[i] = 'P';
+
+        int maxGap = Math.Max(3, (int)(height * 0.035));
+        DoomsekkarBar? best = null; int bestCount = 0;
+        for (int x = 0; x < w;)
+        {
+            if (kind[x] != 'B') { x++; continue; }
+            int left = x, right = x + 1, count = 0, nGap = 0;
+            for (int i = x; i < w; i++)
+            {
+                if (kind[i] == 'B') { count++; right = i + 1; nGap = 0; }
+                else if (kind[i] == 'N' && ++nGap > maxGap) break;
+            }
+            if (count > bestCount) { bestCount = count; best = new DoomsekkarBar(left, right); }
+            x = right + 1;
+        }
+        if (best is not { } found || bestCount < height * 0.12) return null;
+
+        // A bomb's arms and outline are lime and reach the bar's rows beside it,
+        // so a short stretch of bar columns that ends at a bomb belongs to it.
+        int armMax = Math.Max(4, (int)(height * 0.04));
+        // A stretch between two bombs is bar, and so is one at the capture edge,
+        // but not one with the bomb's body or arms above it as well.
+        int CoveredAbove(int from, int to)
+        {
+            int n = 0;
+            for (int x = from; x < to; x++)
+            {
+                int a = 0;
+                for (int y = aboveTop; y < aboveBottom; y++) if (paleIdx[y, x] != 0 || anyIdx[y, x] != 0) a++;
+                if (aboveBottom > aboveTop && a * 10 >= (aboveBottom - aboveTop) * 4) n++;
+            }
+            return n;
+        }
+        int TrimLeft(int left, int right)
+        {
+            if (left <= 1 || kind[left - 1] == 'P') return left;
+            int i = left;
+            while (i < right && kind[i] != 'P') i++;
+            if (i >= right || i - left > armMax || CoveredAbove(left, i) * 2 < i - left) return left;
+            while (i < right && kind[i] != 'B') i++;
+            return i;
+        }
+        int TrimRight(int left, int right)
+        {
+            if (right >= w - 1 || kind[right] == 'P') return right;
+            int i = right - 1;
+            while (i >= left && kind[i] != 'P') i--;
+            if (i < left || right - 1 - i > armMax || CoveredAbove(i + 1, right) * 2 < right - 1 - i) return right;
+            while (i >= left && kind[i] != 'B') i--;
+            return i + 1;
+        }
+        // A sliver of vine or track a short gap away from the bar is not its end.
+        int minSegment = Math.Max(3, (int)(height * 0.02));
+        while (true)
+        {
+            int end = found.Left; while (end < found.Right && kind[end] == 'B') end++;
+            if (end - found.Left >= minSegment || end >= found.Right || kind[end] != 'N') break;
+            int next = end; while (next < found.Right && kind[next] == 'N') next++;
+            if (next >= found.Right || kind[next] != 'B') break;
+            found = found with { Left = next };
+        }
+        while (true)
+        {
+            int start = found.Right; while (start > found.Left && kind[start - 1] == 'B') start--;
+            if (found.Right - start >= minSegment || start <= found.Left || kind[start - 1] != 'N') break;
+            int prev = start; while (prev > found.Left && kind[prev - 1] == 'N') prev--;
+            if (prev <= found.Left || kind[prev - 1] != 'B') break;
+            found = found with { Right = prev };
+        }
+        int trimmedLeft = TrimLeft(found.Left, found.Right);
+        int trimmedRight = TrimRight(trimmedLeft, found.Right);
+        if (trimmedRight - trimmedLeft < height * 0.12) return null;
+        var bar = new DoomsekkarBar(trimmedLeft, trimmedRight);
+        // Until a whole bar has been seen, assume the width of a bar with no
+        // Control stat.
+        if (state.Height != height) { state.Height = height; state.Learned = state.Candidate = 0; state.PrevLeft = null; }
+        if (state.Learned <= 0) state.Learned = Math.Round(height * 0.3755);
+
+        // How far each end could really reach: to the far side of an adjacent
+        // bomb, or anywhere past the capture edge. Zero means the end is seen.
+        const int Unbounded = 1 << 20;
+        int ReachLeft()
+        {
+            if (bar.Left <= 1) return Unbounded;
+            int i = bar.Left - 1, skipped = 0;
+            while (i >= 0 && kind[i] != 'P' && skipped < pad) { i--; skipped++; }
+            if (i < 0 || kind[i] != 'P') return 0;
+            while (i >= 0 && kind[i] == 'P') i--;
+            return i < 0 ? Unbounded : bar.Left - (i + 1);
+        }
+        int ReachRight()
+        {
+            if (bar.Right >= w - 1) return Unbounded;
+            int i = bar.Right, skipped = 0;
+            while (i < w && kind[i] != 'P' && skipped < pad) { i++; skipped++; }
+            if (i >= w || kind[i] != 'P') return 0;
+            while (i < w && kind[i] == 'P') i++;
+            return i >= w ? Unbounded : i - bar.Right;
+        }
+        int reachL = ReachLeft(), reachR = ReachRight();
+        int width = bar.Right - bar.Left;
+
+        DoomsekkarBar resultBar = bar;
+        if (reachL == 0 && reachR == 0)
+        {
+            // Two agreeing frames, so one misread end cannot set the width.
+            if (width >= height * 0.15 && width <= height * 1.25)
+            {
+                if (Math.Abs(width - state.Candidate) <= width * 0.03) state.Learned = width;
+                state.Candidate = width;
+            }
+        }
+        else if (state.Learned > width)
+        {
+            int missing = (int)Math.Round(state.Learned) - width;
+            if (reachL == 0) resultBar = bar with { Right = bar.Right + Math.Min(missing, reachR) };
+            else if (reachR == 0) resultBar = bar with { Left = bar.Left - Math.Min(missing, reachL) };
+            else
+            {
+                // Both ends hidden: keep the left end where it was last seen if
+                // that is still possible, otherwise split the difference.
+                int left = state.PrevLeft is int prev && prev <= bar.Left && prev >= bar.Left - reachL
+                    ? prev : bar.Left - Math.Min(reachL, missing / 2);
+                int right = Math.Max(bar.Right, Math.Min(left + (int)Math.Round(state.Learned), bar.Right + reachR));
+                resultBar = new DoomsekkarBar(left, right);
+            }
+        }
+        state.PrevLeft = resultBar.Left;
+        return resultBar;
+    }
+
+    /// <summary>
+    /// While the fish is outside it the bar dims to nearly the track's colour
+    /// (V ~95 against ~60), too close for a fixed threshold. Using the last full
+    /// width, this places the window of that width that is brightest relative to
+    /// the rest of the track. Bomb columns count as neither.
+    /// </summary>
+    private static DoomsekkarBar? MeasureDimDoomsekkarBar(Mat bandHsv, Mat.Indexer<byte> anyIdx, Mat.Indexer<byte> paleIdx,
+        double height, DoomsekkarBarState state)
+    {
+        int full = (int)Math.Round(state.Learned);
+        if (full <= 0) return null;
+        int w = bandHsv.Width, h = bandHsv.Height;
+        using var track = new Mat();
+        Cv2.InRange(bandHsv, new Scalar(120, 90, 35), new Scalar(150, 255, 255), track);
+        var tIdx = track.GetGenericIndexer<byte>();
+        int top = -1, bottom = -1, runTop = -1;
+        for (int y = 0; y <= h; y++)
+        {
+            int count = 0;
+            if (y < h) for (int x = 0; x < w; x++) if (tIdx[y, x] != 0) count++;
+            if (y < h && count >= w * 0.6) { if (runTop < 0) runTop = y; continue; }
+            if (runTop >= 0 && y - runTop > bottom - top) { top = runTop; bottom = y; }
+            runTop = -1;
+        }
+        int rows = bottom - top;
+        if (top < 0 || rows < height * 0.012) return null;
+        int coreTop = top + rows / 4, coreBottom = Math.Max(coreTop + 1, bottom - rows / 4);
+        int margin = Math.Max(6, (int)(height * 0.012)), probe = Math.Max(6, (int)(height * 0.010));
+        int belowTop = Math.Min(h, bottom + margin), belowBottom = Math.Min(h, belowTop + probe);
+
+        var vIdx = bandHsv.GetGenericIndexer<Vec3b>();
+        var score = new double[w];
+        var bomb = new bool[w];
+        for (int x = 0; x < w; x++)
+        {
+            int below = 0; double v = 0;
+            for (int y = belowTop; y < belowBottom; y++) if (paleIdx[y, x] != 0 || anyIdx[y, x] != 0) below++;
+            bomb[x] = belowBottom > belowTop && below * 10 >= (belowBottom - belowTop) * 4;
+            for (int y = coreTop; y < coreBottom; y++) v += vIdx[y, x].Item2;
+            score[x] = v / (coreBottom - coreTop);
+        }
+        int pad = Math.Max(2, (int)(height * 0.02));
+        var hidden = new bool[w];
+        for (int x = 0; x < w; x++)
+            if (bomb[x]) for (int i = Math.Max(0, x - pad); i <= Math.Min(w - 1, x + pad); i++) hidden[i] = true;
+        var visible = Enumerable.Range(0, w).Where(x => !hidden[x]).Select(x => score[x]).OrderBy(s => s).ToArray();
+        if (visible.Length < w / 4) return null;
+        double baseline = visible[visible.Length / 2];
+
+        var excess = new double[w + 1];
+        var seen = new int[w + 1];
+        for (int x = 0; x < w; x++)
+        {
+            excess[x + 1] = excess[x] + (hidden[x] ? 0 : score[x] - baseline);
+            seen[x + 1] = seen[x] + (hidden[x] ? 0 : 1);
+        }
+        int minVisible = (int)(height * 0.15);
+        int bestLeft = 0; double bestExcess = double.MinValue;
+        for (int left = minVisible - full; left <= w - minVisible; left++)
+        {
+            int a = Math.Max(0, left), b = Math.Min(w, left + full);
+            double e = excess[b] - excess[a];
+            if (e > bestExcess) { bestExcess = e; bestLeft = left; }
+        }
+        int ia = Math.Max(0, bestLeft), ib = Math.Min(w, bestLeft + full);
+        int inside = seen[ib] - seen[ia], outside = seen[w] - inside;
+        if (inside < minVisible / 2 || outside < minVisible / 2) return null;
+        double sumAll = 0; for (int x = 0; x < w; x++) if (!hidden[x]) sumAll += score[x];
+        double sumIn = excess[ib] - excess[ia] + inside * baseline;
+        double contrast = sumIn / inside - (sumAll - sumIn) / outside;
+        if (contrast < 12) return null;
+        return new DoomsekkarBar(bestLeft, bestLeft + full);
+    }
+
+    internal sealed class DoomsekkarBarState
+    {
+        public double Height, Learned, Candidate;
+        public int? PrevLeft;
+    }
+
     private static bool DetectReelProgress(Mat crop, int offsetY, double viewportHeight, bool glorp = false, bool fillOnly = false)
         => FindReelProgress(crop,offsetY,viewportHeight,glorp,fillOnly).HasValue;
 
     public static double? MeasureReelProgressFill(Mat crop, int offsetY, double viewportHeight, MinigameTheme theme=MinigameTheme.Default)
     {
         if(crop.Empty() || viewportHeight<200) return null;
+        if(theme==MinigameTheme.Oppressor) return OppressorReelDetector.MeasureFill(crop, offsetY, viewportHeight);
+        if(theme==MinigameTheme.Noiseform) return NoiseformReelDetector.MeasureFill(crop, offsetY, viewportHeight);
+        if(theme==MinigameTheme.NeverAfter) return NeverAfterReelDetector.MeasureFill(crop, offsetY, viewportHeight);
+        if(theme==MinigameTheme.Fabulous)return FabulousReelDetector.MeasureFill(crop,offsetY,viewportHeight);
+        if(theme==MinigameTheme.LemonadeSerenade)return LemonadeSerenadeReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.HalibutHarpoon)return HalibutReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme is MinigameTheme.Duskwire or MinigameTheme.RandomRod)
             return MeasureBlackReelFill(crop, offsetY, viewportHeight, theme == MinigameTheme.RandomRod ? 8 : 50);
@@ -2097,163 +2604,44 @@ public class VisionProcessor
     }
 
     /// <summary>
-    /// High-speed Cast Bar detection directly on a pre-cropped or isolated ROI frame.
-    /// Eliminates full-window BitBlt latency (~40-60ms down to ~1-2ms), enabling 150+ FPS real-time power tracking.
+    /// Cast meter detection on a pre-cropped frame. Pass the same <paramref name="reader"/> for every frame of one
+    /// cast so that it keeps following the meter it found.
     /// </summary>
-    public CastBarResult DetectCastBarROI(Mat roi, int fullClientH = 0, int roiOffsetX = 0, int roiOffsetY = 0, MinigameTheme theme = MinigameTheme.Default, bool generateDebug = true)
+    public CastBarResult DetectCastBarROI(Mat roi, int fullClientH = 0, int roiOffsetX = 0, int roiOffsetY = 0,
+        MinigameTheme theme = MinigameTheme.Default, bool generateDebug = true, CastMeterReader? reader = null)
     {
         var res = new CastBarResult();
         if (roi == null || roi.Empty()) return res;
-
-        int roiW = roi.Width;
-        int roiH = roi.Height;
-        if (roiW < 10 || roiH < 50) return res;
-
-        try
+        CastMeterReading? reading = (reader ?? new CastMeterReader()).Read(roi);
+        if (reading is { } meter)
         {
-            using Mat hsv = new Mat();
-            Cv2.CvtColor(roi, hsv, ColorConversionCodes.BGR2HSV);
-
-            // Cast bar cap is ALWAYS green in Fisch, regardless of the rod/reeling theme
-            using var greenMask = new Mat();
-            Cv2.InRange(hsv, new Scalar(40, 60, 60), new Scalar(85, 255, 255), greenMask);
-
-            Cv2.FindContours(greenMask, out Point[][] greenContours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
-
-            double scale = fullClientH > 0 ? (fullClientH / 1080.0) : (roiH / 540.0);
-            scale = Math.Clamp(scale, 0.35, 3.5);
-
-            int minCapW = 5;
-            int maxCapW = Math.Max(40, (int)Math.Round(65 * scale));
-            int minCapH = 2;
-            int maxCapH = Math.Max(20, (int)Math.Round(35 * scale));
-
-            Rect? bestCap = null;
-            Rect bestWhiteContour = default;
-            double bestScore = -1.0;
-            int bestTotalBarH = 0;
-            int bestScanX = 0;
-            int bestScanW = 0;
-
-            foreach (var c in greenContours)
-            {
-                Rect r = Cv2.BoundingRect(c);
-                if (r.Width >= minCapW && r.Width <= maxCapW && r.Height >= minCapH && r.Height <= maxCapH && 
-                    r.Width >= r.Height * 0.45 && (r.Width * r.Height) >= 20 &&
-                    (Cv2.ContourArea(c) >= r.Width * r.Height * 0.30 || (r.Width <= 10 && r.Height <= 10 && Cv2.ContourArea(c) >= 6.0)))
-                {
-                    // A meter cap has a compact filled shape. Thin scenery arcs (for
-                    // example a spawn shield above a white boat edge) are not caps.
-                    int capCenterX = r.X + r.Width / 2;
-                    int capBottomY = r.Y + r.Height;
-                    int expectedBarH = (int)Math.Round(r.Width * 20.0);
-                    int scanW = Math.Max(6, Math.Min(r.Width + 4, (int)Math.Round(24 * scale)));
-                    int scanX = Math.Clamp(capCenterX - scanW / 2, 0, roiW - scanW);
-                    int scanH = Math.Min(roiH - capBottomY, (int)Math.Round(expectedBarH * 1.85));
-                    if (scanH < 20) continue;
-
-                    using var colMat = new Mat(roi, new Rect(scanX, capBottomY, scanW, scanH));
-                    using var gray = new Mat();
-                    Cv2.CvtColor(colMat, gray, ColorConversionCodes.BGR2GRAY);
-                    using var whiteMask = new Mat();
-                    Cv2.Threshold(gray, whiteMask, 195, 255, ThresholdTypes.Binary);
-
-                    int kernelH = Math.Max(5, (int)Math.Round(15 * scale));
-                    using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(1, kernelH));
-                    using var closedMask = new Mat();
-                    Cv2.MorphologyEx(whiteMask, closedMask, MorphTypes.Close, kernel);
-
-                    Cv2.FindContours(closedMask, out Point[][] wContours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
-                    foreach (var wc in wContours)
-                    {
-                        Rect wr = Cv2.BoundingRect(wc);
-                        int minRunH = Math.Max(5, (int)Math.Round(6 * scale));
-                        int whiteBottom = wr.Y + wr.Height;
-
-                        bool isCapContact = wr.Y <= Math.Max(2, (int)Math.Round(3 * scale)) && wr.Height >= Math.Max(50, (int)Math.Round(60 * scale));
-
-                        // Solid vertical white column under green cap indicates active cast power bar
-                        if (wr.Height >= minRunH && (wr.Height >= 30 || whiteBottom >= (int)(expectedBarH * 0.40) || isCapContact))
-                        {
-                            int totalBarH = isCapContact
-                                ? wr.Height
-                                : Math.Max(whiteBottom, (int)Math.Round(r.Width * 14.0));
-                            double aspectMatch = isCapContact
-                                ? 1.0
-                                : (1.0 - Math.Min(1.0, Math.Abs(whiteBottom - expectedBarH) / (double)expectedBarH));
-                            double score = (wr.Height * 3.0) + (aspectMatch * 100.0) + (isCapContact ? 100.0 : 0.0);
-
-                            if (score > bestScore)
-                            {
-                                bestScore = score;
-                                bestCap = r;
-                                bestWhiteContour = new Rect(scanX + wr.X, capBottomY + wr.Y, wr.Width, wr.Height);
-                                bestTotalBarH = totalBarH;
-                                bestScanX = scanX;
-                                bestScanW = scanW;
-                            }
-                        }
-                    }
-                }
-            }
-
-            int minFillH = Math.Max(10, (int)Math.Round(12 * scale));
-            int fillH = bestWhiteContour.Height;
-
-            if (bestCap.HasValue && bestScore >= 200.0 && fillH >= minFillH)
-            {
-                var cap = bestCap.Value;
-                int localTargetY = cap.Y + (cap.Height / 2);
-                int localTargetX = cap.X + (cap.Width / 2);
-
-                res.Found = true;
-                res.GreenY = roiOffsetY + localTargetY;
-                res.WhiteTop = roiOffsetY + bestWhiteContour.Y;
-                res.WhiteBottom = roiOffsetY + bestWhiteContour.Y + bestWhiteContour.Height;
-                res.FillPercent = Math.Clamp((double)fillH * 100.0 / bestTotalBarH, 0.0, 100.0);
-                res.BarBounds = new Rect(roiOffsetX + bestScanX, roiOffsetY + cap.Y + cap.Height, bestScanW, bestTotalBarH);
-
-                if (generateDebug)
-                {
-                    Mat dbg = roi.Clone();
-                    // Draw Target Line & Cap
-                    Cv2.Rectangle(dbg, new Rect(cap.X, cap.Y, cap.Width, cap.Height), Scalar.FromRgb(0, 255, 128), 2);
-                    Cv2.Line(dbg, new Point(localTargetX - 35, localTargetY), new Point(localTargetX + 35, localTargetY), Scalar.FromRgb(0, 255, 128), 3);
-                    Cv2.PutText(dbg, "TARGET 100%", new Point(localTargetX + 40, localTargetY + 4), HersheyFonts.HersheySimplex, 0.45, Scalar.FromRgb(0, 255, 128), 1);
-
-                    // Draw Bar Container outline
-                    Cv2.Rectangle(dbg, new Rect(bestScanX, cap.Y + cap.Height, bestScanW, bestTotalBarH), Scalar.FromRgb(80, 80, 80), 1);
-
-                    // Draw White Fill Level line
-                    int whiteY = bestWhiteContour.Y;
-                    Cv2.Line(dbg, new Point(localTargetX - 25, whiteY), new Point(localTargetX + 25, whiteY), Scalar.FromRgb(0, 229, 255), 2);
-
-                    // Power percentage badge
-                    Scalar badgeColor = res.FillPercent >= 95.0 ? Scalar.FromRgb(0, 230, 118) : Scalar.FromRgb(0, 229, 255);
-                    string text = $"⚡ CAST POWER: {res.FillPercent:F0}% {(res.FillPercent >= 95.0 ? "[PERFECT!]" : "")}";
-                    Cv2.PutText(dbg, text, new Point(10, 25), HersheyFonts.HersheySimplex, 0.55, badgeColor, 2);
-                    res.AnnotatedFrame = dbg;
-                }
-            }
-            else
-            {
-                res.Found = false;
-                res.FillPercent = 0.0;
-                if (generateDebug)
-                {
-                    Mat dbg = roi.Clone();
-                    Cv2.PutText(dbg, "SEARCHING FOR CAST POWER BAR...", new Point(10, 25),
-                        HersheyFonts.HersheySimplex, 0.45, Scalar.FromRgb(148, 163, 184), 1);
-                    res.AnnotatedFrame = dbg;
-                }
-            }
-
-            return res;
+            Rect bar = meter.Bounds;
+            res.Found = true;
+            res.FillPercent = meter.FillPercent;
+            res.GreenY = roiOffsetY + bar.Y;
+            res.WhiteBottom = roiOffsetY + bar.Bottom - 1;
+            res.WhiteTop = res.WhiteBottom - (int)Math.Round((bar.Height - 1) * meter.FillPercent / 100.0);
+            res.BarBounds = new Rect(roiOffsetX + bar.X, roiOffsetY + bar.Y, bar.Width, bar.Height);
         }
-        catch
+        if (!generateDebug) return res;
+
+        Mat dbg = roi.Clone();
+        if (reading is { } shown)
         {
-            return res;
+            Rect bar = shown.Bounds;
+            int fillY = res.WhiteTop - roiOffsetY;
+            Cv2.Rectangle(dbg, new Rect(bar.X - 2, bar.Y - 2, bar.Width + 4, bar.Height + 4), Scalar.FromRgb(0, 255, 128), 1);
+            Cv2.Line(dbg, new Point(bar.X - 20, fillY), new Point(bar.Right + 20, fillY), Scalar.FromRgb(0, 229, 255), 2);
+            Cv2.PutText(dbg, $"CAST POWER: {res.FillPercent:F0}%", new Point(10, 25), HersheyFonts.HersheySimplex, 0.55,
+                res.FillPercent >= 94.0 ? Scalar.FromRgb(0, 230, 118) : Scalar.FromRgb(0, 229, 255), 2);
         }
+        else
+        {
+            Cv2.PutText(dbg, "SEARCHING FOR CAST POWER BAR...", new Point(10, 25),
+                HersheyFonts.HersheySimplex, 0.45, Scalar.FromRgb(148, 163, 184), 1);
+        }
+        res.AnnotatedFrame = dbg;
+        return res;
     }
 
     public enum UIColorType
@@ -2413,6 +2801,42 @@ public class VisionProcessor
             HotbarBounds = new Rect(hotbarX, slot.Y, hotbarWidth, slot.Height),
             SlotBounds = slot, SlotCenter = new Point(slot.X + slot.Width / 2, slot.Y + slot.Height / 2)
         };
+    }
+
+    /// <summary>
+    /// The outermost pixel of a slot is near-black until the slot is selected, when it turns white.
+    /// True when a bright scene, that dark line and the slot's gray body follow each other on every side.
+    /// </summary>
+    private static bool HasUnselectedSlotEdge(Mat frame, Rect slot)
+    {
+        using var gray = new Mat();
+        int reach = Math.Max(6, slot.Width / 8);
+        var area = new Rect(slot.X - reach, slot.Y - reach, slot.Width + 2 * reach, slot.Height + 2 * reach)
+            & new Rect(0, 0, frame.Width, frame.Height);
+        if (area.Width < 20 || area.Height < 20) return false;
+        using (var region = new Mat(frame, area))
+            Cv2.CvtColor(region, gray, frame.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY);
+        int middleX = gray.Width / 2, middleY = gray.Height / 2;
+        // Walk outward along several lines per side. Lettering and item art spoil some of them.
+        bool Side(int stepX, int stepY)
+        {
+            int dark = 0, lines = 0;
+            for (int offset = -slot.Width / 3; offset <= slot.Width / 3; offset += Math.Max(2, slot.Width / 16), lines++)
+            {
+                int x = middleX + (stepX == 0 ? offset : 0), y = middleY + (stepY == 0 ? offset : 0);
+                int start = slot.Width / 2 - reach;
+                for (int d = start; d <= slot.Width / 2 + reach; d++)
+                {
+                    int px = x + stepX * d, py = y + stepY * d;
+                    int ox = px + stepX, oy = py + stepY, ix = px - stepX * 2, iy = py - stepY * 2;
+                    if (ox < 0 || oy < 0 || ox >= gray.Width || oy >= gray.Height || ix < 0 || iy < 0 || ix >= gray.Width || iy >= gray.Height) continue;
+                    int edge = gray.At<byte>(py, px), outside = gray.At<byte>(oy, ox), inside = gray.At<byte>(iy, ix);
+                    if (edge <= 45 && outside >= 130 && inside >= edge + 8 && inside <= 120) { dark++; break; }
+                }
+            }
+            return dark >= lines * .6;
+        }
+        return (Side(-1, 0) ? 1 : 0) + (Side(1, 0) ? 1 : 0) + (Side(0, -1) ? 1 : 0) + (Side(0, 1) ? 1 : 0) >= 3;
     }
 
     private static RodDetectionResult? DetectUnselectedHotbarRow(Mat frame, int slotNum, int viewportHeight)
@@ -2685,11 +3109,17 @@ public class VisionProcessor
                 if (r.Width >= (slotRect.Width * 0.70) && r.Height >= (slotSquareH * 0.70) &&
                     Math.Abs(r.Width - r.Height) <= Math.Max(8, (int)(slotSquareH * 0.35)))
                 {
+                    // Snow or sand without a hotbar in front of it is a solid patch, not an outline.
+                    using var inside = new Mat(maskWhite, new Rect(r.X + r.Width / 5, r.Y + r.Height / 5, r.Width * 3 / 5, r.Height * 3 / 5));
+                    if (Cv2.CountNonZero(inside) > inside.Total() * 0.5) continue;
                     isWhiteBorderEquipped = true;
                     break;
                 }
             }
         }
+
+        // A bright scene shows through the gap around every slot and looks like that outline.
+        if (isWhiteBorderEquipped && HasUnselectedSlotEdge(frame, slotRect)) isWhiteBorderEquipped = false;
 
         bool isEquipped = isCyanEquipped || isWhiteBorderEquipped;
 
@@ -2898,6 +3328,47 @@ public class VisionProcessor
     public bool DetectCatchNotification(Mat frame, int viewportHeight = 0)
         => DetectCatchNotification(frame, viewportHeight, out _);
 
+    // The text is drawn over the scene, so comparing plain brightness measures the
+    // background too: the same banner scored .54 to .80 depending on what was behind
+    // it. Thin bright strokes stay comparable over water, snow and wood. A companion
+    // reward shares "caught a" and loot shares "You just", so each part must match by itself.
+    private static bool MatchesPlayerCatchStrokes(Mat gray, double height)
+    {
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(5, 5));
+        using var strokes = new Mat();
+        using var pattern = new Mat();
+        using var scores = new Mat();
+        Cv2.MorphologyEx(gray, strokes, MorphTypes.TopHat, kernel);
+        foreach (double scale in new[] { 1.0, height / 1369.0 }.Distinct())
+        {
+            foreach (var template in new[] { MaximizedCatchPrefix.Value, SandCatchPrefix.Value })
+            {
+                using var sized = new Mat();
+                Cv2.Resize(template, sized, new Size(Math.Max(1, (int)Math.Round(template.Width * scale)),
+                    Math.Max(1, (int)Math.Round(template.Height * scale))));
+                if (sized.Width > strokes.Width || sized.Height > strokes.Height) continue;
+                Cv2.MorphologyEx(sized, pattern, MorphTypes.TopHat, kernel);
+                Cv2.MatchTemplate(strokes, pattern, scores, TemplateMatchModes.CCoeffNormed);
+                Cv2.MinMaxLoc(scores, out _, out double phrase, out _, out var at);
+                if (!double.IsFinite(phrase) || phrase < .5) continue;
+                int split = (int)(pattern.Width * .38);
+                if (PartMatches(0, split) && PartMatches(split, pattern.Width - split)) return true;
+
+                bool PartMatches(int from, int width)
+                {
+                    using var part = new Mat(pattern, new Rect(from, 0, width, pattern.Height));
+                    var near = new Rect(at.X + from - 1, at.Y - 1, width + 3, part.Height + 3) & new Rect(0, 0, strokes.Width, strokes.Height);
+                    using var candidate = new Mat(strokes, near);
+                    using var score = new Mat();
+                    Cv2.MatchTemplate(candidate, part, score, TemplateMatchModes.CCoeffNormed);
+                    Cv2.MinMaxLoc(score, out _, out double best);
+                    return double.IsFinite(best) && best >= .5;
+                }
+            }
+        }
+        return false;
+    }
+
     private bool DetectCatchNotification(Mat frame, int viewportHeight, out bool hasLettering)
     {
         hasLettering = false;
@@ -2914,8 +3385,11 @@ public class VisionProcessor
         // Reject an ordinary solid reel bar before running the larger template
         // searches; some live reels legitimately have no visible progress meter.
         hasLettering = HasNotificationLettering(roi, height);
-        if (!hasLettering) return false;
         using var gray = new Mat(); Cv2.CvtColor(roi, gray, ColorConversionCodes.BGR2GRAY);
+        // A banner that is fading in is too dim for the lettering check, and the stroke
+        // search is cheap enough to run without it.
+        if (MatchesPlayerCatchStrokes(gray, height)) return true;
+        if (!hasLettering) return false;
         using var scaled = new Mat();
         // Match the actual player catch phrase; arbitrary bright contours
         // and companion rewards are not evidence.
