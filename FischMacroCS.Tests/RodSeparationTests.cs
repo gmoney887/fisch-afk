@@ -6,9 +6,8 @@ using OpenCvSharp;
 namespace FischMacroCS.Tests;
 
 /// <summary>
-/// The Oppressor and the Halibut Harpoon were added separately. Automatic
-/// recognition must tell them apart in every window shape, also when one
-/// session uses both.
+/// These rods' readers were added separately. Automatic recognition must tell
+/// them apart in every window shape, also when one session uses several.
 /// </summary>
 public class RodSeparationTests
 {
@@ -50,25 +49,43 @@ public class RodSeparationTests
             }
     }
 
-    [Theory]
-    [InlineData(MinigameTheme.Oppressor, MinigameTheme.HalibutHarpoon)]
-    [InlineData(MinigameTheme.HalibutHarpoon, MinigameTheme.Oppressor)]
-    public void ChangingRodsIsNoticed(MinigameTheme first, MinigameTheme second)
+    // Every reader added since v1.0.35, on one recorded reel each in a 1920x1009 window.
+    private static readonly (MinigameTheme Rod, string File)[] Reels =
+    [
+        (MinigameTheme.Oppressor, "264"), (MinigameTheme.HalibutHarpoon, "frame_00000017"),
+        (MinigameTheme.Noiseform, "noiseform/frame_146.png"), (MinigameTheme.NeverAfter, "never-after/frame_00000042.png")
+    ];
+
+    private static Mat Window(MinigameTheme rod, string file)
     {
-        var vision = new VisionProcessor();
-        string Name(MinigameTheme rod) => rod == MinigameTheme.Oppressor ? "264" : "frame_00000017";
-        using var before = Frame(first, Name(first), 3440, 1369);
-        using (var held = Read(vision, before)) Assert.Equal(first, held.ResolvedTheme);
-        using var after = Frame(second, Name(second), 3440, 1369);
-        // A rod being tracked may be missed for a few frames before it is let go.
-        MinigameTheme seen = first;
-        for (int i = 0; i < 60 && seen != second; i++)
-        {
-            using var result = Read(vision, after);
-            seen = result.ResolvedTheme;
-            Assert.False(seen == first && result.HasLiveReel, "The new rod was read as the old one.");
-        }
-        Assert.Equal(second, seen);
+        if (rod is MinigameTheme.Oppressor or MinigameTheme.HalibutHarpoon) return Frame(rod, file, 1920, 1009);
+        using var crop = Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", file));
+        var frame = new Mat(1009, 1920, MatType.CV_8UC3, Scalar.All(100));
+        using var area = new Mat(frame, new Rect(406, 746, crop.Width, crop.Height));
+        crop.CopyTo(area);
+        return frame;
+    }
+
+    [Fact]
+    public void ChangingBetweenAnyTwoRodsIsNoticed()
+    {
+        foreach (var first in Reels)
+            foreach (var second in Reels.Where(r => r.Rod != first.Rod))
+            {
+                var vision = new VisionProcessor();
+                using var before = Window(first.Rod, first.File);
+                using (var held = Read(vision, before)) Assert.True(held.ResolvedTheme == first.Rod && held.HasLiveReel, $"{first.Rod}: {held.DetectorPath}");
+                using var after = Window(second.Rod, second.File);
+                // A rod being tracked may be missed for a few frames before it is let go.
+                MinigameTheme seen = first.Rod;
+                for (int i = 0; i < 60 && seen != second.Rod; i++)
+                {
+                    using var result = Read(vision, after);
+                    seen = result.ResolvedTheme;
+                    Assert.True(seen == second.Rod || !(result.BarFound && result.FishFound), $"{second.Rod} was read as {seen} after {first.Rod}.");
+                }
+                Assert.True(seen == second.Rod, $"{second.Rod} was not recognized after {first.Rod}.");
+            }
     }
 
     // The bar follows the Control stat; here it is about 1030 px wide at 3440x1369.
