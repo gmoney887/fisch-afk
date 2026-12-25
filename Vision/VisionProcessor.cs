@@ -2651,6 +2651,42 @@ public class VisionProcessor
         };
     }
 
+    /// <summary>
+    /// The outermost pixel of a slot is near-black until the slot is selected, when it turns white.
+    /// True when a bright scene, that dark line and the slot's gray body follow each other on every side.
+    /// </summary>
+    private static bool HasUnselectedSlotEdge(Mat frame, Rect slot)
+    {
+        using var gray = new Mat();
+        int reach = Math.Max(6, slot.Width / 8);
+        var area = new Rect(slot.X - reach, slot.Y - reach, slot.Width + 2 * reach, slot.Height + 2 * reach)
+            & new Rect(0, 0, frame.Width, frame.Height);
+        if (area.Width < 20 || area.Height < 20) return false;
+        using (var region = new Mat(frame, area))
+            Cv2.CvtColor(region, gray, frame.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY);
+        int middleX = gray.Width / 2, middleY = gray.Height / 2;
+        // Walk outward along several lines per side. Lettering and item art spoil some of them.
+        bool Side(int stepX, int stepY)
+        {
+            int dark = 0, lines = 0;
+            for (int offset = -slot.Width / 3; offset <= slot.Width / 3; offset += Math.Max(2, slot.Width / 16), lines++)
+            {
+                int x = middleX + (stepX == 0 ? offset : 0), y = middleY + (stepY == 0 ? offset : 0);
+                int start = slot.Width / 2 - reach;
+                for (int d = start; d <= slot.Width / 2 + reach; d++)
+                {
+                    int px = x + stepX * d, py = y + stepY * d;
+                    int ox = px + stepX, oy = py + stepY, ix = px - stepX * 2, iy = py - stepY * 2;
+                    if (ox < 0 || oy < 0 || ox >= gray.Width || oy >= gray.Height || ix < 0 || iy < 0 || ix >= gray.Width || iy >= gray.Height) continue;
+                    int edge = gray.At<byte>(py, px), outside = gray.At<byte>(oy, ox), inside = gray.At<byte>(iy, ix);
+                    if (edge <= 45 && outside >= 130 && inside >= edge + 8 && inside <= 120) { dark++; break; }
+                }
+            }
+            return dark >= lines * .6;
+        }
+        return (Side(-1, 0) ? 1 : 0) + (Side(1, 0) ? 1 : 0) + (Side(0, -1) ? 1 : 0) + (Side(0, 1) ? 1 : 0) >= 3;
+    }
+
     private static RodDetectionResult? DetectUnselectedHotbarRow(Mat frame, int slotNum, int viewportHeight)
     {
         int bandHeight = Math.Min(frame.Height, Math.Max(32, (int)(viewportHeight * .13)));
@@ -2921,11 +2957,17 @@ public class VisionProcessor
                 if (r.Width >= (slotRect.Width * 0.70) && r.Height >= (slotSquareH * 0.70) &&
                     Math.Abs(r.Width - r.Height) <= Math.Max(8, (int)(slotSquareH * 0.35)))
                 {
+                    // Snow or sand without a hotbar in front of it is a solid patch, not an outline.
+                    using var inside = new Mat(maskWhite, new Rect(r.X + r.Width / 5, r.Y + r.Height / 5, r.Width * 3 / 5, r.Height * 3 / 5));
+                    if (Cv2.CountNonZero(inside) > inside.Total() * 0.5) continue;
                     isWhiteBorderEquipped = true;
                     break;
                 }
             }
         }
+
+        // A bright scene shows through the gap around every slot and looks like that outline.
+        if (isWhiteBorderEquipped && HasUnselectedSlotEdge(frame, slotRect)) isWhiteBorderEquipped = false;
 
         bool isEquipped = isCyanEquipped || isWhiteBorderEquipped;
 

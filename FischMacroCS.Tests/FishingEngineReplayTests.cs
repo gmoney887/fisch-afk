@@ -250,7 +250,8 @@ public partial class FishingEngineReplayTests
             frames, frames, clock: clock, desktop: new Desktop(), hardware: input);
         clock.Tick = () => { if (clock.Timestamp > 15000) engine.Stop(); };
         engine.Start();
-        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(20)); }
+        // The first change is answered with one prompt cast, whose frames take real time. This is only a hang guard.
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(60)); }
         finally { engine.Stop(); }
         Assert.Null(engine.PauseReason);
         Assert.True(clock.Timestamp >= 15000);

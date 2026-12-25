@@ -2128,6 +2128,25 @@ public class FishingEngine : IDisposable
         }
     }
 
+    /// <summary>A place on the round Shake button that this app's own window leaves open: its middle if possible.</summary>
+    private Point? FindUncoveredShakePoint(IntPtr window, int centerX, int centerY, int width, int height)
+    {
+        uint own = (uint)Environment.ProcessId;
+        double radius = height * 0.048 * 0.7; // The button is about 66 px in radius in a 1369 px high window.
+        for (int i = 0; i <= 8; i++)
+        {
+            double angle = (i - 1) * Math.PI / 4;
+            var point = i == 0 ? new Point(centerX, centerY)
+                : new Point((int)Math.Round(centerX + radius * Math.Cos(angle)), (int)Math.Round(centerY + radius * Math.Sin(angle)));
+            if (point.X < 0 || point.Y < 0 || point.X >= width || point.Y >= height) continue;
+            var screen = new Win32.POINT { X = point.X, Y = point.Y };
+            if (!_desktop.ClientToScreen(window, ref screen)) return null;
+            _desktop.GetWindowThreadProcessId(_desktop.WindowFromPoint(screen), out uint pid);
+            if (pid != own) return point;
+        }
+        return null;
+    }
+
     private bool CheckFishingView()
     {
         // Scene-only recovery must not preempt the bounded catch-verification
@@ -2153,6 +2172,15 @@ public class FishingEngine : IDisposable
             // Separate detector state prevents the safety check from altering the reel controller.
             using var evidence = _viewReelVision.ProcessReelContext(frame,ReelTheme);
             liveReel = evidence.HasLiveReel;
+            if (!liveReel && CurrentState == MacroState.Luring && Config.ShakeMode == "Visual")
+            {
+                var button = _viewReelVision.DetectShakeIcon(frame, 0, 0, frame.Height / 1080.0, false, incremental: true);
+                if (button.Found)
+                {
+                    _viewSafety.ConfirmShakeButton();
+                    return false;
+                }
+            }
             if (!_viewSafety.IsSuspected)
                 _recorder.RecordEvent("position-suspected", new { State = CurrentState.ToString(),
                     Evidence = "Scene differs from the learned view; checking fishing evidence", LiveReel = liveReel, Outcome = "Unknown" });
@@ -2165,7 +2193,7 @@ public class FishingEngine : IDisposable
                 WaitForFishingRetry("Returned to the saved fishing spot; verifying gameplay before the next cast", 1000, newRecoveryCycle: true);
                 return true;
             }
-            WaitForFishingRetry("Fishing view changed; cooling down before another verified fishing attempt", 60000, newRecoveryCycle: true);
+            WaitForFishingRetry("Fishing view changed; cooling down before another verified fishing attempt", _viewSafety.NextCooldownMs(), newRecoveryCycle: true);
             return true;
         }
         return HoldNewInputs();
@@ -2548,9 +2576,12 @@ public class FishingEngine : IDisposable
                             int maxBypassTicks = Math.Max(30, Config.ShakeRepeatBypass * 3);
                             if (_shakeRepeatCounter <= maxBypassTicks)
                             {
+                                _viewSafety.ConfirmShakeButton();
                                 // Strictly clamp click coordinates within the Roblox game client area
                                 int safeClickX = Math.Clamp(clickClientX, 0, winW - 1);
                                 int safeClickY = Math.Clamp(clickClientY, 0, winH - 1);
+                                if (FindUncoveredShakePoint(robloxHwnd, safeClickX, safeClickY, winW, winH) is { } open)
+                                    (safeClickX, safeClickY) = (open.X, open.Y);
 
                                 // Convert client coords to physical screen coordinates
                                 Win32.POINT screenPt = new Win32.POINT { X = safeClickX, Y = safeClickY };
@@ -2578,6 +2609,11 @@ public class FishingEngine : IDisposable
                                     else
                                     {
                                         luringAction = "⚠️ Shake circle covered by macro window";
+                                        if (_shakeRepeatCounter == 0)
+                                        {
+                                            SessionLogger.Instance.Log("SHAKE", "The Shake button is behind this app's window. Move the window off the game.");
+                                            _recorder.RecordEvent("shake-covered", new { X = safeClickX, Y = safeClickY });
+                                        }
                                     }
                                 }
                             }
