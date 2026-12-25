@@ -92,7 +92,9 @@ public class VisionProcessor
     // look like fish and bars to the other readers, so keep them off it.
     private const int OppressorMissesAllowed = 45;
     private bool _noiseformHint;
-    private int _noiseformWidth;
+    private int _noiseformWidth, _noiseformBarless;
+    // Its meter resembles other rods' meters, so it cannot hold the reel for long without the bar.
+    private const int NoiseformBarlessAllowed = 45;
     private Rect? _pointedCaptureHint;
     private Rect? _pointedMeterHint;
     private Size _pointedViewport;
@@ -458,6 +460,17 @@ public class VisionProcessor
                 return reading;
             }
         }
+        if (automaticFamily || theme is MinigameTheme.Fabulous or MinigameTheme.LemonadeSerenade)
+        {
+            double height = scaleFactor * 1080;
+            if (ReadPainted(crop, absOffsetX, absOffsetY, height, theme, generateDebug) is { } reading)
+            {
+                result?.Dispose();
+                reading.FamilyProbeLatencyMs = familyMs;
+                reading.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                return reading;
+            }
+        }
         if (automaticFamily || theme == MinigameTheme.RandomRod)
         {
             double height = scaleFactor * 1080;
@@ -601,6 +614,37 @@ public class VisionProcessor
         return result;
     }
 
+    /// <summary>
+    /// Reads the Fabulous Rod and Lemonade Serenade. Null when neither is shown,
+    /// unless one of them is the selected theme.
+    /// </summary>
+    private DetectionResult? ReadPainted(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
+    {
+        Rect body, marker;
+        MinigameTheme rod;
+        if (theme != MinigameTheme.LemonadeSerenade && FabulousReelDetector.Find(crop, y, height) is { } fabulous)
+            (body, marker, rod) = (fabulous.Body, fabulous.Marker, MinigameTheme.Fabulous);
+        else if (theme != MinigameTheme.Fabulous && LemonadeSerenadeReelDetector.Find(crop, y, height) is { } lemonade)
+            (body, marker, rod) = (lemonade.Body, lemonade.Marker, MinigameTheme.LemonadeSerenade);
+        else return theme is MinigameTheme.Fabulous or MinigameTheme.LemonadeSerenade
+            ? new DetectionResult { DetectorPath = theme.ToString(), ResolvedTheme = theme } : null;
+
+        _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+        _pointedCaptureHint = _pointedMeterHint = null;
+        var reading = new DetectionResult { DetectorPath = rod.ToString(), ResolvedTheme = rod,
+            BarFound = true, BarLeft = x + body.Left, BarRight = x + body.Right, BarWidth = body.Width,
+            BarCenter = x + body.Left + body.Width / 2.0,
+            FishFound = true, FishX = x + marker.X + marker.Width / 2,
+            ReelProgressFound = MeasureReelProgressFill(crop, y, height, rod).HasValue };
+        if (debug)
+        {
+            reading.AnnotatedFrame = crop.Clone();
+            Cv2.Rectangle(reading.AnnotatedFrame, body, Scalar.LimeGreen, 2);
+            Cv2.Rectangle(reading.AnnotatedFrame, marker, Scalar.Yellow, 2);
+        }
+        return reading;
+    }
+
     private DetectionResult? ReadOppressor(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
     {
         bool selected = theme == MinigameTheme.Oppressor;
@@ -654,9 +698,11 @@ public class VisionProcessor
     private DetectionResult? ReadNoiseform(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
     {
         bool selected = theme == MinigameTheme.Noiseform;
-        if (!_noiseformHint) _noiseformWidth = 0;
+        if (!_noiseformHint) _noiseformWidth = _noiseformBarless = 0;
         var observed = NoiseformReelDetector.Find(crop, y, height, _noiseformWidth);
         bool acquired = observed is { BothArrows: true, Marker: not null };
+        _noiseformBarless = observed is { Body: not null } ? 0 : _noiseformBarless + 1;
+        if (_noiseformBarless > NoiseformBarlessAllowed) _noiseformHint = false;
         double? fill = acquired || _noiseformHint || selected ? NoiseformReelDetector.MeasureFill(crop, y, height) : null;
         // Arrows, marker and meter together identify the rod. After that, any of
         // them keeps its green decoration away from the other readers.
@@ -1657,6 +1703,8 @@ public class VisionProcessor
         if(theme==MinigameTheme.Oppressor) return OppressorReelDetector.MeasureFill(crop, offsetY, viewportHeight);
         if(theme==MinigameTheme.Noiseform) return NoiseformReelDetector.MeasureFill(crop, offsetY, viewportHeight);
         if(theme==MinigameTheme.NeverAfter) return NeverAfterReelDetector.MeasureFill(crop, offsetY, viewportHeight);
+        if(theme==MinigameTheme.Fabulous)return FabulousReelDetector.MeasureFill(crop,offsetY,viewportHeight);
+        if(theme==MinigameTheme.LemonadeSerenade)return LemonadeSerenadeReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.HalibutHarpoon)return HalibutReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme is MinigameTheme.Duskwire or MinigameTheme.RandomRod)
             return MeasureBlackReelFill(crop, offsetY, viewportHeight, theme == MinigameTheme.RandomRod ? 8 : 50);

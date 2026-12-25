@@ -459,3 +459,8 @@ frames 16, 24, 42, 46, 47, 50, 56 and 60 of `session_20261225_033740_933_0f48c05
 Nate's Blade with the Never After skin. Frame 16 is the scenery before the reel. The installed
 v1.0.36-preview.1 read no correct bar on any of them. They hold no chat or player names.
 One reel on one PC, not independent validation.
+
+`fabulous` and `lemonade-serenade`: unchanged reel crops at (406, 746), 1108x202, on a 1920x1009 viewport, from
+`session_20261225_033544_245_32d6cfcce88f4ae6b46b8ccc9ec93e8f` and `session_20261225_033821_599_c431f8ca9ca54b0da54832f8f9b5349d`
+(PNG source). They cover the lit and dimmed Fabulous bar, a slash over the marker and the meter, the Lemonade Serenade
+marker over the end of its bar and outside it, and one frame of each without a reel. No player names or chat.

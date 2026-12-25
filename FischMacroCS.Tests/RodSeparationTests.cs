@@ -49,11 +49,12 @@ public class RodSeparationTests
             }
     }
 
-    // Every reader added since v1.0.35, on one recorded reel each in a 1920x1009 window.
+    // Every rod reader added since v1.0.35, on one recorded reel each in a 1920x1009 window.
     private static readonly (MinigameTheme Rod, string File)[] Reels =
     [
         (MinigameTheme.Oppressor, "264"), (MinigameTheme.HalibutHarpoon, "frame_00000017"),
-        (MinigameTheme.Noiseform, "noiseform/frame_146.png"), (MinigameTheme.NeverAfter, "never-after/frame_00000042.png")
+        (MinigameTheme.Noiseform, "noiseform/frame_146.png"), (MinigameTheme.NeverAfter, "never-after/frame_00000042.png"),
+        (MinigameTheme.Fabulous, "fabulous/frame_00000035.png"), (MinigameTheme.LemonadeSerenade, "lemonade-serenade/frame_00000025.png")
     ];
 
     private static Mat Window(MinigameTheme rod, string file)

@@ -847,6 +847,8 @@
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.HalibutHarpoon}" Content="Halibut Harpoon (Indigo / gold)"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.Noiseform}" Content="Noiseform (Green)"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.NeverAfter}" Content="Nate's Blade: Never After skin"/>
+                                        <ComboBoxItem Tag="{x:Static core:MinigameTheme.Fabulous}" Content="Fabulous Rod (Pink / cyan)"/>
+                                        <ComboBoxItem Tag="{x:Static core:MinigameTheme.LemonadeSerenade}" Content="Lemonade Serenade (Yellow / white)"/>
                                     </ComboBox>
                                 </StackPanel>
 
