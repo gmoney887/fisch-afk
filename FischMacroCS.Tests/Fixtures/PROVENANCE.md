@@ -440,3 +440,10 @@ word except "KE". It holds no chat or player names.
 (44101, 44103). The previous reader returned 100, 81, 100, 100, 69, 60, nothing and nothing for them.
 
 `doom_control_195.png`, `doom_control_214.png`, `doom_control_300.png` and `doom_control_335.png` are unchanged reel crops (frames 195, 214, 300, 335) from Doomsekkar session `session_20261224_200324_622_c4bd9bea6236445aa4a685fbf6db9872`, viewport 3440 x 1369, crop origin (968,1013), 1504 x 273. They hold only the reel track and progress meter. The rod has a high Control stat, so its bar is about 1030 px wide; pumpkin bombs cover parts of the bar, its right end runs past the capture, and in frame 300 the bar is dimmed because the fish is outside it. One session and PC, not independent validation.
+
+### Noiseform (`noiseform/`)
+Unmodified crops at `(406, 746, 1108, 202)` of a 1920x1009 window, frames 104, 146, 152, 155, 157, 166 and 173 of
+`session_20261225_033633_977_392ef2065b514d0cb5aa0804a272dcd0` (v1.0.36-preview.1, PNG frames). They cover the bar under and
+away from the marker, a slash along the marker, the three zones, the bar after a wrong zone, and (104) a snowflake over dark
+clothing that was read as a reel. No player names or chat. The announcement over the middle of the window is drawn from measured
+colors in `NoiseformTests`, because its only recorded frame shows a player name. One reel on one PC, not independent validation.
