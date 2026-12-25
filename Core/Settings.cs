@@ -19,7 +19,9 @@ public enum MinigameTheme
     RandomRod = 10,
     Wishkeeper = 11,
     Oppressor = 12,
-    HalibutHarpoon = 13
+    HalibutHarpoon = 13,
+    Fabulous = 16,
+    LemonadeSerenade = 17
 }
 
 public class Settings

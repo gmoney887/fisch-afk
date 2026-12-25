@@ -440,3 +440,8 @@ word except "KE". It holds no chat or player names.
 (44101, 44103). The previous reader returned 100, 81, 100, 100, 69, 60, nothing and nothing for them.
 
 `doom_control_195.png`, `doom_control_214.png`, `doom_control_300.png` and `doom_control_335.png` are unchanged reel crops (frames 195, 214, 300, 335) from Doomsekkar session `session_20261224_200324_622_c4bd9bea6236445aa4a685fbf6db9872`, viewport 3440 x 1369, crop origin (968,1013), 1504 x 273. They hold only the reel track and progress meter. The rod has a high Control stat, so its bar is about 1030 px wide; pumpkin bombs cover parts of the bar, its right end runs past the capture, and in frame 300 the bar is dimmed because the fish is outside it. One session and PC, not independent validation.
+
+`fabulous` and `lemonade-serenade`: unchanged reel crops at (406, 746), 1108x202, on a 1920x1009 viewport, from
+`session_20261225_033544_245_32d6cfcce88f4ae6b46b8ccc9ec93e8f` and `session_20261225_033821_599_c431f8ca9ca54b0da54832f8f9b5349d`
+(PNG source). They cover the lit and dimmed Fabulous bar, a slash over the marker and the meter, the Lemonade Serenade
+marker over the end of its bar and outside it, and one frame of each without a reel. No player names or chat.
