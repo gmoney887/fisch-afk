@@ -21,7 +21,9 @@ public enum MinigameTheme
     Oppressor = 12,
     HalibutHarpoon = 13,
     Noiseform = 14,
-    NeverAfter = 15
+    NeverAfter = 15,
+    Fabulous = 16,
+    LemonadeSerenade = 17
 }
 
 public class Settings
