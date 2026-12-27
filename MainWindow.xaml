@@ -849,6 +849,7 @@
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.NeverAfter}" Content="Nate's Blade: Never After skin"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.Fabulous}" Content="Fabulous Rod (Pink / cyan)"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.LemonadeSerenade}" Content="Lemonade Serenade (Yellow / white)"/>
+                                        <ComboBoxItem Tag="{x:Static core:MinigameTheme.FallenDivinity}" Content="Fallen Divinity (White / gold)"/>
                                     </ComboBox>
                                 </StackPanel>
 

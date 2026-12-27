@@ -464,3 +464,9 @@ One reel on one PC, not independent validation.
 `session_20261225_033544_245_32d6cfcce88f4ae6b46b8ccc9ec93e8f` and `session_20261225_033821_599_c431f8ca9ca54b0da54832f8f9b5349d`
 (PNG source). They cover the lit and dimmed Fabulous bar, a slash over the marker and the meter, the Lemonade Serenade
 marker over the end of its bar and outside it, and one frame of each without a reel. No player names or chat.
+
+`fallen-divinity`: Fallen Divinity (angel form) on a 3424x1353 viewport, from `session_20261227_052116_286_4eae536d4f0b4a71b8d9bc580aa77326`
+(PNG source). Frames 49, 62 and 69 are unchanged reel captures at (968, 1001), 1488x270. Frames 36, 42, 53, 58, 67 and 73 are
+crops of full frames at the same corner, 1488x332, so that they include the meter. Frame 36 is the reel about to slide in.
+They cover the sword over both ends of the bar and a feather's ring over the bar. No player names or chat.
+One reel on one PC, not independent validation.
