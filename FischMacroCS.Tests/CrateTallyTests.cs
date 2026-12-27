@@ -103,7 +103,7 @@ public class CrateTallyTests
         Assert.Equal([new("Squid (Bait)", 1, false)], Newest(plain, plain, View("x49 Squid (Bait)"), plain, View("x10 Squid (Bait)"), plain, plain, plain, []));
         // Seen once and never contradicted: an estimate, unless it looks like added digits.
         Assert.Equal([new("Squid (Bait)", 6, false)], Newest(plain, View("x6 Squid (Bait)"), plain, plain, plain, plain, plain, plain, []));
-        Assert.Equal([new("Squid (Bait)", 1, false)], Newest(plain, View("x211 Squid (Bait)"), plain, plain, plain, plain, plain, plain, []));
+        Assert.Equal([new("Squid (Bait)", 1, false)], Newest(plain, View("x49 Squid (Bait)"), plain, plain, plain, plain, plain, plain, []));
         // A closer look at the row settles it.
         Assert.Equal([new("Squid (Bait)", 6)], Newest(plain, View("x6 Squid (Bait)"), plain, plain, plain, plain, plain, plain, [Line("x6 Squid (Bait)", 20)]));
     }
