@@ -59,3 +59,16 @@ the same crate, "+185 cs" as an item and two unread stacks. Causes and fixes:
 - The game's event window ("Guide Me" / "Are you sure?") shows its text right behind the rewards. Item names
   are colored and that text is not, so such rows are read one at a time by color. An amount that is still
   covered counts as 1 and the summary says so. Closing that window before a run avoids this.
+
+## Runs that stopped by themselves, 2026-12-26
+
+Five live runs on v1.0.36 stopped after 7 to 72 stacks, each 0.8 to 1.4 ms after the app pressed End to select
+the old quantity. End is also the emergency stop hotkey. The app ignored its own End only when the hotkey message
+had exactly the same time, and the Windows clock can tick in between (5 of 171 presses).
+
+- The hotkey message is now ignored within 100 ms of an injected press. A real press still arrives through the
+  keyboard hook, which can tell the two apart.
+- Home and End are sent as the navigation keys. As number pad keys, Num Lock turned Home into a digit and could
+  take away the Shift of Shift+End, which made it match the End hotkey.
+- An emergency stop is written to the log.
+- A dialog left open by a stopped run is closed with No when the next run starts.

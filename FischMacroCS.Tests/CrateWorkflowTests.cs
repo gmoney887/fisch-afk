@@ -280,7 +280,7 @@ public class CrateWorkflowTests
         public string? Held, Quantity;
         public bool Missing, Filtered;
         public int Yeses, Opened, LostKeys, LostWorldClicks, LostYeses;
-        public bool OpeningDoesNothing, FieldRejectsText, SearchFails;
+        public bool OpeningDoesNothing, FieldRejectsText, SearchFails, HiddenButtons;
         public string? Unopenable;
 
         public string[] MissingTemplates() => Missing ? ["bag"] : [];
@@ -289,7 +289,7 @@ public class CrateWorkflowTests
             (Screen.Bag, "bag") => new Point(10, 10),
             (Screen.Bag, "search") when Filtered => new Point(58, 11),
             (Screen.Dialog, "dialog") => new Point(50, 40),
-            (Screen.Dialog, "yes") => Yes,
+            (Screen.Dialog, "yes") when !HiddenButtons => Yes,
             _ => null
         };
         private static Point Cell(int index) => new(100 + index, 80);
@@ -495,10 +495,21 @@ public class CrateWorkflowTests
     }
 
     [Fact]
-    public void AnExistingDialogIsLeftAlone()
+    public void ADialogLeftByAStoppedRunIsClosedWithoutOpeningItsCrate()
+    {
+        var game = WithStacks(2);
+        game.Screen = Screen.Dialog; game.Held = "stack 0"; game.Quantity = "1";
+        var (result, _) = Play(game);
+        Assert.Equal("click 80,57", game.Actions[0]); // No
+        Assert.Equal(ActionOutcome.ConfirmedSuccess, result.Outcome);
+        Assert.Equal(2, game.Opened);
+    }
+
+    [Fact]
+    public void AnExistingDialogWithoutAKnownButtonIsLeftAlone()
     {
         var game = WithStacks(1);
-        game.Screen = Screen.Dialog;
+        game.Screen = Screen.Dialog; game.HiddenButtons = true;
         var (result, _) = Play(game);
         Assert.Contains("Close the existing crate dialog", result.Evidence);
         Assert.Empty(game.Actions);

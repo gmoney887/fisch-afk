@@ -76,7 +76,13 @@ internal static partial class CrateRewardReader
             below = row.Middle;
             if (row.Heading) { items.Reverse(); return items; }
             if (row.Name is not { } name) return null;
-            if (!IsBait(name)) items.Add(new Item(name, row.Count ?? 1));
+            if (name == Money) items.Add(new Item(name, row.Count ?? 1));
+            else if (!IsBait(name))
+            {
+                string fish = Known(name, KnownFish) ?? name;
+                if (!ItemName().IsMatch(fish)) return null;
+                items.Add(new Item(fish, row.Count ?? 1));
+            }
             else if (Known(name, KnownBaits) is { } bait && row.Count is { } count) items.Add(new Item(bait, count));
             else return null;
         }
@@ -131,10 +137,11 @@ internal static partial class CrateRewardReader
                 if (!bait && name == null) name = colored.Where(c => ItemName().IsMatch(c)).GroupBy(c => c).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
             }
             // A bait that is not in the list, unless it is text from behind.
-            name ??= bait && !ItemName().IsMatch(agreed ?? "") ? null : agreed;
+            if (!bait && (name ?? agreed) is { } fish && Known(fish, KnownFish) is { } known) name = known;
+            if (name == null || !ItemName().IsMatch(name)) name = agreed != null && ItemName().IsMatch(agreed) ? agreed : null;
             if (name == null) return new Item(bait ? "Unread bait" : "Unread item", counts.Count > 0 ? MostCommon(counts) : 1, false);
             // Fish are listed without an amount. Bait always has one.
-            if (!IsBait(name)) return new Item(Known(name, KnownFish) ?? name, 1);
+            if (!IsBait(name)) return new Item(name, 1);
             if (counts.Count == 0 && Amount(region, middle, unit, read) is { } count) counts.Add(count);
             return new Item(name, counts.Count > 0 ? MostCommon(counts) : 1, counts.Count > 0);
         }
@@ -304,10 +311,17 @@ internal static partial class CrateRewardReader
             var money = MoneyText().Match(text);
             if (money.Success && Number(money.Groups[1].Value) is { } amount) return new(Money, amount, false, bounds);
             var counted = CountText().Match(text);
-            if (counted.Success && Number(counted.Groups[1].Value) is { } count) return new(Tidy(counted.Groups[2].Value), count, false, bounds);
+            if (counted.Success && Number(counted.Groups[1].Value) is { } count) return new(Named(counted.Groups[2].Value), count, false, bounds);
             if (HeadingText().IsMatch(NotLetters().Replace(text, ""))) return new(null, null, true, bounds);
-            return new(Tidy(text) is { Length: > 2 } name ? name : null, null, false, bounds);
+            string name = Named(text);
+            // The sign in front of an amount can be lost.
+            var bare = BareCountText().Match(name);
+            if (bare.Success && Number(bare.Groups[1].Value) is { } amountOnly) return new(bare.Groups[2].Value, amountOnly, false, bounds);
+            return new(name.Length > 2 ? name : null, null, false, bounds);
         }
+
+        // "(Bait)" can be lost, but few baits share their name with a fish.
+        private static string Named(string text) => Tidy(text) is var name && !AlsoFish.Contains(name) && KnownBaits.Contains(name + BaitSuffix) ? name + BaitSuffix : Tidy(text);
     }
 
     /// <summary>The rows that end at the right margin, from the lowest one upwards.</summary>
@@ -338,7 +352,7 @@ internal static partial class CrateRewardReader
 
     // Names that a slightly misread one is corrected to. Any other name is kept as it was read.
     private static readonly string[] KnownCrates = ["Common Crate", "Carbon Crate", "Bait Crate", "Quality Bait Crate",
-        "Tropical Bait Crate", "Festive Bait Crate", "Beach Crate", "Bloop Cosmetic Crate"];
+        "Tropical Bait Crate", "Festive Bait Crate", "Admin Bait Crate", "Beach Crate", "Bloop Cosmetic Crate"];
 
     private static readonly string[] KnownBaits = new[] { "Ant", "Astrolure", "Aurora Bait", "Bagel", "Beach Ball", "Beached Pearl",
         "Beetle Grub", "Centipede", "Chocolate Fish", "Coal", "Colossal Ink Bait", "Coral", "Crawlurion", "Cricket", "Crystal Bananas",
@@ -346,11 +360,15 @@ internal static partial class CrateRewardReader
         "Golden Shrimp Bait", "Golden Tentacle", "Golden Worm", "Hangman's Hook", "Holly Berry", "Hourglass Bait", "Insect", "Instant Catcher",
         "Kraken Tentacle", "Lagoon Leech", "Luminous Larva", "Lushroom", "Maggot", "Magnet", "Meteor", "Minnow", "Mist Worm", "Moonhaze",
         "Neuro Slug", "Night Shrimp", "Nightmare Larva", "Nullbit", "Peppermint Worm", "Phantom Leech", "Rapid Catcher", "Sapphire Krill",
-        "Seaweed", "Shark Head", "Shrimp", "Snail", "Snare", "Squid", "Stag Beetle", "Stud Bait", "Super Flakes", "Toxic Jelly Core",
+        "Seaweed", "Shark Head", "Shrimp", "Singularity", "Snail", "Snare", "Squid", "Stag Beetle", "Stud Bait", "Super Flakes", "Taco", "Toxic Jelly Core",
         "Truffle Worm", "Tryhard Worm", "Umbrella", "Weird Algae", "Whale Bait", "Worm" }.Select(n => n + BaitSuffix).ToArray();
 
-    // Fish that crates were seen to give. Only used for a name with other text behind it.
-    private static readonly string[] KnownFish = ["Amberjack", "Carp", "Minnow", "Nurse Shark", "Sockeye Salmon", "Sturgeon", "Trout"];
+    // Fish that crates were seen to give.
+    private static readonly string[] KnownFish = ["Abyssacuda", "Amberjack", "Arapaima", "Barracuda", "Carp", "Chub", "Cod", "Gudgeon", "Haddock",
+        "Halibut", "Mackerel", "Mahi Mahi", "Minnow", "Nurse Shark", "Pike", "Pumpkinseed", "Sea Bass", "Sockeye Salmon", "Sturgeon", "Trout", "White Bass"];
+
+    // Baits that are also fish.
+    private static readonly string[] AlsoFish = ["Minnow", "Squid", "Shrimp", "Coral", "Snail"];
 
     // The one known name that differs in at most a quarter of its letters, or two fifths if no other name is close.
     private static string? Known(string name, string[] known, bool loose = false)
@@ -380,10 +398,11 @@ internal static partial class CrateRewardReader
     // The opening bracket is required, because it is easily read as one more digit: "x1 [Common" as "x11Common".
     [GeneratedRegex(@"x\s*([\ddGbOolIiSsBZz.,]+)\W*[\[\(\{fI1l|]\s*(\w.*?Crate)", RegexOptions.IgnoreCase)] private static partial Regex PromptText();
     [GeneratedRegex(@"\b[xX]\s*(\d[\d.,]*|[GbOolISsBZz]+(?=\s))\s*([^\d\s].*)$")] private static partial Regex CountText();
-    [GeneratedRegex(@"^\W*([\d.,]+)\s*[Cc]\s*[$Ss5]\W*$")] private static partial Regex MoneyText();
+    [GeneratedRegex(@"^(?:\W*([\d.,]+)\s*[Cc]\s*[$Ss5]|\W*\+\s*(?<1>[\d.,]+)\s*(?:[Cc]|\s0))\W*$")] private static partial Regex MoneyText();
     [GeneratedRegex(@"(Crate|Crae|Crat)$|^Opened|^ate$", RegexOptions.IgnoreCase)] private static partial Regex HeadingText();
+    [GeneratedRegex(@"^(\d{1,3})\s*([A-Z].* \(Bait\))$")] private static partial Regex BareCountText();
     [GeneratedRegex(@"[^A-Za-z]")] private static partial Regex NotLetters();
-    [GeneratedRegex(@"\s*(?:[\(\[{]?\s*B\s*a\s*[il1I]\s*t\s*[\)\]}]?|[\(\[{]?\s*[BR]?\s*a\s*\w?\s*t?\s*[\)\]}])$")] private static partial Regex BaitText();
-    [GeneratedRegex(@"^[A-Z][A-Za-z' ]{2,27}( \(Bait\))?$")] private static partial Regex ItemName();
+    [GeneratedRegex(@"\s*(?:[\(\[{]?\s*B\s*a\s*[il1I]\s*t\s*[\)\]}]?|[\(\[{]?\s*[BR]?\s*a\s*\w?\s*t?\s*[\)\]}]|[\(\[{]\s*Ba[^)\]}\s]{0,3}[\)\]}]?)$")] private static partial Regex BaitText();
+    [GeneratedRegex(@"^(?=.{3,34}$)[A-Z][A-Za-z'.]+(?: [A-Za-z'.]{2,})*( \(Bait\))?$")] private static partial Regex ItemName();
     [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
 }
