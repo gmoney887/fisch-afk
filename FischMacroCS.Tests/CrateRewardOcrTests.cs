@@ -40,8 +40,8 @@ public class CrateRewardOcrTests
     // The game's own event window shows its text and buttons right behind these rewards.
     [Theory]
     [InlineData("crate_summary_overlap_long.png", 805, "4 Shark Head (Bait), 6 Fish Head (Bait), 6 Weird Algae (Bait), 7 Night Shrimp (Bait), " +
-        "3 Instant Catcher (Bait), 9 Super Flakes (Bait), 3 Rapid Catcher (Bait), 4 Squid (Bait), 17 Maggot (Bait)", 1, 4)]
-    [InlineData("crate_summary_overlap_mixed.png", 890, "270 C$, 6 Seaweed (Bait), 3 Bagel (Bait), 1 Carp, 1 Sockeye Salmon, 1 Minnow", 0, 1)]
+        "3 Instant Catcher (Bait), 9 Super Flakes (Bait), 3 Rapid Catcher (Bait), 4 Squid (Bait), 17 Maggot (Bait)", 1, 5)]
+    [InlineData("crate_summary_overlap_mixed.png", 890, "270 C$, 6 Seaweed (Bait), 3 Bagel (Bait), 1 Carp, 1 Sockeye Salmon, 1 Minnow", 0, 2)]
     [InlineData("crate_summary_overlap_heading.png", 965, "1 Sturgeon, 1 Amberjack", 0, 0)]
     public void RewardsOverOtherTextAreReadOrMarkedUncertain(string file, int y, string expected, int unreadNames, int uncertainAmounts)
     {

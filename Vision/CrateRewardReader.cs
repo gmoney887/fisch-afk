@@ -6,7 +6,7 @@ namespace FischMacroCS.Vision;
 /// <summary>Reads the "Open xN [Crate]?" prompt and the "Opened ... Crate" notification with its item lines.</summary>
 internal static partial class CrateRewardReader
 {
-    /// <param name="Certain">False when a bait shows no readable amount, so that it is counted as one.</param>
+    /// <param name="Certain">False when the name or amount is not readable for sure. The amount is then an estimate, or one.</param>
     public sealed record Item(string Name, int Count, bool Certain = true);
 
     // Positions are in viewport heights: the prompt is centered, the notification hangs on the right edge
@@ -143,8 +143,14 @@ internal static partial class CrateRewardReader
             if (name == null) return new Item(bait ? "Unread bait" : "Unread item", Agreed(counts) ?? 1, false);
             // Fish are listed without an amount. Bait always has one.
             if (!IsBait(name)) return new Item(name, 1);
-            int? count = Agreed(counts) ?? Amount(region, middle, unit, read);
-            return new Item(name, count ?? 1, count != null);
+            foreach (var (prepare, scale) in CloseViews)
+            {
+                if (Agreed(counts) != null) break;
+                var match = CountText().Match(ReadRow(region, middle, prepare, scale, unit, read));
+                if (match.Success && Number(match.Groups[1].Value) is { } close) counts.Add(close);
+            }
+            // A single short reading that nothing contradicts is a better estimate than one.
+            return new Item(name, Agreed(counts) ?? (counts is [< 100] ? counts[0] : 1), Agreed(counts) != null);
         }
     }
 
@@ -153,17 +159,6 @@ internal static partial class CrateRewardReader
         counts.GroupBy(c => c).Where(g => g.Count() > 1 && g.Count() * 2 > counts.Count).Select(g => (int?)g.Key).FirstOrDefault();
 
     private static readonly double[] CloseScales = [3, 4, 2];
-
-    private static int? Amount(Mat region, double middle, double unit, Func<Mat, double, AppraisalTextReader.Word[][]> read)
-    {
-        var counts = new HashSet<int>();
-        foreach (var (prepare, scale) in CloseViews)
-        {
-            var match = CountText().Match(ReadRow(region, middle, prepare, scale, unit, read));
-            if (match.Success && Number(match.Groups[1].Value) is { } count && !counts.Add(count)) return count;
-        }
-        return null;
-    }
 
     // Reads one row on its own, enlarged and with a clear margin.
     private static string ReadRow(Mat region, double middle, Func<Mat, double, Mat> prepare, double scale, double unit, Func<Mat, double, AppraisalTextReader.Word[][]> read)

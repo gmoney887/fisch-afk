@@ -101,6 +101,11 @@ public class CrateTallyTests
         AppraisalTextReader.Word[][] View(string text) => [Line("Opened", 448, 425), Line(text, 474)];
         var plain = View("Squid (Bait)");
         Assert.Equal([new("Squid (Bait)", 1, false)], Newest(plain, plain, View("x49 Squid (Bait)"), plain, View("x10 Squid (Bait)"), plain, plain, plain, []));
+        // Seen once and never contradicted: an estimate, unless it looks like added digits.
+        Assert.Equal([new("Squid (Bait)", 6, false)], Newest(plain, View("x6 Squid (Bait)"), plain, plain, plain, plain, plain, plain, []));
+        Assert.Equal([new("Squid (Bait)", 1, false)], Newest(plain, View("x211 Squid (Bait)"), plain, plain, plain, plain, plain, plain, []));
+        // A closer look at the row settles it.
+        Assert.Equal([new("Squid (Bait)", 6)], Newest(plain, View("x6 Squid (Bait)"), plain, plain, plain, plain, plain, plain, [Line("x6 Squid (Bait)", 20)]));
     }
 
     [Fact]
