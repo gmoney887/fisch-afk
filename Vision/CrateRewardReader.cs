@@ -149,8 +149,8 @@ internal static partial class CrateRewardReader
                 var match = CountText().Match(ReadRow(region, middle, prepare, scale, unit, read));
                 if (match.Success && Number(match.Groups[1].Value) is { } close) counts.Add(close);
             }
-            // A single short reading that nothing contradicts is a better estimate than one.
-            return new Item(name, Agreed(counts) ?? (counts is [< 100] ? counts[0] : 1), Agreed(counts) != null);
+            // A single digit that nothing contradicts is a better estimate than one.
+            return new Item(name, Agreed(counts) ?? (counts is [< 10] ? counts[0] : 1), Agreed(counts) != null);
         }
     }
 
