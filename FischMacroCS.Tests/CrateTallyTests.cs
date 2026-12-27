@@ -65,6 +65,17 @@ public class CrateTallyTests
     [InlineData("x6 Soper Fiak.es (Bait)", "Super Flakes (Bait)", 6)]
     [InlineData("x3 (nstant Catcher (Balt)", "Instant Catcher (Bait)", 3)]
     [InlineData("x6SeaweeU(Bäit)", "Seaweed (Bait)", 6)]
+    [InlineData("+92 C", "C$", 92)]
+    [InlineData("+63 0", "C$", 63)]
+    [InlineData("x5 SharkHead (Bai0", "Shark Head (Bait)", 5)]
+    [InlineData("x2 Seaweed (Baitb", "Seaweed (Bait)", 2)]
+    [InlineData("6 RapidCatcher(Baifb", "Rapid Catcher (Bait)", 6)]
+    [InlineData("3 Fish Head (Bai0", "Fish Head (Bait)", 3)]
+    [InlineData("x4 Fish Head", "Fish Head (Bait)", 4)]
+    [InlineData("Abyssacud{", "Abyssacuda", 1)]
+    [InlineData("Minnow", "Minnow", 1)] // Also a bait.
+    [InlineData("Mahi Mahi", "Mahi Mahi", 1)]
+    [InlineData("Baitfish", "Baitfish", 1)] // Not in the list of known fish.
     [InlineData("x4 Moon Berry (Bait)", "Moon Berry (Bait)", 4)] // Not in the list of known baits.
     public void MisreadItemsAreCorrected(string text, string name, int count) =>
         Assert.Equal([new(name, count)], Newest([Line("Opened Bait Crate", 448), Line(text, 474)]));
@@ -76,6 +87,13 @@ public class CrateTallyTests
         Assert.Equal([new("C$", 270), new("Unread item", 1, false), new("Minnow", 1)],
             Newest(region, region, region, region, region, region, region, region, []));
     }
+
+    [Theory]
+    [InlineData("D i s (Bai", "Unread bait")]
+    [InlineData("eoa", "Unread item")]
+    [InlineData("Reel in the rare Twinkling Shark, with better chances while using a$58 CS", "Unread item")]
+    public void NoiseIsNotReportedAsAnItem(string text, string name) =>
+        Assert.Equal([new(name, 1, false)], Newest([Line("Opened Bait Crate", 448), Line(text, 474)]));
 
     [Fact]
     public void ALostBaitAmountIsReadFromTheRowAloneOrMarkedUncertain()

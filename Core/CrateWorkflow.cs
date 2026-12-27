@@ -463,14 +463,18 @@ public static class CrateWorkflow
 
         WorkflowResult GiveUp(string reason)
         {
-            // Leave no dialog or inventory over the game. No mirrors Yes about the screen center.
-            using (var frame = Frame())
-                if (Shows(frame, "dialog") && vision.Find(frame, "yes") is { } yes) click(new Point(frame.Width - yes.X, yes.Y));
+            // Leave no dialog or inventory over the game.
+            CloseDialog();
             CloseBag();
             return new(ActionOutcome.Unknown, reason);
         }
 
-        if (See(f => Shows(f, "dialog"))) return new(ActionOutcome.Unknown, "Close the existing crate dialog before starting.");
+        // No mirrors Yes about the screen center.
+        void CloseDialog() { using var frame = Frame(); if (Shows(frame, "dialog") && vision.Find(frame, "yes") is { } yes) click(new Point(frame.Width - yes.X, yes.Y)); }
+
+        // A stopped run leaves its dialog open.
+        if (See(f => Shows(f, "dialog")) && !Until(f => !Shows(f, "dialog"), CloseDialog))
+            return new(ActionOutcome.Unknown, "Close the existing crate dialog before starting.");
         int opened = 0, failures = 0, unchanged = 0, skip = 0;
         bool verify = false; // The last stack's effect on the inventory has not been checked yet.
         Mat? contents = null;
