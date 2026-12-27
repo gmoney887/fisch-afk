@@ -96,6 +96,14 @@ public class CrateTallyTests
         Assert.Equal([new(name, 1, false)], Newest([Line("Opened Bait Crate", 448), Line(text, 474)]));
 
     [Fact]
+    public void AnAmountThatTheViewsDisagreeOnIsMarkedUncertain()
+    {
+        AppraisalTextReader.Word[][] View(string text) => [Line("Opened", 448, 425), Line(text, 474)];
+        var plain = View("Squid (Bait)");
+        Assert.Equal([new("Squid (Bait)", 1, false)], Newest(plain, plain, View("x49 Squid (Bait)"), plain, View("x10 Squid (Bait)"), plain, plain, plain, []));
+    }
+
+    [Fact]
     public void ALostBaitAmountIsReadFromTheRowAloneOrMarkedUncertain()
     {
         AppraisalTextReader.Word[][] whole = [Line("Opened", 448, 425), Line("Seaweed (Bait)", 474)];

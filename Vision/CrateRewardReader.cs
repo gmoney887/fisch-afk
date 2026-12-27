@@ -122,7 +122,7 @@ internal static partial class CrateRewardReader
                 if (white?.Name is { } text && (IsBait(text) || white.Count != null)) names.Add(text);
                 if (white?.Count is { } amount) counts.Add(amount);
             }
-            if (names.Contains(Money) && counts.Count > 0) return new Item(Money, MostCommon(counts));
+            if (names.Contains(Money)) return new Item(Money, Agreed(counts) ?? 1, Agreed(counts) != null);
             bool bait = names.Any(IsBait);
             string? name = bait
                 ? names.Select(n => Known(n, KnownBaits)).OfType<string>().GroupBy(n => n).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key
@@ -134,28 +134,33 @@ internal static partial class CrateRewardReader
             {
                 var colored = CloseScales.Select(s => Row.Parse(ReadRow(region, middle, Colored, s, unit, read), default).Name).OfType<string>().ToArray();
                 if (bait || names.Count == 0) name = colored.Select(c => Known(c, KnownBaits) ?? (bait ? Known(c, KnownBaits, true) : null)).FirstOrDefault(c => c != null);
-                if (!bait && name == null) name = colored.Where(c => ItemName().IsMatch(c)).GroupBy(c => c).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
+                if (!bait && name == null) name = colored.Select(c => Known(c, KnownFish)).FirstOrDefault(c => c != null)
+                    ?? colored.Where(c => ItemName().IsMatch(c)).GroupBy(c => c).OrderByDescending(g => g.Count()).FirstOrDefault(g => g.Count() > 1)?.Key;
             }
             // A bait that is not in the list, unless it is text from behind.
             if (!bait && (name ?? agreed) is { } fish && Known(fish, KnownFish) is { } known) name = known;
             if (name == null || !ItemName().IsMatch(name)) name = agreed != null && ItemName().IsMatch(agreed) ? agreed : null;
-            if (name == null) return new Item(bait ? "Unread bait" : "Unread item", counts.Count > 0 ? MostCommon(counts) : 1, false);
+            if (name == null) return new Item(bait ? "Unread bait" : "Unread item", Agreed(counts) ?? 1, false);
             // Fish are listed without an amount. Bait always has one.
             if (!IsBait(name)) return new Item(name, 1);
-            if (counts.Count == 0 && Amount(region, middle, unit, read) is { } count) counts.Add(count);
-            return new Item(name, counts.Count > 0 ? MostCommon(counts) : 1, counts.Count > 0);
+            int? count = Agreed(counts) ?? Amount(region, middle, unit, read);
+            return new Item(name, count ?? 1, count != null);
         }
-
     }
+
+    // Text from behind easily turns into one more digit, so one reading is not enough here.
+    private static int? Agreed(IReadOnlyCollection<int> counts) =>
+        counts.GroupBy(c => c).Where(g => g.Count() > 1 && g.Count() * 2 > counts.Count).Select(g => (int?)g.Key).FirstOrDefault();
 
     private static readonly double[] CloseScales = [3, 4, 2];
 
     private static int? Amount(Mat region, double middle, double unit, Func<Mat, double, AppraisalTextReader.Word[][]> read)
     {
+        var counts = new HashSet<int>();
         foreach (var (prepare, scale) in CloseViews)
         {
             var match = CountText().Match(ReadRow(region, middle, prepare, scale, unit, read));
-            if (match.Success && Number(match.Groups[1].Value) is { } count) return count;
+            if (match.Success && Number(match.Groups[1].Value) is { } count && !counts.Add(count)) return count;
         }
         return null;
     }
