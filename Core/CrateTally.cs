@@ -65,15 +65,31 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
     private void ReadLastReward()
     {
         Stack stack;
-        lock (_gate) { if (_stacks.Count == 0) return; stack = _stacks[^1]; }
+        Stack? previous;
+        lock (_gate)
+        {
+            if (_stacks.Count == 0) return;
+            stack = _stacks[^1];
+            previous = _stacks.Count > 1 ? _stacks[^2] : null;
+        }
         var looks = stack.Rewards.ToArray();
         stack.Rewards.Clear();
         if (looks.Length > 0) Queue(() =>
         {
             foreach (var (image, viewportHeight) in looks)
-                using (image) stack.Items ??= CrateRewardReader.ReadNewest(image, viewportHeight, read);
+                using (image)
+                {
+                    if (stack.Items?.All(i => i.Certain) == true) continue;
+                    if (CrateRewardReader.ReadNewest(image, viewportHeight, read) is not { } items) continue;
+                    if (image != looks[0].Image && items.Count > 0 && Shows(items, previous?.Items)) continue;
+                    stack.Items = stack.Items == null ? items : CrateRewardReader.Complete(stack.Items, items);
+                }
         });
     }
+
+    // An early look can still show the reward of the stack before.
+    private static bool Shows(List<CrateRewardReader.Item> look, List<CrateRewardReader.Item>? reward) =>
+        reward?.Count == look.Count && look.Zip(reward).All(p => p.First == p.Second || !(p.First.Certain && p.Second.Certain));
 
     public void NotOpened()
     {

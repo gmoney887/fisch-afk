@@ -54,6 +54,14 @@ internal static partial class CrateRewardReader
     /// </summary>
     public static List<Item>? ReadNewest(Mat region, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read)
     {
+        if (viewportHeight < 1300)
+        {
+            // Strokes and outlines of small text are thinner than a pixel. Enlarge it first, so that the views can tell them apart.
+            using var enlarged = new Mat();
+            double scale = 1369.0 / viewportHeight;
+            Cv2.Resize(region, enlarged, default, scale, scale, InterpolationFlags.Cubic);
+            return ReadNewest(enlarged, 1369, read);
+        }
         int usual = Math.Min(region.Height, (int)(UsualHeight * viewportHeight));
         using var lower = new Mat(region, new Rect(0, region.Height - usual, region.Width, usual));
         var items = ReadNewest(lower, viewportHeight, read, out bool continues);
@@ -66,20 +74,36 @@ internal static partial class CrateRewardReader
         continues = false;
         double unit = viewportHeight / 1369.0;
         var views = new List<List<Row>>();
-        var readings = new List<List<Item>>();
+        var readings = new List<(List<Item> Items, string View)>();
         foreach (var (prepare, scale) in Views)
         {
             using var view = prepare(region, unit);
-            views.Add(Rows(read(view, scale / unit), region.Width, unit));
-            // Two complete views that agree are enough.
+            views.Add(Rows(read(view, scale / unit), region.Width, unit, prepare.Method.Name));
+            // Complete views that agree are enough, if they were not prepared in the same way:
+            // those can make the same mistake.
             if (Complete(views[^1], region.Height - LowestRow * unit, unit) is not { } items) continue;
-            if (readings.Any(r => r.SequenceEqual(items))) return items;
-            readings.Add(items);
+            readings.Add((items, prepare.Method.Name));
+            if (readings.DistinctBy(r => r.View).Count() > 1 && readings.All(r => r.Items.SequenceEqual(items))
+                && !views[^1].TakeWhile(r => !r.Heading).Any(r => MissesAmount(region, r, unit))) return items;
         }
         // Something is behind the text. The heading is the brightest text there, so it can still be found.
-        using (var heading = White(region, unit)) views.Add(Rows(read(heading, 2 / unit), region.Width, unit));
+        using (var heading = White(region, unit)) views.Add(Rows(read(heading, 2 / unit), region.Width, unit, nameof(White)));
         continues = views.Any(v => v.Count(r => r.Count != null) >= 8 && v.Any(r => r.Count != null && r.Middle < 60 * unit));
         return Combine(region, views, unit, read);
+    }
+
+    /// <summary>
+    /// Completes the uncertain rows of the latest look at a notification with an earlier look at it.
+    /// Returns the latest look unchanged when the earlier one shows something else.
+    /// </summary>
+    public static List<Item> Complete(List<Item> latest, List<Item> earlier)
+    {
+        static bool Unread(Item item) => item.Name.StartsWith("Unread", StringComparison.Ordinal);
+        if (latest.Count != earlier.Count || latest.Zip(earlier).Any(p => !Unread(p.First) && !Unread(p.Second) && p.First.Name != p.Second.Name)) return latest;
+        return latest.Zip(earlier, (late, early) =>
+            late.Certain && early.Certain ? late with { Certain = late.Count == early.Count }
+            : late.Certain || Unread(early) ? late
+            : early.Certain || Unread(late) || late.Count == 1 ? early : late).ToList();
     }
 
     // One view on its own, when every row in it is understood.
@@ -137,14 +161,14 @@ internal static partial class CrateRewardReader
         Item Settle(List<Row> seen, double middle)
         {
             var names = seen.Select(r => r.Name!).ToList();
-            var counts = seen.Select(r => r.Count).OfType<int>().ToList();
+            var counts = seen.Where(r => r.Count != null).Select(r => (Count: r.Count!.Value, r.View)).ToList();
             if (seen.Count == 0)
             {
                 var white = CloseScales.Select(s => Row.Parse(ReadRow(region, middle, White, s, unit, read), default)).FirstOrDefault(r => r.Name != null);
                 if (white?.Name is { } text && (IsBait(text) || white.Count != null)) names.Add(text);
-                if (white?.Count is { } amount) counts.Add(amount);
+                if (white?.Count is { } amount) counts.Add((amount, nameof(White)));
             }
-            if (names.Contains(Money)) return new Item(Money, Agreed(counts) ?? 1, Agreed(counts) != null);
+            if (names.Contains(Money)) return new Item(Money, Agreed(counts) ?? (counts.Count > 0 ? MostCommon(counts.Select(c => c.Count)) : 1), Agreed(counts) != null);
             bool bait = names.Any(IsBait);
             string? name = bait
                 ? names.Select(n => Known(n, KnownBaits)).OfType<string>().GroupBy(n => n).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key
@@ -161,33 +185,52 @@ internal static partial class CrateRewardReader
             }
             // A bait that is not in the list, unless it is text from behind.
             if (!bait && (name ?? agreed) is { } fish && Known(fish, KnownFish) is { } known) name = known;
+
             if (name == null || !ItemName().IsMatch(name)) name = agreed != null && ItemName().IsMatch(agreed) ? agreed : null;
             if (name == null) return new Item(bait ? "Unread bait" : "Unread item", Agreed(counts) ?? 1, false);
+            // Part of a heading or of a row that is still moving in can look like a name.
+            bool familiar = Known(name, KnownBaits) != null || Known(name, KnownFish) != null || names.All(n => n == name);
             // A single fish is listed without an amount. Bait always has one.
             if (!IsBait(name))
             {
                 var named = seen.Where(r => r.Name is { } n && (n == name || Known(n, KnownFish) == name)).ToArray();
                 var rows = named.Length > 0 ? named : seen.ToArray();
-                var amounts = rows.Select(r => r.Count).OfType<int>().ToArray();
-                if (amounts.Length == 0) return new Item(name, 1);
-                // An amount is lost far more often than one is made up, so a row without it does not settle anything.
-                bool sure = Agreed(rows.Select(r => r.Count ?? 1).ToArray()) is { } most && most == Agreed(amounts);
-                return new Item(name, MostCommon(amounts), sure);
+                var amounts = rows.Where(r => r.Count != null).Select(r => (Count: r.Count!.Value, r.View)).ToArray();
+                // An amount is lost far more often than one is made up, so a row without it proves nothing.
+                if (amounts.Length > 0) return new Item(name, MostCommon(amounts.Select(a => a.Count)), familiar && Agreed(amounts) != null);
+                return new Item(name, 1, familiar && rows.Length > 0 && !MissesAmount(region, rows[0], unit));
             }
             foreach (var (prepare, scale) in CloseViews)
             {
                 if (Agreed(counts) != null) break;
                 var match = CountText().Match(ReadRow(region, middle, prepare, scale, unit, read));
-                if (match.Success && Number(match.Groups[1].Value) is { } close) counts.Add(close);
+                if (match.Success && Number(match.Groups[1].Value) is { } close) counts.Add((close, prepare.Method.Name));
             }
             // A single digit that nothing contradicts is a better estimate than one.
-            return new Item(name, Agreed(counts) ?? (counts is [< 10] ? counts[0] : 1), Agreed(counts) != null);
+            return new Item(name, Agreed(counts) ?? (counts.Count > 0 && counts[0].Count < 10 && counts.All(c => c.Count == counts[0].Count) ? counts[0].Count : 1), familiar && Agreed(counts) != null);
         }
     }
 
-    // Text from behind easily turns into one more digit, so one reading is not enough here.
-    private static int? Agreed(IReadOnlyCollection<int> counts) =>
-        counts.GroupBy(c => c).Where(g => g.Count() > 1 && g.Count() * 2 > counts.Count).Select(g => (int?)g.Key).FirstOrDefault();
+    // Text from behind easily turns into one more digit, so one reading is not enough here,
+    // and neither are several readings of images that were prepared in the same way.
+    private static int? Agreed(IReadOnlyCollection<(int Count, string View)> counts) =>
+        counts.GroupBy(c => c.Count).Where(g => g.DistinctBy(c => c.View).Count() > 1 && g.Count() * 2 > counts.Count).Select(g => (int?)g.Key).FirstOrDefault();
+
+    // Whether something is written in front of a name that was read without an amount.
+    private static bool MissesAmount(Mat region, Row row, double unit)
+    {
+        if (row.Name == null || row.Count != null) return false;
+        int spare = (int)Math.Ceiling(12 * unit), left = (int)(row.Bounds.Left - 65 * unit), height = (int)(14 * unit);
+        var around = new Rect(left, (int)(row.Middle - 7 * unit) - spare, row.Bounds.Left - left, height + 2 * spare);
+        if ((around & new Rect(0, 0, region.Width, region.Height)) != around) return false;
+        using var close = new Mat(region, around);
+        using var view = Outlined(close, unit);
+        using var ink = new Mat();
+        Cv2.InRange(view.RowRange(spare, spare + height), new Scalar(0, 0, 0), new Scalar(100, 100, 100), ink);
+        int Written(double from, double to) => Cv2.CountNonZero(ink.ColRange(around.Width - (int)(from * unit), around.Width - (int)(to * unit)));
+        // An amount is short. Text that goes on to the left is behind the notification.
+        return Written(34, 3) > 20 * unit * unit && Written(64, 40) < 8 * unit * unit;
+    }
 
     private static readonly double[] CloseScales = [3, 4, 2];
 
@@ -215,7 +258,7 @@ internal static partial class CrateRewardReader
         [(Outlined, 4), (Raw, 4), (Outlined, 3), (Dark, 3), (Thin, 3), (Separated, 3), (Separated, 4), (Separated, 2)];
 
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] Views =
-        [(Outlined, 4), (Raw, 4), (Outlined, 2), (Dark, 2), (Raw, 3), (Soft, 2), (Dark, 3)];
+        [(Outlined, 4), (Raw, 4), (Dark, 2), (Outlined, 2), (Raw, 3), (Soft, 2), (Dark, 3)];
 
     private static Mat Raw(Mat image, double unit) => image.Clone();
 
@@ -356,7 +399,7 @@ internal static partial class CrateRewardReader
     }
 
     /// <summary>One recognized row. A row that is neither the heading nor an item has no name.</summary>
-    private sealed record Row(string? Name, int? Count, bool Heading, Rect Bounds)
+    private sealed record Row(string? Name, int? Count, bool Heading, Rect Bounds, string View = "")
     {
         public int Middle => Bounds.Y + Bounds.Height / 2;
 
@@ -380,7 +423,7 @@ internal static partial class CrateRewardReader
     }
 
     /// <summary>The rows that end at the right margin, from the lowest one upwards.</summary>
-    private static List<Row> Rows(AppraisalTextReader.Word[][] lines, int width, double unit)
+    private static List<Row> Rows(AppraisalTextReader.Word[][] lines, int width, double unit, string view)
     {
         // Recognition can split one row where the gap is wide. Join those parts again.
         var rows = new List<(string Text, Rect Bounds)>();
@@ -393,7 +436,7 @@ internal static partial class CrateRewardReader
             else rows[same] = (rows[same].Text + " " + line.Text, rows[same].Bounds | line.Bounds);
         }
         return rows.Where(r => width - r.Bounds.Right < 50 * unit || r.Text.StartsWith("Opened", StringComparison.Ordinal))
-            .Select(r => Row.Parse(r.Text, r.Bounds)).OrderByDescending(r => r.Middle).ToList();
+            .Select(r => Row.Parse(r.Text, r.Bounds) with { View = view }).OrderByDescending(r => r.Middle).ToList();
     }
 
     private static int Middle(Rect r) => r.Y + r.Height / 2;
