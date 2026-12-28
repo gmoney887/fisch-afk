@@ -17,6 +17,9 @@ internal static partial class CrateRewardReader
     // Room for the notification of an ordinary stack. The rest above it is for lists of up to 30 items.
     private const double UsualHeight = .40;
 
+    // The list grows upwards, so its lowest row always has its middle this far above the end of the region.
+    private const double LowestRow = 66;
+
     private static Mat Crop(Mat frame, double left, double top, double width, double height)
     {
         var bounds = new Rect((int)(left * frame.Height), (int)(top * frame.Height), (int)(width * frame.Height), (int)(height * frame.Height));
@@ -69,7 +72,7 @@ internal static partial class CrateRewardReader
             using var view = prepare(region, unit);
             views.Add(Rows(read(view, scale / unit), region.Width, unit));
             // Two complete views that agree are enough.
-            if (Complete(views[^1], unit) is not { } items) continue;
+            if (Complete(views[^1], region.Height - LowestRow * unit, unit) is not { } items) continue;
             if (readings.Any(r => r.SequenceEqual(items))) return items;
             readings.Add(items);
         }
@@ -80,10 +83,10 @@ internal static partial class CrateRewardReader
     }
 
     // One view on its own, when every row in it is understood.
-    private static List<Item>? Complete(List<Row> rows, double unit)
+    private static List<Item>? Complete(List<Row> rows, double lowest, double unit)
     {
         var items = new List<Item>();
-        int? below = null;
+        double below = lowest + 20 * unit;
         foreach (var row in rows)
         {
             if (below - row.Middle > 33 * unit) return null; // A row is missing in between.
@@ -116,14 +119,19 @@ internal static partial class CrateRewardReader
         lines.RemoveAll(l => l.Count < 2); // Scenery is rarely misread the same way twice.
         var items = new List<Item>();
         double above = heading + 5 * unit, pitch = 19.6 * unit; // The heading is a little taller than an item.
+        double lowest = region.Height - LowestRow * unit;
         foreach (var line in lines)
         {
             double middle = line.Average(r => r.Middle);
+            if (middle > lowest + pitch / 2) break;
             int steps = Math.Max(1, (int)Math.Round((middle - above) / pitch));
             for (int step = 1; step < steps; step++) items.Add(Settle([], above + (middle - above) * step / steps));
             items.Add(Settle(line, middle));
             above = middle;
         }
+        // Rows that no view shows below the last one that was seen.
+        int lost = (int)Math.Round((lowest - above) / pitch);
+        for (int step = 1; step <= lost; step++) items.Add(Settle([], above + (lowest - above) * step / lost));
         return items;
 
         Item Settle(List<Row> seen, double middle)
