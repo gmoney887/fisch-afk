@@ -5,7 +5,7 @@ This release adds the Fallen Divinity rod, keeps the Oppressor and the Halibut H
 ## Included improvements
 
 - Fallen Divinity: the angel and devil forms are recognized automatically, also while the slashes of the Empyrean enchant cover the sword.
-- Oppressor: the parry spot is found in front of white scenery, and the parry is no longer pressed late when the spot covers one end of the bar. The bar is also read under the red **!** warning and while wrapped in chains, and the app keeps reeling while the reel is still up.
+- Oppressor: the parry spot is found in front of white scenery, and the parry is no longer pressed late when the spot covers one end of the bar. The bar is also read under the red **!** warning and while wrapped in chains, and the app keeps reeling while the reel is still up. When the next fish hooks itself right after a catch, the app takes over that reel in time for its first parry.
 - Halibut Harpoon: the app keeps reeling when slash effects cover the harpoon marker. Before, it let go of the bar in the middle of many reels. It also no longer dodges a sun block that isn't there on this rod.
 - Open crates no longer stops by itself after a few stacks. The app could mistake its own End key press for the emergency stop.
 - Open crates recognizes a selected Thankful Bait Crate, which has a dark blue outline. Before, the run ended when it reached one.
