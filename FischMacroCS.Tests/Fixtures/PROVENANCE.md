@@ -475,3 +475,8 @@ Unchanged crops of the reward rows only, from Garret's 305-stack run,
 Unchanged 660x300 crops of the inventory panel only (JPEG frames). From `session_20261228_044312_410_b08fefd85f57467682d3fc3f4b0a1bb5`
 (3440x1369) at (1390,915): frames 219, 215 and 37. From `session_20261227_032143_979_1e42ea816d9648b9a53fe2fef38c9c9c`
 (3424x1353) at (1382,895): frame 212. No player names or chat.
+
+### Crate rewards over snow (`crate_summary_snow`, `_moving`)
+
+Reward rows only, cut at x 3090 (350 wide) from y 535 and y 560 down to 1040 of frames 119 and 135 of local session
+`session_20261228_044312_410_b08fefd85f57467682d3fc3f4b0a1bb5` (3440x1369, JPEG). No chat or player names. The expected items were read by eye.

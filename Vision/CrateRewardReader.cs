@@ -20,6 +20,9 @@ internal static partial class CrateRewardReader
     // The list grows upwards, so its lowest row always has its middle this far above the end of the region.
     private const double LowestRow = 66;
 
+    // Distances between rows, the usual one first.
+    private static readonly double[] PitchesToTry = [20.15, 20, 19.85, 19.7, 19.55, 19.4, 19.25, 19.1, 18.95, 18.8, 18.65, 18.5, 18.35];
+
     private static Mat Crop(Mat frame, double left, double top, double width, double height)
     {
         var bounds = new Rect((int)(left * frame.Height), (int)(top * frame.Height), (int)(width * frame.Height), (int)(height * frame.Height));
@@ -86,16 +89,23 @@ internal static partial class CrateRewardReader
         }
         int usual = Math.Min(region.Height, (int)(UsualHeight * viewportHeight));
         using var lower = new Mat(region, new Rect(0, region.Height - usual, region.Width, usual));
-        var items = ReadNewest(lower, viewportHeight, read, out bool continues);
-        return items == null && continues && usual < region.Height ? ReadNewest(region, viewportHeight, read, out _) : items;
+        var items = ReadNewest(lower, viewportHeight, read, [], out bool continues, out var views);
+        if (items != null || !continues || usual == region.Height) return items;
+        // What was read of the lower part still counts. Its uppermost row can be cut off.
+        int above = region.Height - usual;
+        var known = views.Select(v => v.Where(r => r.Middle > 14 * viewportHeight / 1369.0)
+            .Select(r => r with { Bounds = r.Bounds + new Point(0, above) }).ToList()).ToList();
+        return ReadNewest(region, viewportHeight, read, known, out _, out _);
     }
 
+    /// <param name="known">What other views read of the same region.</param>
     /// <param name="continues">Whether item rows without a heading reach the top of the region.</param>
-    private static List<Item>? ReadNewest(Mat region, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read, out bool continues)
+    private static List<Item>? ReadNewest(Mat region, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read, List<List<Row>> known,
+        out bool continues, out List<List<Row>> views)
     {
         continues = false;
         double unit = viewportHeight / 1369.0;
-        var views = new List<List<Row>>();
+        views = [];
         var readings = new List<(List<Item> Items, string View)>();
         foreach (var (prepare, scale) in Views)
         {
@@ -111,7 +121,7 @@ internal static partial class CrateRewardReader
         // Something is behind the text. The heading is the brightest text there, so it can still be found.
         using (var heading = White(region, unit)) views.Add(Rows(read(heading, 2 / unit), region.Width, unit, nameof(White)));
         continues = views.Any(v => v.Count(r => r.Count != null) >= 8 && v.Any(r => r.Count != null && r.Middle < 60 * unit));
-        return Combine(region, views, unit, read);
+        return Combine(region, [.. views, .. known], unit, read);
     }
 
     /// <summary>
@@ -143,7 +153,7 @@ internal static partial class CrateRewardReader
             else if (!IsBait(name))
             {
                 string fish = Known(name, KnownFish) ?? name;
-                if (!ItemName().IsMatch(fish)) return null;
+                if (!ItemName().IsMatch(fish) || fish == name && NearFish(name) != null) return null;
                 items.Add(new Item(fish, row.Count ?? 1));
             }
             else if (Known(name, KnownBaits) is { } bait && row.Count is { } count) items.Add(new Item(bait, count));
@@ -161,7 +171,12 @@ internal static partial class CrateRewardReader
         double heading = headings.Where(r => newest - r.Middle < 14 * unit).Average(r => r.Middle);
         // Rows have a fixed distance, so the place of the heading tells how many there are.
         // Text from behind lies between them, or is rarely misread the same way twice.
-        double lowest = region.Height - LowestRow * unit, pitch = 20.15 * unit;
+        double lowest = region.Height - LowestRow * unit;
+        // While the list is still moving in, its rows are a little closer together. In a long list that adds up to a whole row.
+        var middles = views.SelectMany(v => v).Where(r => r.Name != null && r.Middle > heading + 14 * unit).Select(r => lowest - r.Middle).ToArray();
+        int OnRows(double pitch) => middles.Count(m => Math.Abs(m / pitch - Math.Round(m / pitch)) < .2);
+        double pitch = PitchesToTry[0] * unit, closer = PitchesToTry.Select(p => p * unit).MaxBy(OnRows);
+        if (lowest - heading > 9 * pitch && OnRows(closer) > OnRows(pitch) * 1.25) pitch = closer;
         int count = Math.Max(0, (int)Math.Round((lowest - heading - 4 * unit) / pitch));
         var lines = views.SelectMany(v => v).Where(r => r.Name != null && r.Middle > heading + 14 * unit)
             .Where(r => Math.Abs((lowest - r.Middle) / pitch - Math.Round((lowest - r.Middle) / pitch)) < .35)
@@ -178,14 +193,19 @@ internal static partial class CrateRewardReader
         Item Settle(List<Row> seen, double middle)
         {
             var names = seen.Select(r => r.Name!).ToList();
-            var counts = seen.Where(r => r.Count != null).Select(r => (Count: r.Count!.Value, r.View)).ToList();
+            // The sign in front of an amount can turn into a digit: "x9" into "39", or "+5,029" into "45,029". Other views that see the sign tell.
+            var signed = seen.Where(r => r.Count != null && !r.Bare).ToArray();
+            int Signs(Row row) => row.Bare ? signed.Where(s => $"{row.Count}"[1..] == $"{s.Count}").DistinctBy(s => s.View).Count() : 0;
+            bool SignAsDigit(Row row) => Signs(row) > 1;
+            bool contested = seen.Any(r => r.Count != null && Signs(r) == 1); // Either can be right.
+            var counts = seen.Where(r => r.Count != null && !SignAsDigit(r)).Select(r => (Count: r.Count!.Value, r.View)).ToList();
             if (seen.Count == 0)
             {
                 var white = CloseScales.Select(s => Row.Parse(ReadRow(region, middle, White, s, unit, read), default)).FirstOrDefault(r => r.Name != null);
                 if (white?.Name is { } text && (IsBait(text) || white.Count != null)) names.Add(text);
                 if (white?.Count is { } amount) counts.Add((amount, nameof(White)));
             }
-            if (names.Contains(Money)) return new Item(Money, Agreed(counts) ?? (counts.Count > 0 ? MostCommon(counts.Select(c => c.Count)) : 1), Agreed(counts) != null);
+            if (names.Contains(Money)) return new Item(Money, Agreed(counts) ?? (counts.Count > 0 ? MostCommon(counts.Select(c => c.Count)) : 1), Agreed(counts) != null && !contested);
             bool bait = names.Any(IsBait);
             string? name = bait
                 ? names.Select(n => Known(n, KnownBaits)).OfType<string>().GroupBy(n => n).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key
@@ -204,9 +224,11 @@ internal static partial class CrateRewardReader
             if (!bait && (name ?? agreed) is { } fish && Known(fish, KnownFish) is { } known) name = known;
 
             if (name == null || !ItemName().IsMatch(name)) name = agreed != null && ItemName().IsMatch(agreed) ? agreed : null;
+            bool corrected = false;
+            if (!bait && name != null && NearFish(name) is { } near) (name, corrected) = (near, true);
             if (name == null) return new Item(bait ? "Unread bait" : "Unread item", Agreed(counts) ?? 1, false);
             // Part of a heading or of a row that is still moving in can look like a name.
-            bool familiar = Known(name, KnownBaits) != null || Known(name, KnownFish) != null || names.All(n => n == name);
+            bool familiar = !corrected && (Known(name, KnownBaits) != null || Known(name, KnownFish) != null || names.All(n => n == name));
             // A single fish is listed without an amount. Bait always has one.
             if (!IsBait(name))
             {
@@ -223,8 +245,9 @@ internal static partial class CrateRewardReader
                 var match = CountText().Match(ReadRow(region, middle, prepare, scale, unit, read));
                 if (match.Success && Number(match.Groups[1].Value) is { } close) counts.Add((close, prepare.Method.Name));
             }
-            // A single digit that nothing contradicts is a better estimate than one.
-            return new Item(name, Agreed(counts) ?? (counts.Count > 0 && counts[0].Count < 10 && counts.All(c => c.Count == counts[0].Count) ? counts[0].Count : 1), familiar && Agreed(counts) != null);
+            // An amount that nothing contradicts is a better estimate than one, but text from behind can add digits to a single reading.
+            int estimate = counts.Count > 0 && (counts[0].Count < 10 || counts.Count > 1) && counts.All(c => c.Count == counts[0].Count) ? counts[0].Count : 1;
+            return new Item(name, Agreed(counts) ?? estimate, familiar && Agreed(counts) != null && !contested);
         }
     }
 
@@ -423,7 +446,8 @@ internal static partial class CrateRewardReader
     }
 
     /// <summary>One recognized row. A row that is neither the heading nor an item has no name.</summary>
-    private sealed record Row(string? Name, int? Count, bool Heading, Rect Bounds, string View = "")
+    /// <param name="Bare">The amount was read without the sign in front of it.</param>
+    private sealed record Row(string? Name, int? Count, bool Heading, Rect Bounds, string View = "", bool Bare = false)
     {
         public int Middle => Bounds.Y + Bounds.Height / 2;
 
@@ -431,14 +455,14 @@ internal static partial class CrateRewardReader
         {
             text = Clean(text);
             var money = MoneyText().Match(text);
-            if (money.Success && Number(money.Groups[1].Value) is { } amount) return new(Money, amount, false, bounds);
+            if (money.Success && Number(money.Groups[1].Value) is { } amount) return new(Money, amount, false, bounds, Bare: !text.Contains('+'));
             var counted = CountText().Match(text);
             if (counted.Success && Number(counted.Groups[1].Value) is { } count) return new(Named(counted.Groups[2].Value), count, false, bounds);
             if (HeadingText().IsMatch(NotLetters().Replace(text, ""))) return new(null, null, true, bounds);
             string name = Named(text);
             // The sign in front of an amount can be lost.
             var bare = BareCountText().Match(name);
-            if (bare.Success && Number(bare.Groups[1].Value) is { } amountOnly) return new(bare.Groups[2].Value, amountOnly, false, bounds);
+            if (bare.Success && Number(bare.Groups[1].Value) is { } amountOnly) return new(bare.Groups[2].Value, amountOnly, false, bounds, Bare: true);
             return new(name.Length > 2 ? name : null, null, false, bounds);
         }
 
@@ -502,6 +526,9 @@ internal static partial class CrateRewardReader
             .OrderBy(k => k.Distance).Take(2).ToArray();
         return nearest[0].Distance <= nearest[0].Length * (loose ? .4 : .25) && nearest[0].Distance + (loose ? 1 : 0) < nearest[1].Distance ? nearest[0].Name : null;
     }
+
+    // A fish that this name is probably a misreading of. It could also be a fish that is not in the list, so it is never certain.
+    private static string? NearFish(string name) => IsBait(name) || Known(name, KnownFish) != null ? null : Known(name, KnownFish, true);
 
     // Recognition adds accents and dots where scenery touches a letter.
     private static string Clean(string text) => Spaces().Replace(string.Concat(text.Replace('×', 'x').Normalize(System.Text.NormalizationForm.FormD)

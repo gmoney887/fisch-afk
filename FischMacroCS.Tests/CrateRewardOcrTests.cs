@@ -81,6 +81,27 @@ public class CrateRewardOcrTests
         Assert.True(items.Count(i => !i.Certain) <= uncertain, string.Join(", ", items));
     }
 
+    // Pale snow behind lists of 24 lines. The second list is still moving in: its rows are closer together, and its first one is covered.
+    [Theory]
+    [InlineData("crate_summary_snow.png", 535, "2913 C$, 30 Rapid Catcher (Bait), 9 Magnet (Bait), 5 Squid (Bait), 11 Seaweed (Bait), 9 Minnow (Bait), " +
+        "4 Shrimp (Bait), 25 Maggot (Bait), 39 Flakes (Bait), 12 Bagel (Bait), 25 Worm (Bait), 14 Insect (Bait), 9 Cod, 6 White Bass, 5 Pumpkinseed, " +
+        "3 Carp, 8 Gudgeon, 8 Sea Bass, 5 Chub, 5 Haddock, 4 Sockeye Salmon, 3 Mackerel, 3 Trout, 2 Minnow", 0)]
+    [InlineData("crate_summary_moving.png", 560, "10137 C$, 57 Rapid Catcher (Bait), 43 Magnet (Bait), 45 Squid (Bait), 21 Seaweed (Bait), 44 Minnow (Bait), " +
+        "54 Shrimp (Bait), 58 Maggot (Bait), 56 Flakes (Bait), 19 Bagel (Bait), 41 Worm (Bait), 45 Insect (Bait), 13 Pumpkinseed, 9 White Bass, 9 Cod, " +
+        "9 Carp, 12 Haddock, 11 Sockeye Salmon, 10 Trout, 8 Chub, 8 Sea Bass, 8 Gudgeon, 7 Mackerel, 6 Minnow", 9)]
+    public void LongListsOverSnowAreRead(string file, int y, string expected, int uncertain)
+    {
+        using var crop = Fixture(file);
+        using var frame = OnScreen(crop, 3090, y, 1369);
+        var reader = new AppraisalTextReader();
+        using var region = CrateRewardReader.Notification(frame);
+        var items = CrateRewardReader.ReadNewest(region, frame.Height, (image, scale) => reader.Read(image, scale, default))!;
+        var wanted = expected.Split(", ");
+        Assert.Equal(wanted.Length, items.Count);
+        Assert.All(wanted.Zip(items), p => Assert.True(!p.Second.Certain || $"{p.Second.Count} {p.Second.Name}" == p.First, $"{p.First} was read as {p.Second}"));
+        Assert.True(items.Count(i => !i.Certain) <= uncertain, string.Join(", ", items));
+    }
+
     [Fact]
     public void ARewardOverBrightSandIsRead()
     {
