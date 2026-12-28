@@ -304,6 +304,8 @@ public class CrateWorkflowTests
         public int Yeses, Opened, LostKeys, LostWorldClicks, LostYeses;
         public bool OpeningDoesNothing, FieldRejectsText, SearchFails, HiddenButtons;
         public string? Unopenable;
+        public Func<string, bool> Unselectable = _ => false;
+        public Action? AfterOpening;
 
         public string[] MissingTemplates() => Missing ? ["bag"] : [];
         public Point? Find(Mat frame, string name) => (Screen, name) switch
@@ -316,7 +318,7 @@ public class CrateWorkflowTests
         };
         private static Point Cell(int index) => new(100 + index, 80);
         public Point? Crate(Mat frame, int skip) => Screen == Screen.Bag && Filtered && skip < Stacks.Count ? Cell(skip) : null;
-        public bool Selected(Mat frame, Point item) => Screen == Screen.Bag && item.X - 100 is var i && i >= 0 && i < Stacks.Count && Stacks[i] == Held;
+        public bool Selected(Mat frame, Point item) => Screen == Screen.Bag && item.X - 100 is var i && i >= 0 && i < Stacks.Count && Stacks[i] == Held && !Unselectable(Held);
         public bool Empty(Mat frame) => Screen == Screen.Bag && Filtered && Stacks.Count == 0;
         public bool QuantityPresent(Mat frame) => Screen == Screen.Dialog && !string.IsNullOrEmpty(Quantity);
         public Mat? Contents(Mat frame)
@@ -351,7 +353,7 @@ public class CrateWorkflowTests
                 if (LostYeses > 0) { LostYeses--; return; }
                 Screen = Screen.World;
                 if (OpeningDoesNothing) return;
-                Opened++; Stacks.Remove(Held!); Held = null;
+                Opened++; Stacks.Remove(Held!); Held = null; AfterOpening?.Invoke();
             }
         }
         public void Type(string text)
@@ -401,6 +403,7 @@ public class CrateWorkflowTests
         public void Opened() => Events.Add("opened");
         public void Reward(Mat frame) => Events.Add("reward");
         public void NotOpened() => Events.Add("not opened");
+        public void Skipped(IReadOnlyList<Mat> cells) => Events.Add($"skipped {cells.Count}");
     }
 
     [Theory]
@@ -464,6 +467,58 @@ public class CrateWorkflowTests
         Assert.Equal("Opened 3 crate stack(s). 1 could not be opened.", result.Evidence);
         Assert.Equal(["stack 1"], game.Stacks);
         Assert.Equal(Screen.World, game.Screen);
+    }
+
+    [Theory]
+    [InlineData(5)] // More in a row than the number of failures that ends a run.
+    [InlineData(27)]
+    public void CratesThatCannotBeSelectedDoNotKeepTheOthersClosed(int unselectable)
+    {
+        var game = WithStacks(unselectable + 4);
+        game.Unselectable = s => int.Parse(s[6..]) < unselectable;
+        var log = new Log();
+        var (result, _) = Play(game, observer: log);
+        Assert.Equal(ActionOutcome.Unknown, result.Outcome);
+        Assert.Equal($"Opened 4 crate stack(s). {unselectable} could not be opened.", result.Evidence);
+        Assert.Equal(unselectable, game.Stacks.Count);
+        Assert.Equal(4, game.Yeses);
+        Assert.Equal($"skipped {unselectable}", log.Events[^1]);
+        Assert.Equal(Screen.World, game.Screen);
+    }
+
+    [Fact]
+    public void ARunWhereNothingCanBeSelectedEndsAfterOnePass()
+    {
+        var game = WithStacks(27);
+        game.Unselectable = _ => true;
+        var (result, milliseconds) = Play(game);
+        Assert.Equal("Opened 0 crate stack(s). 27 could not be opened.", result.Evidence);
+        Assert.Equal(54, game.Actions.Count(a => a.StartsWith("click 1"))); // Two tries for each stack.
+        Assert.InRange(milliseconds, 0, 90_000);
+        Assert.Equal(Screen.World, game.Screen);
+    }
+
+    [Fact]
+    public void AStackThatOnlyFailedForAWhileIsOpenedInTheEnd()
+    {
+        var game = WithStacks(6);
+        game.Unselectable = s => game.Opened == 0 && s is "stack 0" or "stack 1" && game.Opened < 2;
+        var log = new Log();
+        var (result, _) = Play(game, observer: log);
+        Assert.Equal(ActionOutcome.ConfirmedSuccess, result.Outcome);
+        Assert.Equal(6, game.Opened);
+        Assert.DoesNotContain(log.Events, e => e.StartsWith("skipped"));
+    }
+
+    [Fact]
+    public void AStackThatMovesInFrontOfASkippedOneIsStillOpened()
+    {
+        var game = WithStacks(5);
+        game.Unselectable = s => s == "stack 1";
+        game.AfterOpening = () => { if (game.Opened == 2) (game.Stacks[0], game.Stacks[1]) = (game.Stacks[1], game.Stacks[0]); };
+        var (result, _) = Play(game);
+        Assert.Equal("Opened 4 crate stack(s). 1 could not be opened.", result.Evidence);
+        Assert.Equal(["stack 1"], game.Stacks);
     }
 
     [Fact]

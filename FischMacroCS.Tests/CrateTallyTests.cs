@@ -141,7 +141,7 @@ public class CrateTallyTests
         string summary = tally.Summary()!;
         Assert.Contains("6 × Seaweed (Bait)", summary);
         Assert.Contains("5 × Worm (Bait)", summary); // 4 of the first stack, and an unreadable amount.
-        Assert.Contains("covered 1 item line", summary);
+        Assert.Contains("1 item line could not be read for sure, so its amount is an estimate", summary);
     }
 
     [Theory]
@@ -236,6 +236,22 @@ public class CrateTallyTests
         Assert.Contains("Items obtained\n  377 C$\n  10 × Worm (Bait)", summary);
         Assert.Contains("items from 1 stack could not be read", summary);
         Assert.Contains("did not list an item for 1 stack.", summary);
+    }
+
+    [Fact]
+    public void SkippedStacksAreListedByTheirType()
+    {
+        AppraisalTextReader.Word[][] Label(params string[] words) => words.Select((w, i) => new[] { new AppraisalTextReader.Word(w, new Rect(10, 10 + 13 * i, 40, 10)) }).ToArray();
+        int reads = 0;
+        // Four views of each cell: a readable one, one that loses a word half of the time, and one that is never readable.
+        AppraisalTextReader.Word[][][] views = [.. Enumerable.Repeat(Label("Thankful", "Bait", "Crate", "8Kg"), 4),
+            Label("Bait", "Crate"), Label("Thankful", "Bait", "Crate"), Label("Bait", "Crate"), Label("Thankfui", "Bait", "Crate"), [], [], Label("Cra"), []];
+        using var tally = new CrateTally((_, _) => views[reads++]);
+        using var cell = new Mat(69, 69, MatType.CV_8UC3, Scalar.Black);
+        tally.Skipped([cell, cell, cell]);
+        string summary = tally.Summary()!.ReplaceLineEndings("\n");
+        Assert.StartsWith("Opened 0 crates from 0 stacks.", summary);
+        Assert.Contains("Stacks that could not be opened\n  2 × Thankful Bait Crate\n  1 × Unread crate type", summary);
     }
 
     [Fact]
