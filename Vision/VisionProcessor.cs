@@ -86,7 +86,12 @@ public class VisionProcessor
     private bool _ordinaryLayoutHint;
     private bool _duskwireHint;
     private bool _randomRodHint;
-    private bool _oppressorHint, _neverAfterHint;
+    private bool _oppressorHint, _neverAfterHint, _fallenDivinityHint;
+    private int _fallenDivinityMissed;
+    private double _fallenDivinityHeight;
+    // Its white rail resembles the ordinary control bar, so a hidden sword must
+    // not hand the reel to the other readers at once.
+    private const int FallenDivinityMissesAllowed = 30;
     private int _oppressorWidth, _oppressorMissed;
     // While the ball hits, the reel can be unreadable for a moment. Its frets
     // look like fish and bars to the other readers, so keep them off it.
@@ -100,8 +105,9 @@ public class VisionProcessor
     private Size _pointedViewport;
     public Rect GetReelCaptureRegion(Rect ordinary,Size viewport)
     {
-        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=false;_pointedViewport=viewport;}
+        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=false;_pointedViewport=viewport;}
         var region=_pointedCaptureHint is Rect hint?(ordinary|hint)&new Rect(0,0,viewport.Width,viewport.Height):ordinary;
+        if(_fallenDivinityHint)region.Height=Math.Max(region.Height,Math.Min(viewport.Height,(int)(_fallenDivinityHeight*FallenDivinityReelDetector.Bottom))-region.Y);
         return _duskwireHint ? new Rect(region.X,region.Y,region.Width,viewport.Height-region.Y) : region;
     }
 
@@ -277,7 +283,7 @@ public class VisionProcessor
     private MinigameTheme? _lockedTheme;
     private MinigameTheme? _candidateTheme;
     private int _themeMatches;
-    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
+    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
     private static void MaskBar(Mat hsv, Mat output, MinigameTheme theme)
     {
         switch (theme)
@@ -460,6 +466,14 @@ public class VisionProcessor
                 return reading;
             }
         }
+        if ((automaticFamily || theme == MinigameTheme.FallenDivinity)
+            && ReadFallenDivinity(crop, absOffsetX, absOffsetY, scaleFactor * 1080, theme, generateDebug) is { } divinity)
+        {
+            result?.Dispose();
+            divinity.FamilyProbeLatencyMs = familyMs;
+            divinity.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            return divinity;
+        }
         if (automaticFamily || theme is MinigameTheme.Fabulous or MinigameTheme.LemonadeSerenade)
         {
             double height = scaleFactor * 1080;
@@ -641,6 +655,44 @@ public class VisionProcessor
             reading.AnnotatedFrame = crop.Clone();
             Cv2.Rectangle(reading.AnnotatedFrame, body, Scalar.LimeGreen, 2);
             Cv2.Rectangle(reading.AnnotatedFrame, marker, Scalar.Yellow, 2);
+        }
+        return reading;
+    }
+
+    private DetectionResult? ReadFallenDivinity(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
+    {
+        bool selected = theme == MinigameTheme.FallenDivinity;
+        var reading = new DetectionResult { DetectorPath = "FallenDivinity", ResolvedTheme = MinigameTheme.FallenDivinity };
+        // Bar and sword together identify the rod. After that the bar alone
+        // shows that the reel goes on while an effect hides the sword.
+        if (FallenDivinityReelDetector.Find(crop, y, height) is not { } reel || reel.Marker is null && !_fallenDivinityHint && !selected)
+        {
+            if (_fallenDivinityHint && ++_fallenDivinityMissed > FallenDivinityMissesAllowed) _fallenDivinityHint = false;
+            if (_fallenDivinityHint || selected) return reading;
+            reading.Dispose();
+            return null;
+        }
+        _fallenDivinityHint = true;
+        _fallenDivinityMissed = 0;
+        _fallenDivinityHeight = height;
+        _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+        _pointedCaptureHint = _pointedMeterHint = null;
+        reading.BarFound = true;
+        reading.BarLeft = x + reel.Body.Left;
+        reading.BarRight = x + reel.Body.Right;
+        reading.BarWidth = reel.Body.Width;
+        reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
+        if (reel.Marker is Rect sword)
+        {
+            reading.FishFound = true;
+            reading.FishX = x + sword.X + sword.Width / 2;
+        }
+        reading.ReelProgressFound = FallenDivinityReelDetector.MeasureFill(crop, y, height).HasValue;
+        if (debug)
+        {
+            reading.AnnotatedFrame = crop.Clone();
+            Cv2.Rectangle(reading.AnnotatedFrame, reel.Body, Scalar.LimeGreen, 2);
+            if (reel.Marker is Rect seen) Cv2.Rectangle(reading.AnnotatedFrame, seen, Scalar.Yellow, 2);
         }
         return reading;
     }
@@ -1703,6 +1755,7 @@ public class VisionProcessor
         if(theme==MinigameTheme.Oppressor) return OppressorReelDetector.MeasureFill(crop, offsetY, viewportHeight);
         if(theme==MinigameTheme.Noiseform) return NoiseformReelDetector.MeasureFill(crop, offsetY, viewportHeight);
         if(theme==MinigameTheme.NeverAfter) return NeverAfterReelDetector.MeasureFill(crop, offsetY, viewportHeight);
+        if(theme==MinigameTheme.FallenDivinity)return FallenDivinityReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.Fabulous)return FabulousReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.LemonadeSerenade)return LemonadeSerenadeReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.HalibutHarpoon)return HalibutReelDetector.MeasureFill(crop,offsetY,viewportHeight);
