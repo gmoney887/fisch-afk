@@ -17,7 +17,7 @@ Divinity in its angel form, played by hand. The app stayed in Luring for the who
   and the sword by the exact color of its silver core. If the sword covers one end, the bar is taken to end at the sword.
 - Once the rod is recognized, the captured area reaches down to its meter, so progress is measured.
 - If bar and sword are both hidden, up to 30 frames count as a miss before other readers may look at the picture.
-- The rod is picked automatically, or with **Fallen Divinity (White / gold)** under **Minigame Theme**.
+- The rod is picked automatically, or with **Fallen Divinity (White / gold or black)** under **Minigame Theme**.
 
 No controller tuning changed.
 
@@ -27,7 +27,7 @@ No controller tuning changed.
 - Fixtures are read at 3440x1369, 2560x1440, 2254x1353, 1920x1080, 1920x1009 and 1366x768. Those are resized frames, which
   assume that this reel is sized by the window width like the others.
 - First live play, 2026-12-27: see below.
-- The devil form ("Devil's Temptation") has not been recorded, so it is not supported.
+- The devil form was recorded a day later: see the end.
 - Feathers are not chased. Guides say one that lands on the bar gives 5% progress, one beside it 2%.
 
 ## Effects over the sword (live play on 2026-12-27)
@@ -43,5 +43,22 @@ go of the bar and started to verify a catch. Frames 330 to 335 of `_013940` show
   reported, so the reel goes on.
 - Fire and sparks on the leading part of the meter no longer shorten the measured progress.
 
-An upright slash has not been recorded. The longer series of Unknown results around 19:25 and 19:30 local time looks the same
+Upright slashes were recorded on 2026-12-28 (`_020425`, `_021831`) and are read. The longer series of Unknown results around 19:25 and 19:30 local time looks the same
 in the log, but no frames of it were kept.
+
+## Devil form (recorded 2026-12-28)
+
+`session_20261228_021914` holds one reel of the devil form. The app stayed in Luring, never held the mouse, and the fish got away.
+
+- The bar is a grey capsule in a thick black rim, on a dark purple rail with black veins and chains. It was 365 px wide.
+- The sword has the purple grey of the rail's highlights, so its color does not set it apart. It is the only bright line that
+  crosses the rail and both of its dark edges.
+- Place and size are the angel form's, but the meter is at .946 of the reel height instead of .965. Its fill turns orange from
+  the tip, and a short fill as far as its left end.
+
+The reader now looks for the gold rim first and then for the black one, with the same rules for the bar's shape. The inside of
+the bar must be grey, which the rail is not. Both forms share one theme, and the rod can change form between casts.
+
+All 25 frames with the complete reel are read with bar and sword, through a slash, fire and the closing tilt. The meter is read
+on the three full frames that show it; the recorder kept no others. The fish never left the middle and right of the rail in
+this one reel, nobody steered, and the app has not yet played the form live.

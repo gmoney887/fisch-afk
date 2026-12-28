@@ -473,3 +473,7 @@ One reel on one PC, not independent validation.
 `slash-267`, `slash-331` and `fire-359` are frames 267, 331 and 359 of `session_20261228_013940_080_32bc65f5afe54093ba0134a9d0863507`,
 `burst-1544` is frame 1544 of `session_20261228_012936_193_af5113ccab754cca9b6a704184c386cb`, all 1488x327 at the same corner:
 Empyrean slashes over the sword, fire on the meter, and a feather bursting on the sword. No player names or chat.
+`devil-20`, `devil-28`, `devil-30`, `devil-slash-35` and `devil-37` are frames of `session_20261228_021914_870_8e46be1a78984342b5f14b54230ca8ba`,
+the rod's devil form, at the same corner: 28 and 35 unchanged 1488x270 captures, the others 1488x327 crops of full frames with the meter.
+`slash-upright-182` is frame 182 of `session_20261228_020425_442_5adfad4a81904f638ae7e5b006010110`, `slash-upright-138` frame 138 of
+`session_20261228_021831_241_8b5510e1659244f5a220dace1e11b884`: upright slashes in the angel form. No player names or chat.
