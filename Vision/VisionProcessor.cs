@@ -92,6 +92,10 @@ public class VisionProcessor
     private bool _ordinaryLayoutHint;
     private bool _duskwireHint;
     private bool _randomRodHint;
+    // Last Wishkeeper marker (absolute coordinates) and frames since it was seen.
+    private Rect? _wishkeeperMarker;
+    private int _wishkeeperMisses;
+    private const int WishkeeperHintFrames = 40;
     private bool _oppressorHint, _neverAfterHint, _fallenDivinityHint, _halibutHint;
     private int _fallenDivinityMissed, _halibutMissed;
     private double _fallenDivinityHeight;
@@ -112,7 +116,7 @@ public class VisionProcessor
     private Size _pointedViewport;
     public Rect GetReelCaptureRegion(Rect ordinary,Size viewport)
     {
-        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=false;_pointedViewport=viewport;}
+        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=false;_wishkeeperMarker=null;_pointedViewport=viewport;}
         var region=_pointedCaptureHint is Rect hint?(ordinary|hint)&new Rect(0,0,viewport.Width,viewport.Height):ordinary;
         if(_fallenDivinityHint)region.Height=Math.Max(region.Height,Math.Min(viewport.Height,(int)(_fallenDivinityHeight*FallenDivinityReelDetector.Bottom))-region.Y);
         return _duskwireHint ? new Rect(region.X,region.Y,region.Width,viewport.Height-region.Y) : region;
@@ -290,7 +294,7 @@ public class VisionProcessor
     private MinigameTheme? _lockedTheme;
     private MinigameTheme? _candidateTheme;
     private int _themeMatches;
-    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
+    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=false; _wishkeeperMarker=null; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
     private static void MaskBar(Mat hsv, Mat output, MinigameTheme theme)
     {
         switch (theme)
@@ -506,7 +510,18 @@ public class VisionProcessor
         if (automaticFamily || theme == MinigameTheme.Wishkeeper)
         {
             double height = scaleFactor * 1080;
-            var observed = WishkeeperReelDetector.Find(crop, absOffsetY, height);
+            // A gold burst or fire can hide the marker for a moment. The bar
+            // stays visible, so keep reading it in the last marker's rows.
+            Rect? hint = _wishkeeperMarker is Rect last && _wishkeeperMisses < WishkeeperHintFrames
+                ? last with { X = last.X - absOffsetX, Y = last.Y - absOffsetY } : null;
+            var observed = WishkeeperReelDetector.Find(crop, absOffsetY, height, hint);
+            if (observed?.Marker is Rect seen)
+            {
+                _wishkeeperMarker = seen with { X = seen.X + absOffsetX, Y = seen.Y + absOffsetY };
+                _wishkeeperMisses = 0;
+            }
+            else if (_wishkeeperMarker.HasValue && ++_wishkeeperMisses >= WishkeeperHintFrames)
+                _wishkeeperMarker = null;
             if (observed.HasValue || theme == MinigameTheme.Wishkeeper)
             {
                 result?.Dispose();
@@ -515,18 +530,22 @@ public class VisionProcessor
                 {
                     _webweaverHint = _duskwireHint = _ordinaryLayoutHint = false;
                     _pointedCaptureHint = _pointedMeterHint = null;
-                    reading.BarFound = reading.FishFound = true;
+                    reading.BarFound = true;
                     reading.BarLeft = absOffsetX + reel.Body.Left;
                     reading.BarRight = absOffsetX + reel.Body.Right;
                     reading.BarWidth = reel.Body.Width;
                     reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
-                    reading.FishX = absOffsetX + reel.Marker.X + reel.Marker.Width / 2;
+                    if (reel.Marker is Rect marker)
+                    {
+                        reading.FishFound = true;
+                        reading.FishX = absOffsetX + marker.X + marker.Width / 2;
+                    }
                     reading.ReelProgressFound = MeasureReelProgressFill(crop, absOffsetY, height).HasValue;
                     if (generateDebug)
                     {
                         reading.AnnotatedFrame = crop.Clone();
                         Cv2.Rectangle(reading.AnnotatedFrame, reel.Body, Scalar.LimeGreen, 2);
-                        Cv2.Rectangle(reading.AnnotatedFrame, reel.Marker, Scalar.Yellow, 2);
+                        if (reel.Marker is Rect shown) Cv2.Rectangle(reading.AnnotatedFrame, shown, Scalar.Yellow, 2);
                     }
                 }
                 reading.FamilyProbeLatencyMs = familyMs;
