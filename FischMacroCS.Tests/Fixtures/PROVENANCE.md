@@ -484,6 +484,12 @@ Unchanged 660x300 crops of the inventory panel only (JPEG frames). From `session
 
 Reward rows only, cut at x 3090 (350 wide) from y 535 and y 560 down to 1040 of frames 119 and 135 of local session
 `session_20261228_044312_410_b08fefd85f57467682d3fc3f4b0a1bb5` (3440x1369, JPEG). No chat or player names. The expected items were read by eye.
+
+### Holiday and Shady crate rewards (`crate_summary_holiday_three`, `_holiday_two`, `_gingerbread`, `_barnacle`, `_shady_list`, `_shady_money`, `_dim_baits`)
+
+Unchanged crops of the reward rows only, from local session `session_20261228_192442_597_3e8b7edb70bf4b5399026b5e13ad1922` (3440x1369, JPEG):
+frames 42, 9, 16, 101, 97, 58 and 115, each at the place that its test gives. No chat or player names. The expected items were read by eye.
+
 `fallen-divinity`: Fallen Divinity (angel form) on a 3424x1353 viewport, from `session_20261227_052116_286_4eae536d4f0b4a71b8d9bc580aa77326`
 (PNG source). Frames 49, 62 and 69 are unchanged reel captures at (968, 1001), 1488x270. Frames 36, 42, 53, 58, 67 and 73 are
 crops of full frames at the same corner, 1488x332, so that they include the meter. Frame 36 is the reel about to slide in.

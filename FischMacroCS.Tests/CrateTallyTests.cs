@@ -136,6 +136,83 @@ public class CrateTallyTests
     }
 
     [Fact]
+    public void TheTwoCurrenciesAreNotMixedUp()
+    {
+        AppraisalTextReader.Word[][] View(string text) => [Line("Opened Shady Crate", 448), Line(text, 474)];
+        var (shady, common) = (View("+60 S$"), View("+60 C$"));
+        Assert.Equal([new("S$", 60)], Newest(shady));
+        Assert.Equal([new("C$", 60)], Newest(common));
+        // Any view that sees the other letter, or none that sees it at all, leaves the currency open.
+        Assert.Equal([new("S$", 60, false)], Newest(shady, common, shady, shady, shady, shady, shady));
+        Assert.Equal([new("C$", 60, false)], Newest(common, shady, common, common, common, common, common));
+        Assert.All(Newest(View("+60 $"))!, i => Assert.False(i.Certain));
+        Assert.All(Newest(View("+60 5$"))!, i => Assert.False(i.Certain));
+        Assert.All(Newest(View("+60 S"))!, i => Assert.False(i.Certain));
+        // The same money floating by below the list is not another item.
+        Assert.Equal([new("S$", 60)], Newest([Line("Opened Shady Crate", 448), Line("+60 S$", 474), Line("+60 S$", 514)]));
+    }
+
+    [Fact]
+    public void AMisreadItemIsNotAHeading()
+    {
+        AppraisalTextReader.Word[][] View(string second) => [Line("Opened Common Crate", 414), Line("+365 C$", 434), Line(second, 454), Line("White Bass", 474)];
+        var right = View("x6 Minnow (Bait)");
+        Assert.Equal([new("C$", 365), new("Minnow (Bait)", 6), new("White Bass", 1)], Newest(View("x6 Minnow Crate"), right, right, View("x6 Minnow Crate"), right, right, right, []));
+    }
+
+    [Fact]
+    public void ARewardThatIsStillMovingInIsNotEmpty()
+    {
+        AppraisalTextReader.Word[][] view = [Line("Opened Thankful Bait Crate", 470), Line("(Bait)", 494)];
+        Assert.False(Assert.Single(Newest(view)!).Certain);
+    }
+
+    [Fact]
+    public void RowsThatOnlyOneLookShowsAreKept()
+    {
+        CrateRewardReader.Item money = new("C$", 365), minnow = new("Minnow (Bait)", 6), worm = new("Worm (Bait)", 2), bass = new("White Bass", 1), trout = new("Trout", 1),
+            unread = new("Unread item", 1, false);
+        // A later look that lost the upper rows. The earlier one is complete, so nothing is left unread.
+        Assert.Equal([money, minnow, worm, bass, trout], CrateRewardReader.Merge([bass, unread], [money, minnow, worm, bass, trout]));
+        Assert.Equal([money, minnow, worm, bass], CrateRewardReader.Merge([minnow, worm, bass], [money, minnow, unread]));
+        // Nothing in common: these can be two rewards.
+        Assert.Equal([trout], CrateRewardReader.Merge([trout], [money, minnow]));
+        Assert.Equal([money, minnow], CrateRewardReader.Merge([trout with { Certain = false }], [money, minnow]));
+        // One look saw items and the other none.
+        Assert.Equal([trout with { Certain = false }], CrateRewardReader.Merge([], [trout]));
+        Assert.Equal([trout], CrateRewardReader.Merge([trout], []));
+        // The same rows with one amount that differs stay in place, and that amount is uncertain.
+        Assert.Equal([money, worm with { Certain = false }, bass], CrateRewardReader.Merge([worm, bass], [money, worm with { Count = 21 }, bass]));
+    }
+
+    [Fact]
+    public void AWorseLastLookDoesNotReplaceAnEarlierOne()
+    {
+        AppraisalTextReader.Word[][] List(params string[] items) =>
+            [Line("Opened Common Crate", 474 - 20 * items.Length), .. items.Select((item, i) => Line(item, 474 - 20 * (items.Length - 1 - i)))];
+        var looks = new Dictionary<int, AppraisalTextReader.Word[][]>
+        {
+            [10] = List("x5 Flakes (Bait)"), [20] = List("+365 C$", "x6 Minnow (Bait)", "White Bass"), [30] = List("e t s", "k W", "White Bass"),
+            [40] = List("+77 S$"), [50] = [Line("Opened Shady Crate", 468)],
+        };
+        using var tally = new CrateTally((image, _) => looks.GetValueOrDefault(Look(image), []));
+        void Open(params int[] numbers)
+        {
+            tally.Opened();
+            foreach (int look in numbers)
+            {
+                using var frame = new Mat(1369, 2400, MatType.CV_8UC3, Scalar.Black);
+                Cv2.Rectangle(frame, new Rect(2000, 800, look, 1), Scalar.White, -1);
+                tally.Reward(frame);
+            }
+        }
+        Open(10); Open(10, 20, 30); Open(40, 50); Open(40);
+        string summary = tally.Summary()!.ReplaceLineEndings("\n");
+        Assert.Contains("Items obtained\n  365 C$\n  154 S$\n", summary);
+        Assert.Contains("  6 × Minnow (Bait)\n  5 × Flakes (Bait)\n  1 × White Bass", summary);
+        Assert.DoesNotContain("did not list", summary);
+    }
+    [Fact]
     public void AnEarlierLookAtTheStackBeforeIsNotUsed()
     {
         AppraisalTextReader.Word[][] Bait(string item) => [Line("Opened Bait Crate", 448), Line(item, 474)];
