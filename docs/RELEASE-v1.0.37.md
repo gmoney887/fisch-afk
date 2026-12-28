@@ -15,8 +15,8 @@ This release adds the Fallen Divinity rod, keeps the Oppressor reeling where it 
 
 - Fallen Divinity: the devil form was checked on one recorded reel only, not in live play. Feathers are not chased.
 - Oppressor: these fixes were checked on recordings only, and only one chained reel has been recorded. It is not known whether the red **!** can be avoided, so the app keeps the bar on the fish.
-- Open crates: the Thankful Bait Crate fix has not been tried in live play.
-- Crate summary: amounts from big stacks can be counted too low, mostly for bait. Rows covered by the game's news panel stay uncertain, so dismiss that panel first. In windows around 1080p, more rows are uncertain.
+- Open crates: the Thankful Bait Crate fix has not been tried in live play. Three crates in a row that can't be opened still end the run.
+- Crate summary: some bait amounts from very big stacks are counted as 1 and marked uncertain. Rows covered by the game's news panel stay uncertain, so dismiss that panel first. In windows around 1080p, more rows are uncertain.
 - If you press End within a tenth of a second of the app's own End press and Windows has dropped the app's keyboard hook, that press may be missed. Press it again.
 
 ## Requirements and installation
