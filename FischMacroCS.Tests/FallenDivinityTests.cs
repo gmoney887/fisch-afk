@@ -11,16 +11,18 @@ public class FallenDivinityTests
     private const int CropX = 968, CropY = 1001;
     private static readonly Size Recorded = new(3424, 1353);
 
-    private static Mat Crop(int id) => Cv2.ImRead(Path.Combine(AppContext.BaseDirectory,
-        "Fixtures", "fallen-divinity", $"frame_{id:00000000}.png"));
+    private static Mat Crop(string name) => Cv2.ImRead(Path.Combine(AppContext.BaseDirectory,
+        "Fixtures", "fallen-divinity", $"{name}.png"));
+
+    internal static Mat Window(int id, int width, int height) => Window($"frame_{id:00000000}", width, height);
 
     /// <summary>
     /// The recorded reel in a window of another shape: sized by its width, at the
     /// same distance from the usual rail height.
     /// </summary>
-    internal static Mat Window(int id, int width, int height)
+    internal static Mat Window(string name, int width, int height)
     {
-        using var crop = Crop(id);
+        using var crop = Crop(name);
         double scale = new ReelLayout(width, height).ReelHeight / Recorded.Height;
         using var sized = new Mat();
         Cv2.Resize(crop, sized, new Size(), scale, scale, scale < 1 ? InterpolationFlags.Area : InterpolationFlags.Linear);
@@ -77,6 +79,40 @@ public class FallenDivinityTests
                 Assert.True(result.ReelProgressFound, $"Frame {id}: no meter");
                 Assert.InRange(fill ?? -1, progress - .006, progress + .006);
             }
+    }
+
+    [Theory]
+    [InlineData(3424, 1353)]
+    [InlineData(2560, 1440)]
+    [InlineData(1920, 1080)]
+    [InlineData(1366, 768)]
+    public void ReadsTheReelThroughEffects(int width, int height)
+    {
+        double scale = new ReelLayout(width, height).ReelHeight / Recorded.Height;
+        // The Empyrean enchant's slash crosses the sword; it is steep in 331. Fire covers part of the meter
+        // in 359. A feather bursts right on the sword in 1544, which only the bar and the meter survive.
+        foreach (var (name, left, right, sword, progress) in new[] { ("slash-267", 676, 1114, 873, .344),
+                     ("slash-331", 520, 958, 745, .137), ("fire-359", 191, 628, 380, .402), ("burst-1544", 587, 1457, -1, .430) })
+        {
+            var vision = new VisionProcessor();
+            using (var before = Window(42, width, height)) using (Read(vision, before, MinigameTheme.AutoCalibrate, out _)) { }
+            using var frame = Window(name, width, height);
+            using var result = Read(vision, frame, MinigameTheme.AutoCalibrate, out double? fill);
+            double Local(double x) => (x - width / 2.0) / scale + Recorded.Width / 2.0 - CropX;
+            Assert.True(result.ResolvedTheme == MinigameTheme.FallenDivinity && result.BarFound && result.ReelProgressFound &&
+                Math.Abs(Local(result.BarLeft) - left) <= 12 && Math.Abs(Local(result.BarRight) - right) <= 12 &&
+                result.FishFound == sword >= 0 && (sword < 0 || Math.Abs(Local(result.FishX) - sword) <= 8),
+                $"{name}: {result.DetectorPath}, sword {Local(result.FishX):0}, bar {Local(result.BarLeft):0}..{Local(result.BarRight):0}, meter {fill:0.000}");
+            Assert.InRange(fill ?? -1, progress - .01, progress + .01);
+        }
+    }
+
+    [Fact]
+    public void ABarWithoutItsSwordDoesNotStartAReel()
+    {
+        using var frame = Window("burst-1544", 3424, 1353);
+        using var result = Read(new VisionProcessor(), frame, MinigameTheme.AutoCalibrate, out _);
+        Assert.False(result.ResolvedTheme == MinigameTheme.FallenDivinity && result.HasLiveReel);
     }
 
     [Fact]

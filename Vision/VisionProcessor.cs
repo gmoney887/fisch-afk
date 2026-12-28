@@ -663,7 +663,9 @@ public class VisionProcessor
     {
         bool selected = theme == MinigameTheme.FallenDivinity;
         var reading = new DetectionResult { DetectorPath = "FallenDivinity", ResolvedTheme = MinigameTheme.FallenDivinity };
-        if (FallenDivinityReelDetector.Find(crop, y, height) is not { } reel)
+        // Bar and sword together identify the rod. After that the bar alone
+        // shows that the reel goes on while an effect hides the sword.
+        if (FallenDivinityReelDetector.Find(crop, y, height) is not { } reel || reel.Marker is null && !_fallenDivinityHint && !selected)
         {
             if (_fallenDivinityHint && ++_fallenDivinityMissed > FallenDivinityMissesAllowed) _fallenDivinityHint = false;
             if (_fallenDivinityHint || selected) return reading;
@@ -675,18 +677,22 @@ public class VisionProcessor
         _fallenDivinityHeight = height;
         _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
         _pointedCaptureHint = _pointedMeterHint = null;
-        reading.BarFound = reading.FishFound = true;
+        reading.BarFound = true;
         reading.BarLeft = x + reel.Body.Left;
         reading.BarRight = x + reel.Body.Right;
         reading.BarWidth = reel.Body.Width;
         reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
-        reading.FishX = x + reel.Marker.X + reel.Marker.Width / 2;
+        if (reel.Marker is Rect sword)
+        {
+            reading.FishFound = true;
+            reading.FishX = x + sword.X + sword.Width / 2;
+        }
         reading.ReelProgressFound = FallenDivinityReelDetector.MeasureFill(crop, y, height).HasValue;
         if (debug)
         {
             reading.AnnotatedFrame = crop.Clone();
             Cv2.Rectangle(reading.AnnotatedFrame, reel.Body, Scalar.LimeGreen, 2);
-            Cv2.Rectangle(reading.AnnotatedFrame, reel.Marker, Scalar.Yellow, 2);
+            if (reel.Marker is Rect seen) Cv2.Rectangle(reading.AnnotatedFrame, seen, Scalar.Yellow, 2);
         }
         return reading;
     }

@@ -11,7 +11,8 @@ internal static class FallenDivinityReelDetector
     /// <summary>How far down the meter reaches, as a share of the viewport height.</summary>
     internal const double Bottom = .982;
 
-    internal readonly record struct Observation(Rect Body, Rect Marker);
+    /// <summary>Marker is null while an effect hides the sword.</summary>
+    internal readonly record struct Observation(Rect Body, Rect? Marker);
 
     internal static Observation? Find(Mat crop, int offsetY, double height)
     {
@@ -30,10 +31,7 @@ internal static class FallenDivinityReelDetector
         int half = (int)Math.Round(height * .024);
         if (center - half < 0 || center + half > band.Height) return null;
         using var rail = band.RowRange(center - half, center + half);
-        int[] silver = ReelColumns.Count(rail, new Scalar(186, 146, 136), new Scalar(216, 182, 172));
-        var swords = Runs(silver.Length, x => silver[x] >= half * 2 * .7);
-        if (swords.Count != 1 || swords[0].End - swords[0].Start > height * .008) return null;
-        var sword = swords[0];
+        var sword = FindSword(rail, height);
 
         // The rounded ends cross the center line as solid gold. The spirals on
         // the rail are slanted there, so they never fill a column.
@@ -46,14 +44,14 @@ internal static class FallenDivinityReelDetector
         for (int i = 0; i < ends.Count; i++)
             for (int j = i + 1; j < ends.Count; j++) Offer(ends[i].Start, ends[j].End);
         // The sword can hide one end of the bar, which then lies behind it.
-        if (bar is null)
+        if (bar is null && sword is { } cover)
             foreach (var end in ends)
-                Offer(Math.Min(end.Start, (sword.Start + sword.End) / 2), Math.Max(end.End, (sword.Start + sword.End) / 2));
+                Offer(Math.Min(end.Start, (cover.Start + cover.End) / 2), Math.Max(end.End, (cover.Start + cover.End) / 2));
         if (bar is not { } found) return null;
 
         int bodyTop = top + rims.Upper.Start, bodyBottom = top + rims.Lower.End;
         return new(new Rect(found.Left, bodyTop, found.Right - found.Left, bodyBottom - bodyTop),
-            new Rect(sword.Start, bodyTop, sword.End - sword.Start, bodyBottom - bodyTop));
+            sword is { } seen ? new Rect(seen.Start, bodyTop, seen.End - seen.Start, bodyBottom - bodyTop) : null);
 
         int[] Rim((int Start, int End) rows)
         {
@@ -71,7 +69,25 @@ internal static class FallenDivinityReelDetector
         }
     }
 
-    /// <summary>Length of the white meter fill in viewport heights.</summary>
+    // The Empyrean enchant draws a light blue slash through the middle of the
+    // sword for half a second. The steeper it is, the more of the core it hides.
+    private static (int Start, int End)? FindSword(Mat rail, double height)
+    {
+        int[] silver = ReelColumns.Count(rail, new Scalar(186, 146, 136), new Scalar(216, 182, 172));
+        var swords = Runs(silver.Length, x => silver[x] >= rail.Height * .7);
+        if (swords.Count == 0)
+        {
+            using var hsv = new Mat();
+            Cv2.CvtColor(rail, hsv, ColorConversionCodes.BGR2HSV);
+            int[] slash = ReelColumns.Count(hsv, new Scalar(98, 110, 200), new Scalar(110, 255, 255));
+            swords = Runs(silver.Length, x => silver[x] >= rail.Height * .2 && silver[x] + slash[x] >= rail.Height * .7);
+            // An upright slash hides the core completely and lies right on it.
+            if (swords.Count == 0) swords = Runs(slash.Length, x => slash[x] >= rail.Height * .9);
+        }
+        return swords.Count == 1 && swords[0].End - swords[0].Start <= height * .012 ? swords[0] : null;
+    }
+
+    /// <summary>Length of the meter fill in viewport heights.</summary>
     internal static double? MeasureFill(Mat crop, int offsetY, double height)
     {
         int top = (int)(height * .95) - offsetY, bottom = Math.Min(crop.Height, (int)(height * Bottom) - offsetY);
@@ -89,7 +105,10 @@ internal static class FallenDivinityReelDetector
         var blocks = Runs(rows.Length, y => rows[y] >= length * .9);
         blocks.RemoveAll(b => b.End - b.Start < height * .008 || b.End - b.Start > height * .016);
         if (blocks.Count != 1) return null;
-        using var fill = white.RowRange(blocks[0].Start, blocks[0].End);
+        // Fire, sparks and slashes tint the rest of the fill, but its empty part stays dark.
+        using var bright = new Mat();
+        Cv2.InRange(hsv, new Scalar(0, 0, 170), new Scalar(179, 255, 255), bright);
+        using var fill = bright.RowRange(blocks[0].Start, blocks[0].End);
         int[] filled = Columns(fill);
         int needed = (blocks[0].End - blocks[0].Start) * 3 / 4, end = 0, gap = (int)Math.Round(height * .02);
         for (int x = 0; x < filled.Length && x - end <= gap; x++)

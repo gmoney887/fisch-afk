@@ -470,3 +470,6 @@ marker over the end of its bar and outside it, and one frame of each without a r
 crops of full frames at the same corner, 1488x332, so that they include the meter. Frame 36 is the reel about to slide in.
 They cover the sword over both ends of the bar and a feather's ring over the bar. No player names or chat.
 One reel on one PC, not independent validation.
+`slash-267`, `slash-331` and `fire-359` are frames 267, 331 and 359 of `session_20261228_013940_080_32bc65f5afe54093ba0134a9d0863507`,
+`burst-1544` is frame 1544 of `session_20261228_012936_193_af5113ccab754cca9b6a704184c386cb`, all 1488x327 at the same corner:
+Empyrean slashes over the sword, fire on the meter, and a feather bursting on the sword. No player names or chat.
