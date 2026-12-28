@@ -82,7 +82,10 @@ internal static class WishkeeperReelDetector
             int width = last - start + 1;
             bool tinted = blueCount >= width * .5;
             bool plain = width >= height * .25 && strongCount >= width * .8 && rimCount >= width * .5;
-            if (width >= height * .07 && width <= height * 1.03 &&
+            // A hidden marker gives no position check, so take only a bar at
+            // least half its usual width; small red or pink shapes stay out.
+            double minWidth = markerSeen ? height * .07 : height * .25;
+            if (width >= minWidth && width <= height * 1.03 &&
                 redCount >= width * .6 && (tinted || plain) &&
                 (best is not Rect b || width > b.Width))
                 best = new Rect(start, marker.Y + top, width, marker.Height);
