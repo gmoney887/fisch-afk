@@ -65,6 +65,17 @@ public class CrateTallyTests
     [InlineData("x6 Soper Fiak.es (Bait)", "Super Flakes (Bait)", 6)]
     [InlineData("x3 (nstant Catcher (Balt)", "Instant Catcher (Bait)", 3)]
     [InlineData("x6SeaweeU(Bäit)", "Seaweed (Bait)", 6)]
+    [InlineData("+92 C", "C$", 92)]
+    [InlineData("+63 0", "C$", 63)]
+    [InlineData("x5 SharkHead (Bai0", "Shark Head (Bait)", 5)]
+    [InlineData("x2 Seaweed (Baitb", "Seaweed (Bait)", 2)]
+    [InlineData("6 RapidCatcher(Baifb", "Rapid Catcher (Bait)", 6)]
+    [InlineData("3 Fish Head (Bai0", "Fish Head (Bait)", 3)]
+    [InlineData("x4 Fish Head", "Fish Head (Bait)", 4)]
+    [InlineData("Abyssacud{", "Abyssacuda", 1)]
+    [InlineData("Minnow", "Minnow", 1)] // Also a bait.
+    [InlineData("Mahi Mahi", "Mahi Mahi", 1)]
+    [InlineData("Baitfish", "Baitfish", 1)] // Not in the list of known fish.
     [InlineData("x4 Moon Berry (Bait)", "Moon Berry (Bait)", 4)] // Not in the list of known baits.
     public void MisreadItemsAreCorrected(string text, string name, int count) =>
         Assert.Equal([new(name, count)], Newest([Line("Opened Bait Crate", 448), Line(text, 474)]));
@@ -75,6 +86,82 @@ public class CrateTallyTests
         var region = new[] { Line("Opened Common Crate", 409), Line("+270 C$", 434), Line("Minnow", 474) };
         Assert.Equal([new("C$", 270), new("Unread item", 1, false), new("Minnow", 1)],
             Newest(region, region, region, region, region, region, region, region, []));
+    }
+
+    [Fact]
+    public void SeveralOfOneFishAreAllCounted()
+    {
+        AppraisalTextReader.Word[][] View(string text) => [Line("Opened Common Crate", 448), Line(text, 474)];
+        Assert.Equal([new("White Bass", 2)], Newest(View("x2 White Bass")));
+        // Half of the views lose the amount.
+        Assert.Equal([new("White Bass", 2)], Newest(View("x2 White Bass"), View("White Bass"), View("x2 White Bass"), View("White Bass")));
+    }
+
+    [Fact]
+    public void ALostLowestRowIsReportedInsteadOfLost() =>
+        Assert.Equal([new("C$", 114), new("Unread item", 1, false)], Newest([Line("Opened Common Crate", 428), Line("+114 C$", 454)]));
+
+    [Fact]
+    public void AnAmountThatMayHaveLostADigitIsUncertain()
+    {
+        AppraisalTextReader.Word[][] View(string text) => [Line("Opened Bait Crate", 448), Line(text, 474)];
+        Assert.All(Newest(View("x15 Worm (Bait)"), View("5 Worm (Bait)"))!, i => Assert.False(i.Certain));
+    }
+
+    [Fact]
+    public void AnEarlierLookOnlyCompletesTheSameReward()
+    {
+        List<CrateRewardReader.Item> latest = [new("C$", 1, false), new("Unread bait", 1, false), new("Cod", 1)];
+        Assert.Equal([new("C$", 68), new("Worm (Bait)", 5), new("Cod", 1)], CrateRewardReader.Complete(latest, [new("C$", 68), new("Worm (Bait)", 5), new("Cod", 1)]));
+        Assert.Equal(latest, CrateRewardReader.Complete(latest, [new("C$", 68), new("Worm (Bait)", 5), new("Carp", 1)]));
+        Assert.Equal(latest, CrateRewardReader.Complete(latest, [new("C$", 68), new("Cod", 1)]));
+        Assert.Equal([new("Worm (Bait)", 5, false)], CrateRewardReader.Complete([new("Worm (Bait)", 5)], [new("Worm (Bait)", 61)]));
+    }
+
+    [Fact]
+    public void AnEarlierLookAtTheStackBeforeIsNotUsed()
+    {
+        AppraisalTextReader.Word[][] Bait(string item) => [Line("Opened Bait Crate", 448), Line(item, 474)];
+        var looks = new Dictionary<int, AppraisalTextReader.Word[][]>
+        {
+            [10] = Bait("x4 Worm (Bait)"), [20] = Bait("Worm (Bait)"), [30] = Bait("x6 Seaweed (Bait)"), [40] = Bait("Seaweed (Bait)"),
+        };
+        using var tally = new CrateTally((image, _) => looks.GetValueOrDefault(Look(image), []));
+        void Open(params int[] numbers)
+        {
+            tally.Opened();
+            foreach (int look in numbers)
+            {
+                using var frame = new Mat(1369, 2400, MatType.CV_8UC3, Scalar.Black);
+                Cv2.Rectangle(frame, new Rect(2000, 800, look, 1), Scalar.White, -1);
+                tally.Reward(frame);
+            }
+        }
+        Open(10); Open(10, 20); Open(30, 40);
+        string summary = tally.Summary()!;
+        Assert.Contains("6 × Seaweed (Bait)", summary);
+        Assert.Contains("5 × Worm (Bait)", summary); // 4 of the first stack, and an unreadable amount.
+        Assert.Contains("covered 1 item line", summary);
+    }
+
+    [Theory]
+    [InlineData("D i s (Bai", "Unread bait")]
+    [InlineData("eoa", "Unread item")]
+    [InlineData("Reel in the rare Twinkling Shark, with better chances while using a$58 CS", "Unread item")]
+    public void NoiseIsNotReportedAsAnItem(string text, string name) =>
+        Assert.Equal([new(name, 1, false)], Newest([Line("Opened Bait Crate", 448), Line(text, 474)]));
+
+    [Fact]
+    public void AnAmountThatTheViewsDisagreeOnIsMarkedUncertain()
+    {
+        AppraisalTextReader.Word[][] View(string text) => [Line("Opened", 448, 425), Line(text, 474)];
+        var plain = View("Squid (Bait)");
+        Assert.Equal([new("Squid (Bait)", 1, false)], Newest(plain, plain, View("x49 Squid (Bait)"), plain, View("x10 Squid (Bait)"), plain, plain, plain, []));
+        // Seen once and never contradicted: an estimate, unless it looks like added digits.
+        Assert.Equal([new("Squid (Bait)", 6, false)], Newest(plain, View("x6 Squid (Bait)"), plain, plain, plain, plain, plain, plain, []));
+        Assert.Equal([new("Squid (Bait)", 1, false)], Newest(plain, View("x49 Squid (Bait)"), plain, plain, plain, plain, plain, plain, []));
+        // A closer look at the row settles it.
+        Assert.Equal([new("Squid (Bait)", 6)], Newest(plain, View("x6 Squid (Bait)"), plain, plain, plain, plain, plain, plain, [Line("x6 Squid (Bait)", 20)]));
     }
 
     [Fact]
@@ -104,6 +191,15 @@ public class CrateTallyTests
         Assert.Equal((crate, count), CrateRewardReader.ReadPrompt(prompt, 1369, (_, _) => [Line(text, 20)]));
     }
 
+    // Each prompt and each look is a frame with a white strip of that many pixels, which every view keeps as black or white.
+    private static int Look(Mat image)
+    {
+        using var gray = new Mat();
+        Cv2.CvtColor(image, gray, ColorConversionCodes.BGR2GRAY);
+        int white = Cv2.CountNonZero(gray);
+        return Math.Min(white, image.Rows * image.Cols - white);
+    }
+
     [Fact]
     public void SummaryAddsUpTheWholeRun()
     {
@@ -114,14 +210,7 @@ public class CrateTallyTests
         {
             [10] = Bait("x6 Worm (Bait)"), [20] = [], [30] = Bait("+377 C$"), [40] = [], [50] = Bait("x4 Worm (Bait)"), [60] = [Line("Opened Bloop Cosmetic Crate", 468)],
         };
-        // Each prompt and each look is a frame with a white strip of that many pixels, which every view keeps as black or white.
-        static int Look(Mat image)
-        {
-            using var gray = new Mat();
-            Cv2.CvtColor(image, gray, ColorConversionCodes.BGR2GRAY);
-            int white = Cv2.CountNonZero(gray);
-            return Math.Min(white, image.Rows * image.Cols - white);
-        }
+
         using var tally = new CrateTally((image, _) => image.Rows < 100 ? [Line(prompts[Look(image) - 1], 20)] : rewards.GetValueOrDefault(Look(image), []));
         int stack = 0;
         void Open(params int[] looks)

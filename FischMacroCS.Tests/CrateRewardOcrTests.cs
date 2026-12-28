@@ -40,8 +40,8 @@ public class CrateRewardOcrTests
     // The game's own event window shows its text and buttons right behind these rewards.
     [Theory]
     [InlineData("crate_summary_overlap_long.png", 805, "4 Shark Head (Bait), 6 Fish Head (Bait), 6 Weird Algae (Bait), 7 Night Shrimp (Bait), " +
-        "3 Instant Catcher (Bait), 9 Super Flakes (Bait), 3 Rapid Catcher (Bait), 4 Squid (Bait), 17 Maggot (Bait)", 1, 4)]
-    [InlineData("crate_summary_overlap_mixed.png", 890, "270 C$, 6 Seaweed (Bait), 3 Bagel (Bait), 1 Carp, 1 Sockeye Salmon, 1 Minnow", 0, 1)]
+        "3 Instant Catcher (Bait), 9 Super Flakes (Bait), 3 Rapid Catcher (Bait), 4 Squid (Bait), 17 Maggot (Bait)", 1, 5)]
+    [InlineData("crate_summary_overlap_mixed.png", 890, "270 C$, 6 Seaweed (Bait), 3 Bagel (Bait), 1 Carp, 1 Sockeye Salmon, 1 Minnow", 0, 2)]
     [InlineData("crate_summary_overlap_heading.png", 965, "1 Sturgeon, 1 Amberjack", 0, 0)]
     public void RewardsOverOtherTextAreReadOrMarkedUncertain(string file, int y, string expected, int unreadNames, int uncertainAmounts)
     {
@@ -57,6 +57,28 @@ public class CrateRewardOcrTests
         Assert.All(wanted.Zip(items), p => Assert.True(!p.Second.Certain || p.Second.Name == p.First.Name && p.Second.Count == p.First.Count, actual));
         Assert.True(wanted.Zip(items).Count(p => p.Second.Name != p.First.Name) <= unreadNames, actual);
         Assert.True(items.Count(i => !i.Certain) <= uncertainAmounts, actual);
+    }
+
+    // Daylight scenery is about as bright as the lettering. Places are in the 3424x1353 window it was recorded in.
+    [Theory]
+    [InlineData("crate_summary_sand.png", 3104, 832, "68 C$, 5 Seaweed (Bait), 3 Magnet (Bait), 5 Shrimp (Bait), 3 Flakes (Bait), 2 Worm (Bait), 1 Cod", 0)]
+    [InlineData("crate_summary_two_fish.png", 3104, 916, "150 C$, 4 Minnow (Bait), 3 Flakes (Bait), 2 White Bass", 0)]
+    [InlineData("crate_summary_money_day.png", 3104, 976, "90 C$", 0)]
+    [InlineData("crate_summary_long_list.png", 3184, 518, "13798 C$, 62 Rapid Catcher (Bait), 56 Seaweed (Bait), 59 Squid (Bait), 46 Magnet (Bait), " +
+        "71 Minnow (Bait), 67 Shrimp (Bait), 44 Maggot (Bait), 56 Flakes (Bait), 50 Bagel (Bait), 46 Worm (Bait), 46 Insect (Bait), 17 White Bass, " +
+        "15 Pumpkinseed, 14 Carp, 10 Cod, 17 Sockeye Salmon, 14 Gudgeon, 13 Minnow, 13 Mackerel, 11 Chub, 10 Trout, 9 Sea Bass, 7 Haddock", 3)]
+    public void RewardsInDaylightAreRead(string file, int x, int y, string expected, int uncertain)
+    {
+        using var crop = Fixture(file);
+        using var frame = new Mat(1353, 3424, MatType.CV_8UC3, new Scalar(30, 20, 20));
+        using (var place = new Mat(frame, new Rect(x, y, crop.Width, crop.Height))) crop.CopyTo(place);
+        var reader = new AppraisalTextReader();
+        using var region = CrateRewardReader.Notification(frame);
+        var items = CrateRewardReader.ReadNewest(region, frame.Height, (image, scale) => reader.Read(image, scale, default))!;
+        var wanted = expected.Split(", ");
+        Assert.Equal(wanted.Length, items.Count);
+        Assert.All(wanted.Zip(items), p => Assert.True(!p.Second.Certain || $"{p.Second.Count} {p.Second.Name}" == p.First, $"{p.First} was read as {p.Second}"));
+        Assert.True(items.Count(i => !i.Certain) <= uncertain, string.Join(", ", items));
     }
 
     [Fact]

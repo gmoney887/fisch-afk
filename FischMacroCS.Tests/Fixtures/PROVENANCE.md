@@ -414,7 +414,11 @@ viewport from 2026-12-24. `frame_*` are frames 17, 26, 28, 33 and 47 of
 `play_*` are frames 8 and 40 of
 `session_20261224_200751_367_bfd6bca8e35b4888b8f64defa4c4673b` (JPEG source).
 They cover the "!" disc bright and dim, the harpoons landing, a red slash over
-the marker, a burning progress fill and the marker outside the bar. The gun's
+the marker, a burning progress fill and the marker outside the bar.
+`slash_00000415`, `slash_00000417` and `landing_00000433` are the same crop of
+`session_20261228_050628`, `slash_00002846` and `slash_00002847` of
+`session_20261228_045142` (both 3440×1369, PNG): blue and red slashes over the
+marker, and a harpoon landing beside it. No player names or chat. The gun's
 buttons are drawn from measured colors in `HalibutHarpoonTests` because its
 recorded frames show chat and player names.
 
@@ -464,6 +468,17 @@ One reel on one PC, not independent validation.
 `session_20261225_033544_245_32d6cfcce88f4ae6b46b8ccc9ec93e8f` and `session_20261225_033821_599_c431f8ca9ca54b0da54832f8f9b5349d`
 (PNG source). They cover the lit and dimmed Fabulous bar, a slash over the marker and the meter, the Lemonade Serenade
 marker over the end of its bar and outside it, and one frame of each without a reel. No player names or chat.
+
+
+### Crate rewards in daylight (`crate_summary_sand`, `_two_fish`, `_money_day`, `_long_list`)
+Unchanged crops of the reward rows only, from Garret's 305-stack run,
+`session_20261228_014116_966_7facc5a71d7a43bb87a181f24a52deaa` (3424x1353, JPEG frames): frames 303 at (3104,832),
+156 at (3104,916), 223 at (3104,976) and 160 at (3184,518). No player names or chat. One run on one PC, not independent validation.
+
+### Selected crates (`crate_selected_limited`, `_limited_white`, `_quality`, `_common`)
+Unchanged 660x300 crops of the inventory panel only (JPEG frames). From `session_20261228_044312_410_b08fefd85f57467682d3fc3f4b0a1bb5`
+(3440x1369) at (1390,915): frames 219, 215 and 37. From `session_20261227_032143_979_1e42ea816d9648b9a53fe2fef38c9c9c`
+(3424x1353) at (1382,895): frame 212. No player names or chat.
 
 `fallen-divinity`: Fallen Divinity (angel form) on a 3424x1353 viewport, from `session_20261227_052116_286_4eae536d4f0b4a71b8d9bc580aa77326`
 (PNG source). Frames 49, 62 and 69 are unchanged reel captures at (968, 1001), 1488x270. Frames 36, 42, 53, 58, 67 and 73 are

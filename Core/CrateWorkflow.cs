@@ -225,9 +225,91 @@ public sealed class CrateVision(string directory, bool useBundledTemplates = fal
 
     public bool Selected(Mat frame, Point item)
     {
-        // A selected inventory cell has a bright rectangular outline. Require
-        // both horizontal and vertical sides, not white item lettering.
-        if (Find(frame, "bag") == null) return false;
+        if (Find(frame, "bag") is not { } header) return false;
+        if (FilledCorners(frame, header, item)) return true;
+        // The white outline can stay on a cell that was clicked earlier. The filled corners then show which one is selected.
+        return Outlined(frame, item) && !Enumerable.Range(0, Columns * FullRows).Any(cell => FilledCorners(frame, header, new Point(
+            (int)(frame.Width / 2.0 + (FirstColumn + cell % Columns * CellPitch) * frame.Height), (int)(header.Y + (FirstRow + cell / Columns * CellPitch) * frame.Height))));
+    }
+
+    // The game fills the corners of a selected cell with triangles in the color of its rarity, whatever that color is.
+    // An unselected cell can have an outline, lettering and a gradient, but nothing that is brighter in its corners only.
+    private bool FilledCorners(Mat frame, Point header, Point item)
+    {
+        // A label can be anywhere in its cell, so go to the middle of that cell first.
+        double unit = frame.Height / 1369.0, top = header.Y / (double)frame.Height;
+        int column = (int)Math.Round(((item.X - frame.Width / 2.0) / frame.Height - FirstColumn) / CellPitch);
+        int row = (int)Math.Round((item.Y / (double)frame.Height - top - FirstRow) / CellPitch);
+        if (column is < 0 or >= Columns || row < 0) return false;
+        int half = (int)Math.Round(34 * unit), side = (int)Math.Round(16 * unit);
+        // The rows start a little higher or lower in some layouts. This never reaches the corners of the next cell.
+        int slackX = (int)Math.Ceiling(5 * unit), slackY = (int)Math.Ceiling(9 * unit);
+        var area = new Rect((int)Math.Round(frame.Width / 2.0 + (FirstColumn + column * CellPitch) * frame.Height) - half - slackX,
+            (int)Math.Round((top + FirstRow + row * CellPitch) * frame.Height) - half - slackY, 2 * (half + slackX), 2 * (half + slackY));
+        if ((area & new Rect(0, 0, frame.Width, frame.Height)) != area) return false;
+        using var cell = new Mat(frame, area);
+        using var brightest = new Mat();
+        using (var hsv = new Mat()) { Cv2.CvtColor(cell, hsv, ColorConversionCodes.BGR2HSV); Cv2.ExtractChannel(hsv, brightest, 2); }
+
+        // For every place the cell can have: how well each corner looks like a triangle, and how much brighter the triangle is.
+        (Mat Shape, Mat Difference) Corner(bool right, bool bottom)
+        {
+            using var triangle = CornerTriangle(side, 11 * unit, right, bottom);
+            using var around = new Mat(brightest, new Rect(right ? 2 * half - side : 0, bottom ? 2 * half - side : 0, side + 2 * slackX, side + 2 * slackY));
+            var shape = new Mat();
+            var difference = new Mat();
+            Cv2.MatchTemplate(around, triangle, shape, TemplateMatchModes.CCoeffNormed);
+            Cv2.MatchTemplate(around, triangle, difference, TemplateMatchModes.CCoeff);
+            double part = Cv2.Mean(triangle).Val0 / 255;
+            difference.ConvertTo(difference, MatType.CV_32F, 1 / (255 * part * (1 - part) * side * side)); // To gray levels.
+            return (shape, difference);
+        }
+        var (topLeft, bottomLeft, topRight, bottomRight) = (Corner(false, false), Corner(false, true), Corner(true, false), Corner(true, true));
+        try
+        {
+            // The amount and the weight can cover one of the corners on the right.
+            using var difference = AllCorners(topLeft.Difference, bottomLeft.Difference, topRight.Difference, bottomRight.Difference);
+            using var shape = AllCorners(topLeft.Shape, bottomLeft.Shape, topRight.Shape, bottomRight.Shape);
+            using var bright = new Mat();
+            using var shaped = new Mat();
+            Cv2.InRange(difference, new Scalar(50), new Scalar(255), bright);
+            Cv2.InRange(shape, new Scalar(.35), new Scalar(1.01), shaped);
+            Cv2.BitwiseAnd(bright, shaped, bright);
+            return Cv2.CountNonZero(bright) > 0;
+        }
+        finally
+        {
+            foreach (var (shape, difference) in new[] { topLeft, bottomLeft, topRight, bottomRight }) { shape.Dispose(); difference.Dispose(); }
+        }
+    }
+
+    private static Mat AllCorners(Mat topLeft, Mat bottomLeft, Mat topRight, Mat bottomRight)
+    {
+        var all = new Mat();
+        using var right = new Mat();
+        Cv2.Max(topRight, bottomRight, right);
+        Cv2.Min(topLeft, bottomLeft, all);
+        Cv2.Min(all, right, all);
+        return all;
+    }
+
+    private static Mat CornerTriangle(int side, double leg, bool right, bool bottom)
+    {
+        // Drawn larger and then reduced, for the same soft edge as in a small window.
+        const int Detail = 8;
+        int size = side * Detail, length = (int)Math.Round(leg * Detail);
+        Point At(int x, int y) => new(right ? size - 1 - x : x, bottom ? size - 1 - y : y);
+        using var large = new Mat(size, size, MatType.CV_8UC1, Scalar.Black);
+        Cv2.FillConvexPoly(large, new[] { At(0, 0), At(length, 0), At(0, length) }, Scalar.White);
+        var triangle = new Mat();
+        Cv2.Resize(large, triangle, new Size(side, side), 0, 0, InterpolationFlags.Area);
+        return triangle;
+    }
+
+    // A cell can also get a closed white outline.
+    private static bool Outlined(Mat frame, Point item)
+    {
+        // Require both horizontal and vertical sides, not white item lettering.
         int size = Math.Max(1, (int)Math.Round(70 * frame.Height / 1369.0));
         int x = Math.Max(0, item.X - size), y = Math.Max(0, item.Y - size);
         var region = new Rect(x, y, Math.Min(frame.Width - x, size * 2), Math.Min(frame.Height - y, size * 2));
@@ -463,14 +545,18 @@ public static class CrateWorkflow
 
         WorkflowResult GiveUp(string reason)
         {
-            // Leave no dialog or inventory over the game. No mirrors Yes about the screen center.
-            using (var frame = Frame())
-                if (Shows(frame, "dialog") && vision.Find(frame, "yes") is { } yes) click(new Point(frame.Width - yes.X, yes.Y));
+            // Leave no dialog or inventory over the game.
+            CloseDialog();
             CloseBag();
             return new(ActionOutcome.Unknown, reason);
         }
 
-        if (See(f => Shows(f, "dialog"))) return new(ActionOutcome.Unknown, "Close the existing crate dialog before starting.");
+        // No mirrors Yes about the screen center.
+        void CloseDialog() { using var frame = Frame(); if (Shows(frame, "dialog") && vision.Find(frame, "yes") is { } yes) click(new Point(frame.Width - yes.X, yes.Y)); }
+
+        // A stopped run leaves its dialog open.
+        if (See(f => Shows(f, "dialog")) && !Until(f => !Shows(f, "dialog"), CloseDialog))
+            return new(ActionOutcome.Unknown, "Close the existing crate dialog before starting.");
         int opened = 0, failures = 0, unchanged = 0, skip = 0;
         bool verify = false; // The last stack's effect on the inventory has not been checked yet.
         Mat? contents = null;
