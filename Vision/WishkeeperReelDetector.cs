@@ -4,12 +4,15 @@ namespace FischMacroCS.Vision;
 
 // Santa's Wishkeeper draws its control bar as a red capsule, sometimes
 // tinted magenta with a light-blue lower edge, under a snow cap, gifts and
-// a rope. The ordinary white-bar mask never matches it. The fish marker is the ordinary opaque slate capsule.
+// a rope. The ordinary white-bar mask never matches it. The fish marker is
+// the ordinary opaque slate capsule.
 internal static class WishkeeperReelDetector
 {
-    internal readonly record struct Observation(Rect Body, Rect Marker);
+    internal readonly record struct Observation(Rect Body, Rect? Marker);
 
-    internal static Observation? Find(Mat crop, int offsetY, double height)
+    // markerHint is the last marker seen, in crop coordinates. When a gold
+    // burst or fire hides the marker, the bar is still read in its rows.
+    internal static Observation? Find(Mat crop, int offsetY, double height, Rect? markerHint = null)
     {
         int top = Math.Max(0, (int)(height * .80) - offsetY);
         int bottom = Math.Min(crop.Height, (int)(height * .94) - offsetY);
@@ -26,11 +29,15 @@ internal static class WishkeeperReelDetector
         var markers = stems.Select(Cv2.BoundingRect).Where(r =>
             r.Height >= height * .06 && r.Height <= height * .095 &&
             r.Width >= height * .008 && r.Width <= height * .017).ToArray();
-        if (markers.Length != 1) return null;
-        var marker = markers[0];
+        bool markerSeen = markers.Length == 1;
+        Rect marker;
+        if (markerSeen) marker = markers[0];
+        else if (markerHint is Rect hint && hint.Y - top >= 0 && hint.Y - top + hint.Height <= band.Height)
+            marker = hint with { Y = hint.Y - top };
+        else return null;
 
         // The body lies within the marker's vertical span. Each body column
-        // has magenta-red pixels and, below them, the light-blue edge.
+        // has red pixels, with either the light-blue edge or the dark rim.
         using var rows = new Mat(band, new Rect(0, marker.Y, band.Width, marker.Height));
         using var hsv = new Mat();
         Cv2.CvtColor(rows, hsv, ColorConversionCodes.BGR2HSV);
@@ -93,6 +100,6 @@ internal static class WishkeeperReelDetector
             if (rimColumns.At<int>(0, x) >= minRim) rimCount++;
         }
         Close();
-        return best is Rect body ? new(body, marker with { Y = marker.Y + top }) : null;
+        return best is Rect body ? new(body, markerSeen ? marker with { Y = marker.Y + top } : null) : null;
     }
 }

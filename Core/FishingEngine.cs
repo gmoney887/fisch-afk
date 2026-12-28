@@ -2956,7 +2956,9 @@ public class FishingEngine : IDisposable
                 else if (_prevFishX > 0 && (GetElapsedMs(_lastFishSeenTime) < 400 ||
                     (underStarburst && GetElapsedMs(_lastFishSeenTime) < StarburstMaxBlindMs) ||
                     // Slashes hide the harpoon for about half a second at a time while its bar stays in view.
-                    (detect.BarFound && detect.ResolvedTheme == MinigameTheme.HalibutHarpoon && GetElapsedMs(_lastFishSeenTime) < 1000)))
+                    (detect.BarFound && detect.ResolvedTheme == MinigameTheme.HalibutHarpoon && GetElapsedMs(_lastFishSeenTime) < 1000) ||
+                    // Gold bursts and fire hide the Wishkeeper marker the same way; its bar is still read.
+                    (detect.BarFound && detect.ResolvedTheme == MinigameTheme.Wishkeeper && GetElapsedMs(_lastFishSeenTime) < 1000)))
                 {
                     // Extrapolate needle position during momentary occlusion (water splash, particles)
                     double timeSinceSeenSec = GetElapsedMs(_lastFishSeenTime) / 1000.0;

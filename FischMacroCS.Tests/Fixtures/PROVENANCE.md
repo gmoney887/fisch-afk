@@ -503,3 +503,6 @@ frames 99, 143 and 165 of
 frames because it required the blue edge. Of the 75 saved band frames from
 both sessions, the new reader misses two: one where a glow burst hides the
 marker and one where fire covers its upper half.
+`a_00000491` (a gold burst hides the marker) and `b_00000166` (fire covers the
+marker's upper half) come from the same two sessions. They test that the bar
+keeps being read in the last marker's rows while the marker is hidden.
