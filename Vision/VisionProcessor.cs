@@ -19,6 +19,10 @@ public class DetectionResult : IDisposable
     public bool ReelProgressFound { get; set; }
     /// <summary>The reel is running, but the game has taken control of the bar away.</summary>
     public bool ControlStunned { get; set; }
+    /// <summary>The reel is on screen even though its bar or fish cannot be read.</summary>
+    public bool ReelStillUp { get; set; }
+    /// <summary>The bar was read through an effect lying over it, so its new width is real.</summary>
+    public bool BarAltered { get; set; }
     /// <summary>The Oppressor's landing spot in this frame, in client pixels.</summary>
     public ParryMark? Parry { get; set; }
     public bool? CatchNotificationFound { get; set; }
@@ -93,6 +97,7 @@ public class VisionProcessor
     // not hand the reel to the other readers at once.
     private const int FallenDivinityMissesAllowed = 30;
     private int _oppressorWidth, _oppressorMissed;
+    private bool _oppressorSeen;
     // While the ball hits, the reel can be unreadable for a moment. Its frets
     // look like fish and bars to the other readers, so keep them off it.
     private const int OppressorMissesAllowed = 45;
@@ -701,7 +706,13 @@ public class VisionProcessor
     {
         bool selected = theme == MinigameTheme.Oppressor;
         if (!_oppressorHint) _oppressorWidth = _oppressorMissed = 0;
-        var observed = OppressorReelDetector.Find(crop, y, height, _oppressorHint || selected, _oppressorWidth, out bool wholeBar, out bool shaken);
+        var spot = OppressorParryDetector.Find(crop, x, y, height);
+        // A new reel can start with the bar already off the fish and drawn dark. That
+        // is enough for a rod this session has already identified.
+        bool known = _oppressorHint || selected || _oppressorSeen &&
+            OppressorReelDetector.ShowsNeck(crop, y, height) && OppressorReelDetector.ShowsFrame(crop, y, height);
+        var observed = OppressorReelDetector.Find(crop, y, height, known, _oppressorWidth,
+            spot is { } at ? (at.Left - x, at.Right - x) : null, out bool wholeBar, out bool shaken);
         double? fill = OppressorReelDetector.MeasureFill(crop, y, height);
         // Bar and blade together identify the rod. After that, the bar, the
         // fretboard or the stun keeps the frets away from the other readers.
@@ -713,23 +724,24 @@ public class VisionProcessor
         {
             if (_oppressorHint && ++_oppressorMissed <= OppressorMissesAllowed)
                 return new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor,
-                    Parry = OppressorParryDetector.Find(crop, x, y, height) };
+                    Parry = spot };
             _oppressorHint = false;
             return selected ? new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor } : null;
         }
-        _oppressorHint = true;
+        _oppressorHint = _oppressorSeen = true;
         _oppressorMissed = 0;
         if (wholeBar && observed is { } full) _oppressorWidth = full.Body.Width;
         _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
         _pointedCaptureHint = _pointedMeterHint = null;
         var reading = new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor,
             ReelProgressFound = fill.HasValue && neck, ControlStunned = stunned,
-            Parry = stunned ? null : OppressorParryDetector.Find(crop, x, y, height), AnnotatedFrame = debug ? crop.Clone() : null };
+            Parry = stunned ? null : spot, ReelStillUp = shaken || neck && OppressorReelDetector.ShowsFrame(crop, y, height), AnnotatedFrame = debug ? crop.Clone() : null };
         // The reel is still up, so there is no catch to look for yet. That search
         // takes about ten times longer than a frame and outlasts the parry window.
         if (observed.HasValue || stunned) reading.CatchNotificationFound = false;
         if (observed is not { } reel) return reading;
         reading.BarFound = true;
+        reading.BarAltered = reel.Altered;
         reading.BarLeft = x + reel.Body.Left;
         reading.BarRight = x + reel.Body.Right;
         reading.BarWidth = reel.Body.Width;
