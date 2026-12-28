@@ -6,13 +6,19 @@ namespace FischMacroCS.Vision;
 /// <summary>Reads the "Open xN [Crate]?" prompt and the "Opened ... Crate" notification with its item lines.</summary>
 internal static partial class CrateRewardReader
 {
-    /// <param name="Certain">False when a bait shows no readable amount, so that it is counted as one.</param>
+    /// <param name="Certain">False when the name or amount is not readable for sure. The amount is then an estimate, or one.</param>
     public sealed record Item(string Name, int Count, bool Certain = true);
 
     // Positions are in viewport heights: the prompt is centered, the notification hangs on the right edge
     // and grows upwards, so its newest entry is always the lowest one.
     public static Mat Prompt(Mat frame) => Crop(frame, frame.Width / 2.0 / frame.Height - .25, .42, .50, .05);
-    public static Mat Notification(Mat frame) => Crop(frame, frame.Width / (double)frame.Height - .45, .40, .45, .40);
+    public static Mat Notification(Mat frame) => Crop(frame, frame.Width / (double)frame.Height - .45, .25, .45, .55);
+
+    // Room for the notification of an ordinary stack. The rest above it is for lists of up to 30 items.
+    private const double UsualHeight = .40;
+
+    // The list grows upwards, so its lowest row always has its middle this far above the end of the region.
+    private const double LowestRow = 66;
 
     private static Mat Crop(Mat frame, double left, double top, double width, double height)
     {
@@ -48,35 +54,76 @@ internal static partial class CrateRewardReader
     /// </summary>
     public static List<Item>? ReadNewest(Mat region, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read)
     {
+        if (viewportHeight < 1300)
+        {
+            // Strokes and outlines of small text are thinner than a pixel. Enlarge it first, so that the views can tell them apart.
+            using var enlarged = new Mat();
+            double scale = 1369.0 / viewportHeight;
+            Cv2.Resize(region, enlarged, default, scale, scale, InterpolationFlags.Cubic);
+            return ReadNewest(enlarged, 1369, read);
+        }
+        int usual = Math.Min(region.Height, (int)(UsualHeight * viewportHeight));
+        using var lower = new Mat(region, new Rect(0, region.Height - usual, region.Width, usual));
+        var items = ReadNewest(lower, viewportHeight, read, out bool continues);
+        return items == null && continues && usual < region.Height ? ReadNewest(region, viewportHeight, read, out _) : items;
+    }
+
+    /// <param name="continues">Whether item rows without a heading reach the top of the region.</param>
+    private static List<Item>? ReadNewest(Mat region, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read, out bool continues)
+    {
+        continues = false;
         double unit = viewportHeight / 1369.0;
         var views = new List<List<Row>>();
-        var readings = new List<List<Item>>();
+        var readings = new List<(List<Item> Items, string View)>();
         foreach (var (prepare, scale) in Views)
         {
             using var view = prepare(region, unit);
-            views.Add(Rows(read(view, scale / unit), region.Width, unit));
-            // Two complete views that agree are enough.
-            if (Complete(views[^1], unit) is not { } items) continue;
-            if (readings.Any(r => r.SequenceEqual(items))) return items;
-            readings.Add(items);
+            views.Add(Rows(read(view, scale / unit), region.Width, unit, prepare.Method.Name));
+            // Complete views that agree are enough, if they were not prepared in the same way:
+            // those can make the same mistake.
+            if (Complete(views[^1], region.Height - LowestRow * unit, unit) is not { } items) continue;
+            readings.Add((items, prepare.Method.Name));
+            if (readings.DistinctBy(r => r.View).Count() > 1 && readings.All(r => r.Items.SequenceEqual(items))
+                && !views[^1].TakeWhile(r => !r.Heading).Any(r => MissesAmount(region, r, unit))) return items;
         }
         // Something is behind the text. The heading is the brightest text there, so it can still be found.
-        using (var heading = White(region, unit)) views.Add(Rows(read(heading, 2 / unit), region.Width, unit));
+        using (var heading = White(region, unit)) views.Add(Rows(read(heading, 2 / unit), region.Width, unit, nameof(White)));
+        continues = views.Any(v => v.Count(r => r.Count != null) >= 8 && v.Any(r => r.Count != null && r.Middle < 60 * unit));
         return Combine(region, views, unit, read);
     }
 
+    /// <summary>
+    /// Completes the uncertain rows of the latest look at a notification with an earlier look at it.
+    /// Returns the latest look unchanged when the earlier one shows something else.
+    /// </summary>
+    public static List<Item> Complete(List<Item> latest, List<Item> earlier)
+    {
+        static bool Unread(Item item) => item.Name.StartsWith("Unread", StringComparison.Ordinal);
+        if (latest.Count != earlier.Count || latest.Zip(earlier).Any(p => !Unread(p.First) && !Unread(p.Second) && p.First.Name != p.Second.Name)) return latest;
+        return latest.Zip(earlier, (late, early) =>
+            late.Certain && early.Certain ? late with { Certain = late.Count == early.Count }
+            : late.Certain || Unread(early) ? late
+            : early.Certain || Unread(late) || late.Count == 1 ? early : late).ToList();
+    }
+
     // One view on its own, when every row in it is understood.
-    private static List<Item>? Complete(List<Row> rows, double unit)
+    private static List<Item>? Complete(List<Row> rows, double lowest, double unit)
     {
         var items = new List<Item>();
-        int? below = null;
+        double below = lowest + 20 * unit;
         foreach (var row in rows)
         {
             if (below - row.Middle > 33 * unit) return null; // A row is missing in between.
             below = row.Middle;
             if (row.Heading) { items.Reverse(); return items; }
             if (row.Name is not { } name) return null;
-            if (!IsBait(name)) items.Add(new Item(name, row.Count ?? 1));
+            if (name == Money) items.Add(new Item(name, row.Count ?? 1));
+            else if (!IsBait(name))
+            {
+                string fish = Known(name, KnownFish) ?? name;
+                if (!ItemName().IsMatch(fish)) return null;
+                items.Add(new Item(fish, row.Count ?? 1));
+            }
             else if (Known(name, KnownBaits) is { } bait && row.Count is { } count) items.Add(new Item(bait, count));
             else return null;
         }
@@ -88,35 +135,35 @@ internal static partial class CrateRewardReader
     {
         var headings = views.SelectMany(v => v).Where(r => r.Heading).ToArray();
         if (headings.Length == 0) return null;
-        int heading = headings.Max(r => r.Middle);
-        var lines = new List<List<Row>>();
-        foreach (var row in views.SelectMany(v => v).Where(r => r.Name != null && r.Middle > heading + 14 * unit).OrderBy(r => r.Middle))
-            if (lines.Count > 0 && row.Middle - lines[^1][0].Middle < 10 * unit) lines[^1].Add(row);
-            else lines.Add([row]);
-        lines.RemoveAll(l => l.Count < 2); // Scenery is rarely misread the same way twice.
+        int newest = headings.Max(r => r.Middle);
+        double heading = headings.Where(r => newest - r.Middle < 14 * unit).Average(r => r.Middle);
+        // Rows have a fixed distance, so the place of the heading tells how many there are.
+        // Text from behind lies between them, or is rarely misread the same way twice.
+        double lowest = region.Height - LowestRow * unit, pitch = 20.15 * unit;
+        int count = Math.Max(0, (int)Math.Round((lowest - heading - 4 * unit) / pitch));
+        var lines = views.SelectMany(v => v).Where(r => r.Name != null && r.Middle > heading + 14 * unit)
+            .Where(r => Math.Abs((lowest - r.Middle) / pitch - Math.Round((lowest - r.Middle) / pitch)) < .35)
+            .ToLookup(r => (int)Math.Round((lowest - r.Middle) / pitch));
         var items = new List<Item>();
-        double above = heading + 5 * unit, pitch = 19.6 * unit; // The heading is a little taller than an item.
-        foreach (var line in lines)
+        for (int above = count - 1; above >= 0; above--)
         {
-            double middle = line.Average(r => r.Middle);
-            int steps = Math.Max(1, (int)Math.Round((middle - above) / pitch));
-            for (int step = 1; step < steps; step++) items.Add(Settle([], above + (middle - above) * step / steps));
-            items.Add(Settle(line, middle));
-            above = middle;
+            var line = lines[above].ToList();
+            if (line.Count < 2) items.Add(Settle([], lowest - above * pitch));
+            else items.Add(Settle(line, line.Average(r => r.Middle)));
         }
         return items;
 
         Item Settle(List<Row> seen, double middle)
         {
             var names = seen.Select(r => r.Name!).ToList();
-            var counts = seen.Select(r => r.Count).OfType<int>().ToList();
+            var counts = seen.Where(r => r.Count != null).Select(r => (Count: r.Count!.Value, r.View)).ToList();
             if (seen.Count == 0)
             {
                 var white = CloseScales.Select(s => Row.Parse(ReadRow(region, middle, White, s, unit, read), default)).FirstOrDefault(r => r.Name != null);
                 if (white?.Name is { } text && (IsBait(text) || white.Count != null)) names.Add(text);
-                if (white?.Count is { } amount) counts.Add(amount);
+                if (white?.Count is { } amount) counts.Add((amount, nameof(White)));
             }
-            if (names.Contains(Money) && counts.Count > 0) return new Item(Money, MostCommon(counts));
+            if (names.Contains(Money)) return new Item(Money, Agreed(counts) ?? (counts.Count > 0 ? MostCommon(counts.Select(c => c.Count)) : 1), Agreed(counts) != null);
             bool bait = names.Any(IsBait);
             string? name = bait
                 ? names.Select(n => Known(n, KnownBaits)).OfType<string>().GroupBy(n => n).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key
@@ -128,30 +175,63 @@ internal static partial class CrateRewardReader
             {
                 var colored = CloseScales.Select(s => Row.Parse(ReadRow(region, middle, Colored, s, unit, read), default).Name).OfType<string>().ToArray();
                 if (bait || names.Count == 0) name = colored.Select(c => Known(c, KnownBaits) ?? (bait ? Known(c, KnownBaits, true) : null)).FirstOrDefault(c => c != null);
-                if (!bait && name == null) name = colored.Where(c => ItemName().IsMatch(c)).GroupBy(c => c).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
+                if (!bait && name == null) name = colored.Select(c => Known(c, KnownFish)).FirstOrDefault(c => c != null)
+                    ?? colored.Where(c => ItemName().IsMatch(c)).GroupBy(c => c).OrderByDescending(g => g.Count()).FirstOrDefault(g => g.Count() > 1)?.Key;
             }
             // A bait that is not in the list, unless it is text from behind.
-            name ??= bait && !ItemName().IsMatch(agreed ?? "") ? null : agreed;
-            if (name == null) return new Item(bait ? "Unread bait" : "Unread item", counts.Count > 0 ? MostCommon(counts) : 1, false);
-            // Fish are listed without an amount. Bait always has one.
-            if (!IsBait(name)) return new Item(Known(name, KnownFish) ?? name, 1);
-            if (counts.Count == 0 && Amount(region, middle, unit, read) is { } count) counts.Add(count);
-            return new Item(name, counts.Count > 0 ? MostCommon(counts) : 1, counts.Count > 0);
-        }
+            if (!bait && (name ?? agreed) is { } fish && Known(fish, KnownFish) is { } known) name = known;
 
+            if (name == null || !ItemName().IsMatch(name)) name = agreed != null && ItemName().IsMatch(agreed) ? agreed : null;
+            if (name == null) return new Item(bait ? "Unread bait" : "Unread item", Agreed(counts) ?? 1, false);
+            // Part of a heading or of a row that is still moving in can look like a name.
+            bool familiar = Known(name, KnownBaits) != null || Known(name, KnownFish) != null || names.All(n => n == name);
+            // A single fish is listed without an amount. Bait always has one.
+            if (!IsBait(name))
+            {
+                var named = seen.Where(r => r.Name is { } n && (n == name || Known(n, KnownFish) == name)).ToArray();
+                var rows = named.Length > 0 ? named : seen.ToArray();
+                var amounts = rows.Where(r => r.Count != null).Select(r => (Count: r.Count!.Value, r.View)).ToArray();
+                // An amount is lost far more often than one is made up, so a row without it proves nothing.
+                if (amounts.Length > 0) return new Item(name, MostCommon(amounts.Select(a => a.Count)), familiar && Agreed(amounts) != null);
+                return new Item(name, 1, familiar && rows.Length > 0 && !MissesAmount(region, rows[0], unit));
+            }
+            foreach (var (prepare, scale) in CloseViews)
+            {
+                if (Agreed(counts) != null) break;
+                var match = CountText().Match(ReadRow(region, middle, prepare, scale, unit, read));
+                if (match.Success && Number(match.Groups[1].Value) is { } close) counts.Add((close, prepare.Method.Name));
+            }
+            // A single digit that nothing contradicts is a better estimate than one.
+            return new Item(name, Agreed(counts) ?? (counts.Count > 0 && counts[0].Count < 10 && counts.All(c => c.Count == counts[0].Count) ? counts[0].Count : 1), familiar && Agreed(counts) != null);
+        }
+    }
+
+    // Text from behind easily turns into one more digit, so one reading is not enough here,
+    // and neither are several readings of images that were prepared in the same way.
+    private static int? Agreed(IReadOnlyCollection<(int Count, string View)> counts)
+    {
+        var agreed = counts.GroupBy(c => c.Count).FirstOrDefault(g => g.DistinctBy(c => c.View).Count() > 1 && g.Count() * 2 > counts.Count);
+        // A digit can be lost as well: 5 and 5 do not settle an amount that was also read as 15.
+        return agreed == null || counts.Any(c => c.Count > agreed.Key && $"{c.Count}".EndsWith($"{agreed.Key}", StringComparison.Ordinal)) ? null : agreed.Key;
+    }
+
+    // Whether something is written in front of a name that was read without an amount.
+    private static bool MissesAmount(Mat region, Row row, double unit)
+    {
+        if (row.Name == null || row.Count != null) return false;
+        int spare = (int)Math.Ceiling(12 * unit), left = (int)(row.Bounds.Left - 65 * unit), height = (int)(14 * unit);
+        var around = new Rect(left, (int)(row.Middle - 7 * unit) - spare, row.Bounds.Left - left, height + 2 * spare);
+        if ((around & new Rect(0, 0, region.Width, region.Height)) != around) return false;
+        using var close = new Mat(region, around);
+        using var view = Outlined(close, unit);
+        using var ink = new Mat();
+        Cv2.InRange(view.RowRange(spare, spare + height), new Scalar(0, 0, 0), new Scalar(100, 100, 100), ink);
+        int Written(double from, double to) => Cv2.CountNonZero(ink.ColRange(around.Width - (int)(from * unit), around.Width - (int)(to * unit)));
+        // An amount is short. Text that goes on to the left is behind the notification.
+        return Written(34, 3) > 20 * unit * unit && Written(64, 40) < 8 * unit * unit;
     }
 
     private static readonly double[] CloseScales = [3, 4, 2];
-
-    private static int? Amount(Mat region, double middle, double unit, Func<Mat, double, AppraisalTextReader.Word[][]> read)
-    {
-        foreach (var (prepare, scale) in CloseViews)
-        {
-            var match = CountText().Match(ReadRow(region, middle, prepare, scale, unit, read));
-            if (match.Success && Number(match.Groups[1].Value) is { } count) return count;
-        }
-        return null;
-    }
 
     // Reads one row on its own, enlarged and with a clear margin.
     private static string ReadRow(Mat region, double middle, Func<Mat, double, Mat> prepare, double scale, double unit, Func<Mat, double, AppraisalTextReader.Word[][]> read)
@@ -174,10 +254,10 @@ internal static partial class CrateRewardReader
         [(Soft, 3), (Soft, 2), (Soft, 4), (Dark, 3), (Raw, 2), (Raw, 3)];
 
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] CloseViews =
-        [(Dark, 3), (Thin, 3), (Dark, 4), (Thin, 4), (Thin, 2), (Separated, 3), (Separated, 4), (Separated, 2)];
+        [(Outlined, 4), (Raw, 4), (Outlined, 3), (Dark, 3), (Thin, 3), (Separated, 3), (Separated, 4), (Separated, 2)];
 
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] Views =
-        [(Dark, 2), (Soft, 2), (Dark, 3), (Soft, 3), (Raw, 3), (Thin, 2), (Thin, 3)];
+        [(Outlined, 4), (Raw, 4), (Dark, 2), (Outlined, 2), (Raw, 3), (Soft, 2), (Dark, 3)];
 
     private static Mat Raw(Mat image, double unit) => image.Clone();
 
@@ -201,6 +281,30 @@ internal static partial class CrateRewardReader
     {
         using var brightest = Brightest(image);
         return Page(Strokes(brightest, unit), 45);
+    }
+
+    // Every letter has a dark outline. Measured against that outline instead of the scenery behind it,
+    // the lettering stands out equally over sand, sky and night.
+    private static Mat Outlined(Mat image, double unit)
+    {
+        using var strokes = Brightest(image);
+        int size = 2 * Math.Max(1, (int)Math.Round(2 * unit)) + 1; // Wider than a stroke, narrower than a stroke with its outline.
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(size, size));
+        Cv2.MorphologyEx(strokes, strokes, MorphTypes.TopHat, kernel);
+        // Scenery between two letters is as narrow as a stroke, but it has the color of the scenery around the row.
+        using var scenery = new Mat();
+        Cv2.MedianBlur(image, scenery, 2 * (int)Math.Round(12 * unit) + 1);
+        Cv2.Absdiff(image, scenery, scenery);
+        using var different = Brightest(scenery);
+        different.ConvertTo(different, MatType.CV_8U, 5);
+        Cv2.Min(strokes, different, strokes);
+        // Dim names and white amounts share a row, so every part is compared to the strongest stroke near it.
+        using var near = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(2 * (int)Math.Ceiling(6 * unit) + 1, 2 * (int)Math.Ceiling(4 * unit) + 1));
+        using var strongest = new Mat();
+        Cv2.Dilate(strokes, strongest, near);
+        Cv2.Max(strongest, new Scalar(40), strongest); // Anything weaker is texture.
+        Cv2.Divide(strokes, strongest, strokes, 255);
+        return Stretch(strokes, 50, 170);
     }
 
     // Like Dark, but keeps the soft edges that thin lettering needs.
@@ -294,7 +398,7 @@ internal static partial class CrateRewardReader
     }
 
     /// <summary>One recognized row. A row that is neither the heading nor an item has no name.</summary>
-    private sealed record Row(string? Name, int? Count, bool Heading, Rect Bounds)
+    private sealed record Row(string? Name, int? Count, bool Heading, Rect Bounds, string View = "")
     {
         public int Middle => Bounds.Y + Bounds.Height / 2;
 
@@ -304,14 +408,21 @@ internal static partial class CrateRewardReader
             var money = MoneyText().Match(text);
             if (money.Success && Number(money.Groups[1].Value) is { } amount) return new(Money, amount, false, bounds);
             var counted = CountText().Match(text);
-            if (counted.Success && Number(counted.Groups[1].Value) is { } count) return new(Tidy(counted.Groups[2].Value), count, false, bounds);
+            if (counted.Success && Number(counted.Groups[1].Value) is { } count) return new(Named(counted.Groups[2].Value), count, false, bounds);
             if (HeadingText().IsMatch(NotLetters().Replace(text, ""))) return new(null, null, true, bounds);
-            return new(Tidy(text) is { Length: > 2 } name ? name : null, null, false, bounds);
+            string name = Named(text);
+            // The sign in front of an amount can be lost.
+            var bare = BareCountText().Match(name);
+            if (bare.Success && Number(bare.Groups[1].Value) is { } amountOnly) return new(bare.Groups[2].Value, amountOnly, false, bounds);
+            return new(name.Length > 2 ? name : null, null, false, bounds);
         }
+
+        // "(Bait)" can be lost, but few baits share their name with a fish.
+        private static string Named(string text) => Tidy(text) is var name && !AlsoFish.Contains(name) && KnownBaits.Contains(name + BaitSuffix) ? name + BaitSuffix : Tidy(text);
     }
 
     /// <summary>The rows that end at the right margin, from the lowest one upwards.</summary>
-    private static List<Row> Rows(AppraisalTextReader.Word[][] lines, int width, double unit)
+    private static List<Row> Rows(AppraisalTextReader.Word[][] lines, int width, double unit, string view)
     {
         // Recognition can split one row where the gap is wide. Join those parts again.
         var rows = new List<(string Text, Rect Bounds)>();
@@ -324,7 +435,7 @@ internal static partial class CrateRewardReader
             else rows[same] = (rows[same].Text + " " + line.Text, rows[same].Bounds | line.Bounds);
         }
         return rows.Where(r => width - r.Bounds.Right < 50 * unit || r.Text.StartsWith("Opened", StringComparison.Ordinal))
-            .Select(r => Row.Parse(r.Text, r.Bounds)).OrderByDescending(r => r.Middle).ToList();
+            .Select(r => Row.Parse(r.Text, r.Bounds) with { View = view }).OrderByDescending(r => r.Middle).ToList();
     }
 
     private static int Middle(Rect r) => r.Y + r.Height / 2;
@@ -338,7 +449,7 @@ internal static partial class CrateRewardReader
 
     // Names that a slightly misread one is corrected to. Any other name is kept as it was read.
     private static readonly string[] KnownCrates = ["Common Crate", "Carbon Crate", "Bait Crate", "Quality Bait Crate",
-        "Tropical Bait Crate", "Festive Bait Crate", "Beach Crate", "Bloop Cosmetic Crate"];
+        "Tropical Bait Crate", "Festive Bait Crate", "Admin Bait Crate", "Beach Crate", "Bloop Cosmetic Crate"];
 
     private static readonly string[] KnownBaits = new[] { "Ant", "Astrolure", "Aurora Bait", "Bagel", "Beach Ball", "Beached Pearl",
         "Beetle Grub", "Centipede", "Chocolate Fish", "Coal", "Colossal Ink Bait", "Coral", "Crawlurion", "Cricket", "Crystal Bananas",
@@ -346,11 +457,15 @@ internal static partial class CrateRewardReader
         "Golden Shrimp Bait", "Golden Tentacle", "Golden Worm", "Hangman's Hook", "Holly Berry", "Hourglass Bait", "Insect", "Instant Catcher",
         "Kraken Tentacle", "Lagoon Leech", "Luminous Larva", "Lushroom", "Maggot", "Magnet", "Meteor", "Minnow", "Mist Worm", "Moonhaze",
         "Neuro Slug", "Night Shrimp", "Nightmare Larva", "Nullbit", "Peppermint Worm", "Phantom Leech", "Rapid Catcher", "Sapphire Krill",
-        "Seaweed", "Shark Head", "Shrimp", "Snail", "Snare", "Squid", "Stag Beetle", "Stud Bait", "Super Flakes", "Toxic Jelly Core",
+        "Seaweed", "Shark Head", "Shrimp", "Singularity", "Snail", "Snare", "Squid", "Stag Beetle", "Stud Bait", "Super Flakes", "Taco", "Toxic Jelly Core",
         "Truffle Worm", "Tryhard Worm", "Umbrella", "Weird Algae", "Whale Bait", "Worm" }.Select(n => n + BaitSuffix).ToArray();
 
-    // Fish that crates were seen to give. Only used for a name with other text behind it.
-    private static readonly string[] KnownFish = ["Amberjack", "Carp", "Minnow", "Nurse Shark", "Sockeye Salmon", "Sturgeon", "Trout"];
+    // Fish that crates were seen to give.
+    private static readonly string[] KnownFish = ["Abyssacuda", "Amberjack", "Arapaima", "Barracuda", "Carp", "Chub", "Cod", "Gudgeon", "Haddock",
+        "Halibut", "Mackerel", "Mahi Mahi", "Minnow", "Nurse Shark", "Pike", "Pumpkinseed", "Sea Bass", "Sockeye Salmon", "Sturgeon", "Trout", "White Bass"];
+
+    // Baits that are also fish.
+    private static readonly string[] AlsoFish = ["Minnow", "Squid", "Shrimp", "Coral", "Snail"];
 
     // The one known name that differs in at most a quarter of its letters, or two fifths if no other name is close.
     private static string? Known(string name, string[] known, bool loose = false)
@@ -380,10 +495,11 @@ internal static partial class CrateRewardReader
     // The opening bracket is required, because it is easily read as one more digit: "x1 [Common" as "x11Common".
     [GeneratedRegex(@"x\s*([\ddGbOolIiSsBZz.,]+)\W*[\[\(\{fI1l|]\s*(\w.*?Crate)", RegexOptions.IgnoreCase)] private static partial Regex PromptText();
     [GeneratedRegex(@"\b[xX]\s*(\d[\d.,]*|[GbOolISsBZz]+(?=\s))\s*([^\d\s].*)$")] private static partial Regex CountText();
-    [GeneratedRegex(@"^\W*([\d.,]+)\s*[Cc]\s*[$Ss5]\W*$")] private static partial Regex MoneyText();
+    [GeneratedRegex(@"^(?:\W*([\d.,]+)\s*[Cc]\s*[$Ss5]|\W*\+\s*(?<1>[\d.,]+)\s*(?:[Cc]|\s0))\W*$")] private static partial Regex MoneyText();
     [GeneratedRegex(@"(Crate|Crae|Crat)$|^Opened|^ate$", RegexOptions.IgnoreCase)] private static partial Regex HeadingText();
+    [GeneratedRegex(@"^(\d{1,3})\s*([A-Z].* \(Bait\))$")] private static partial Regex BareCountText();
     [GeneratedRegex(@"[^A-Za-z]")] private static partial Regex NotLetters();
-    [GeneratedRegex(@"\s*(?:[\(\[{]?\s*B\s*a\s*[il1I]\s*t\s*[\)\]}]?|[\(\[{]?\s*[BR]?\s*a\s*\w?\s*t?\s*[\)\]}])$")] private static partial Regex BaitText();
-    [GeneratedRegex(@"^[A-Z][A-Za-z' ]{2,27}( \(Bait\))?$")] private static partial Regex ItemName();
+    [GeneratedRegex(@"\s*(?:[\(\[{]?\s*B\s*a\s*[il1I]\s*t\s*[\)\]}]?|[\(\[{]?\s*[BR]?\s*a\s*\w?\s*t?\s*[\)\]}]|[\(\[{]\s*Ba[^)\]}\s]{0,3}[\)\]}]?)$")] private static partial Regex BaitText();
+    [GeneratedRegex(@"^(?=.{3,34}$)[A-Z][A-Za-z'.]+(?: [A-Za-z'.]{2,})*( \(Bait\))?$")] private static partial Regex ItemName();
     [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
 }
