@@ -40,3 +40,14 @@ of the viewport height wide, saturated red in 80% of its columns, and the dark
 red rim under at least half of it. Flat red bars of other rods (losing state,
 Ruinous) have no rim and are still left to their own readers. All 627 fixture
 images were checked: none outside the Wishkeeper sets is claimed.
+
+## Gold bursts and fire (2026-12-28)
+
+Gold bursts and fire effects can hide or tint the fish marker for a few
+frames. The reader needs the marker's rows to find the bar, so it dropped the
+bar too, although most of it stayed visible. It now remembers the last marker
+for 40 frames (about one second) and reads the bar in those rows while the
+marker is hidden. Such a reading has the bar but no fish. The engine then
+carries the fish forward from its last motion for up to 1000 ms, as it already
+does for the Halibut Harpoon's slashes. Without a recent marker a red bar
+alone is never read as Wishkeeper.

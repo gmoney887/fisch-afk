@@ -71,6 +71,47 @@ public class WishkeeperTests
         }
     }
 
+    // a_491: a gold burst hides the marker and the bar's left end (visible
+    // red starts near 870-930). b_166: fire covers the marker's upper half.
+    [Theory]
+    [InlineData("a_00000441", "a_00000491", 860, 940, 1420)]
+    [InlineData("b_00000165", "b_00000166", 52, 58, 726)]
+    public void KeepsTheBarWhileAnEffectHidesTheMarker(string before, string hidden, int minLeft, int maxLeft, int right)
+    {
+        Mat Plain(string name) => Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "wishkeeper-plain", name + ".png"));
+        using var seen = Plain(before);
+        using var covered = Plain(hidden);
+        DetectionResult Read(VisionProcessor vision, Mat crop) => vision.ProcessTrack(crop, 968, 1013, 1369 / 1080.0, MinigameTheme.AutoCalibrate, false);
+
+        // Without a recent marker there is nothing to tie the red bar to.
+        using (var cold = Read(new VisionProcessor(), covered))
+            Assert.False(cold.BarFound || cold.ResolvedTheme == MinigameTheme.Wishkeeper);
+
+        var vision = new VisionProcessor();
+        using (var first = Read(vision, seen)) Assert.True(first.HasLiveReel);
+        using var result = Read(vision, covered);
+        Assert.Equal(MinigameTheme.Wishkeeper, result.ResolvedTheme);
+        Assert.True(result.BarFound);
+        Assert.False(result.FishFound);
+        Assert.InRange(result.BarLeft - 968, minLeft, maxLeft);
+        Assert.InRange(result.BarRight - 968, right - 3, right + 3);
+    }
+
+    [Fact]
+    public void ForgetsTheMarkerAfterAboutASecond()
+    {
+        Mat Plain(string name) => Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "wishkeeper-plain", name + ".png"));
+        using var seen = Plain("b_00000165");
+        using var covered = Plain("b_00000166");
+        using var empty = Frame(148);
+        var vision = new VisionProcessor();
+        DetectionResult Read(Mat crop) => vision.ProcessTrack(crop, 968, 1013, 1369 / 1080.0, MinigameTheme.AutoCalibrate, false);
+        using (var first = Read(seen)) Assert.True(first.HasLiveReel);
+        for (int i = 0; i < 45; i++) Read(empty).Dispose();
+        using var late = Read(covered);
+        Assert.False(late.BarFound && late.ResolvedTheme == MinigameTheme.Wishkeeper);
+    }
+
     [Fact]
     public void ReelContextAcquiresTheBarFromAFullCapture()
     {
