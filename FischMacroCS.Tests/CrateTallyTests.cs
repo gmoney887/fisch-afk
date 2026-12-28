@@ -108,6 +108,23 @@ public class CrateTallyTests
         Assert.All(Newest(View("x15 Worm (Bait)"), View("5 Worm (Bait)"))!, i => Assert.False(i.Certain));
     }
 
+    [Theory]
+    [InlineData("x9 Minnow (Bait)", "39 Minnow (Bait)", "Minnow (Bait)", 9)]
+    [InlineData("+5,029 C$", "45,029 C$", "C$", 5029)]
+    public void ASignThatIsReadAsADigitIsNotPartOfTheAmount(string right, string wrong, string name, int count)
+    {
+        AppraisalTextReader.Word[][] View(string text) => [Line("Opened Bait Crate", 448), Line(text, 474)];
+        Assert.Equal([new(name, count)], Newest(View(right), View(right), View(wrong), View(right), View(right), View(wrong)));
+        // The sign was only seen in one kind of view, so the longer amount can be the right one.
+        Assert.All(Newest(View(right), View(wrong), View(wrong), View(right), View(wrong), View(wrong))!, i => Assert.False(i.Certain));
+    }
+
+    [Theory]
+    [InlineData("Hadd cak", "Haddock")]
+    [InlineData("Gudp.eot", "Gudgeon")]
+    public void AFishThatIsProbablyMisreadIsCorrectedButUncertain(string text, string name) =>
+        Assert.Equal([new(name, 1, false)], Newest([Line("Opened Common Crate", 448), Line(text, 474)]));
+
     [Fact]
     public void AnEarlierLookOnlyCompletesTheSameReward()
     {
