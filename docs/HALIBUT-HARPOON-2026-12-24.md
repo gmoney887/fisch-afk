@@ -44,6 +44,29 @@ as a Halibut button, so a purple one is still never pressed.
   2254x1353 windows. At 1280x1024 the one frame with a red slash over the marker
   is missed.
 
-Not verified in live play. The game's exact landing time and whether the whole
+The game's exact landing time and whether the whole
 disc or only its middle must be inside the bar are read from recordings with
 one frame every 0.1-1 s.
+
+## Lost bar in live play (2026-12-27)
+
+In two recordings (`session_20261228_045142` and `_050628`, UTC), 19 of 38 casts let go of the bar while the reel was still
+running and were counted as Unknown. In 18 of them the app found the same reel again 1.5 to 4 s later, with the bar at the
+far left, and caught the fish.
+
+- **Cause:** slashes from the Empyrean (light blue) and Peppermint (red) effects go through the middle of the harpoon marker.
+  A steep one covers its shaft for about half a second. The reader needed the marker to report anything, so the bar was lost
+  with it, although it was in plain view, and after 450 ms the app started to verify a catch. The frames of two of these
+  exits were kept (415 to 417 and 2845 to 2847), and both show this. The pictures of the others were already deleted.
+- **Slashes:** a column of black and slash color now counts as the marker.
+- **Marker not certain:** once the rod is known, the bar and meter are still reported, for example while a landing harpoon
+  stands beside the marker. The app then steers by the last known fish position for up to a second.
+- **Wrong dodges:** the app also dodged a "sun block" five times (220 readings) and in some of them drove the bar off a fish that
+  stood still. That attack belongs to the Olympian Devil. Orange scenery or flames are the likely trigger, but no picture of
+  those moments was kept. Sun blocks are now ignored on this rod, so a real one would not be dodged. The beam, lightning and
+  laser dodges are unchanged.
+
+All 54 checked frames that show the whole reel are read with the bar, and all but frame 433 with the marker.
+The new test frames also read when redrawn for windows of 2560x1440, 2254x1353, 1920x1080, 1920x1009 and 1366x768. In the
+closed-loop replay with the marker hidden for 0.7 s out of every 2 s, the old code left the reel five times and the fish was
+outside the bar for 13 of 21 s; now neither happens.

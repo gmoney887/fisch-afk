@@ -86,12 +86,12 @@ public class VisionProcessor
     private bool _ordinaryLayoutHint;
     private bool _duskwireHint;
     private bool _randomRodHint;
-    private bool _oppressorHint, _neverAfterHint, _fallenDivinityHint;
-    private int _fallenDivinityMissed;
+    private bool _oppressorHint, _neverAfterHint, _fallenDivinityHint, _halibutHint;
+    private int _fallenDivinityMissed, _halibutMissed;
     private double _fallenDivinityHeight;
     // Its white rail resembles the ordinary control bar, so a hidden sword must
     // not hand the reel to the other readers at once.
-    private const int FallenDivinityMissesAllowed = 30;
+    private const int FallenDivinityMissesAllowed = 30, HalibutMissesAllowed = 30;
     private int _oppressorWidth, _oppressorMissed;
     // While the ball hits, the reel can be unreadable for a moment. Its frets
     // look like fish and bars to the other readers, so keep them off it.
@@ -105,7 +105,7 @@ public class VisionProcessor
     private Size _pointedViewport;
     public Rect GetReelCaptureRegion(Rect ordinary,Size viewport)
     {
-        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=false;_pointedViewport=viewport;}
+        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=false;_pointedViewport=viewport;}
         var region=_pointedCaptureHint is Rect hint?(ordinary|hint)&new Rect(0,0,viewport.Width,viewport.Height):ordinary;
         if(_fallenDivinityHint)region.Height=Math.Max(region.Height,Math.Min(viewport.Height,(int)(_fallenDivinityHeight*FallenDivinityReelDetector.Bottom))-region.Y);
         return _duskwireHint ? new Rect(region.X,region.Y,region.Width,viewport.Height-region.Y) : region;
@@ -283,7 +283,7 @@ public class VisionProcessor
     private MinigameTheme? _lockedTheme;
     private MinigameTheme? _candidateTheme;
     private int _themeMatches;
-    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
+    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
     private static void MaskBar(Mat hsv, Mat output, MinigameTheme theme)
     {
         switch (theme)
@@ -433,38 +433,13 @@ public class VisionProcessor
                 probedPointed = false;
             }
         }
-        if (automaticFamily || theme == MinigameTheme.HalibutHarpoon)
+        if ((automaticFamily || theme == MinigameTheme.HalibutHarpoon)
+            && ReadHalibut(crop, absOffsetX, absOffsetY, scaleFactor * 1080, theme, generateDebug) is { } halibut)
         {
-            double height = scaleFactor * 1080;
-            var observed = HalibutReelDetector.Find(crop, absOffsetY, height);
-            if (observed.HasValue || theme == MinigameTheme.HalibutHarpoon)
-            {
-                result?.Dispose();
-                var reading = new DetectionResult { DetectorPath = "HalibutHarpoon", ResolvedTheme = MinigameTheme.HalibutHarpoon };
-                if (observed is { } reel)
-                {
-                    _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
-                    _pointedCaptureHint = _pointedMeterHint = null;
-                    reading.BarFound = reading.FishFound = true;
-                    reading.BarLeft = absOffsetX + reel.Body.Left;
-                    reading.BarRight = absOffsetX + reel.Body.Right;
-                    reading.BarWidth = reel.Body.Width;
-                    reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
-                    reading.FishX = absOffsetX + reel.Marker.X + reel.Marker.Width / 2;
-                    if (reel.Mark is Rect mark) reading.RailMark = (absOffsetX + mark.Left, absOffsetX + mark.Right);
-                    reading.ReelProgressFound = HalibutReelDetector.MeasureFill(crop, absOffsetY, height).HasValue;
-                    if (generateDebug)
-                    {
-                        reading.AnnotatedFrame = crop.Clone();
-                        Cv2.Rectangle(reading.AnnotatedFrame, reel.Body, Scalar.LimeGreen, 2);
-                        Cv2.Rectangle(reading.AnnotatedFrame, reel.Marker, Scalar.Yellow, 2);
-                        if (reel.Mark is Rect shown) Cv2.Rectangle(reading.AnnotatedFrame, shown, Scalar.Yellow, 2);
-                    }
-                }
-                reading.FamilyProbeLatencyMs = familyMs;
-                reading.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                return reading;
-            }
+            result?.Dispose();
+            halibut.FamilyProbeLatencyMs = familyMs;
+            halibut.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            return halibut;
         }
         if ((automaticFamily || theme == MinigameTheme.FallenDivinity)
             && ReadFallenDivinity(crop, absOffsetX, absOffsetY, scaleFactor * 1080, theme, generateDebug) is { } divinity)
@@ -655,6 +630,45 @@ public class VisionProcessor
             reading.AnnotatedFrame = crop.Clone();
             Cv2.Rectangle(reading.AnnotatedFrame, body, Scalar.LimeGreen, 2);
             Cv2.Rectangle(reading.AnnotatedFrame, marker, Scalar.Yellow, 2);
+        }
+        return reading;
+    }
+
+    private DetectionResult? ReadHalibut(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
+    {
+        bool selected = theme == MinigameTheme.HalibutHarpoon;
+        var observed = HalibutReelDetector.Find(crop, y, height);
+        // Bar and harpoon together identify the rod. After that the bar alone
+        // shows that the reel goes on while an effect hides the harpoon.
+        if (observed is not { } reel || reel.Marker is null && !_halibutHint && !selected)
+        {
+            if (_halibutHint && ++_halibutMissed > HalibutMissesAllowed) _halibutHint = false;
+            if (!_halibutHint && !selected) return null;
+            return new DetectionResult { DetectorPath = "HalibutHarpoon", ResolvedTheme = MinigameTheme.HalibutHarpoon,
+                ReelProgressFound = HalibutReelDetector.MeasureFill(crop, y, height).HasValue };
+        }
+        _halibutHint = true;
+        _halibutMissed = 0;
+        _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+        _pointedCaptureHint = _pointedMeterHint = null;
+        var reading = new DetectionResult { DetectorPath = "HalibutHarpoon", ResolvedTheme = MinigameTheme.HalibutHarpoon,
+            BarFound = true, BarLeft = x + reel.Body.Left, BarRight = x + reel.Body.Right, BarWidth = reel.Body.Width,
+            BarCenter = x + reel.Body.Left + reel.Body.Width / 2.0,
+            ReelProgressFound = HalibutReelDetector.MeasureFill(crop, y, height).HasValue,
+            // The reel is still up, so there is no catch to look for yet. That search is slow.
+            CatchNotificationFound = false };
+        if (reel.Marker is Rect harpoon)
+        {
+            reading.FishFound = true;
+            reading.FishX = x + harpoon.X + harpoon.Width / 2;
+        }
+        if (reel.Mark is Rect mark) reading.RailMark = (x + mark.Left, x + mark.Right);
+        if (debug)
+        {
+            reading.AnnotatedFrame = crop.Clone();
+            Cv2.Rectangle(reading.AnnotatedFrame, reel.Body, Scalar.LimeGreen, 2);
+            if (reel.Marker is Rect seen) Cv2.Rectangle(reading.AnnotatedFrame, seen, Scalar.Yellow, 2);
+            if (reel.Mark is Rect shown) Cv2.Rectangle(reading.AnnotatedFrame, shown, Scalar.Yellow, 2);
         }
         return reading;
     }

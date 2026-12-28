@@ -8,8 +8,11 @@ namespace FischMacroCS.Vision;
 // Everything is flat pixel art, so exact colours identify each part.
 internal static class HalibutReelDetector
 {
-    /// <summary>Mark is the disc around the "!", when one is up.</summary>
-    internal readonly record struct Observation(Rect Body, Rect Marker, Rect? Mark);
+    /// <summary>
+    /// Marker is null while an effect hides the harpoon; the bar is still where it says.
+    /// Mark is the disc around the "!", when one is up.
+    /// </summary>
+    internal readonly record struct Observation(Rect Body, Rect? Marker, Rect? Mark);
 
     internal static unsafe Observation? Find(Mat crop, int offsetY, double height)
     {
@@ -24,17 +27,19 @@ internal static class HalibutReelDetector
         var bar = new List<(int Left, int Right)>();
         var stems = new List<(int Left, int Right)>();
         var cut = new List<(int Left, int Right)>();
+        var slashed = new List<(int Left, int Right)>();
         byte* data = (byte*)crop.Data;
         long stride = crop.Step();
         // The dark corners of the frame beyond the track ends resemble the marker.
         int reach = (int)Math.Min(crop.Width / 2.0, height * .505);
         for (int x = crop.Width / 2 - reach; x < crop.Width / 2 + reach; x++)
         {
-            int rows = 0, violet = 0, black = 0;
+            int rows = 0, violet = 0, black = 0, slash = 0;
             for (int y = track.Top + inset; y < track.Bottom - inset; y++)
             {
                 byte* p = data + y * stride + x * 3;
                 if (IsBlack(p)) black++;
+                else if (IsSlash(p)) slash++;
                 if (y >= upper && y < lower) continue;
                 rows++;
                 if (IsBar(p)) violet++;
@@ -42,16 +47,23 @@ internal static class HalibutReelDetector
             if (violet >= rows * .7) Extend(bar, x, 1);
             if (black >= (track.Height - 2 * inset) * .85) Extend(stems, x, 1);
             else if (black >= (track.Height - 2 * inset) * .42) Extend(cut, x, 1);
+            if (slash > 0 && black + slash >= (track.Height - 2 * inset) * .75) Extend(slashed, x, 1);
         }
 
         stems.RemoveAll(s => s.Right - s.Left < height * .004 || s.Right - s.Left > height * .012);
+        if (stems.Count == 0)
+        {
+            // Light blue (Empyrean) and red (Peppermint) slashes go through the
+            // middle of the harpoon. A steep one covers the shaft for half a second.
+            slashed.RemoveAll(s => s.Right - s.Left < height * .004 || s.Right - s.Left > height * .016);
+            stems = slashed;
+        }
         if (stems.Count == 0)
         {
             // A red slash can cover about half of the shaft for a moment.
             cut.RemoveAll(s => s.Right - s.Left < height * .004 || s.Right - s.Left > height * .025);
             stems = cut;
         }
-        if (stems.Count != 1) return null;
 
         // The marker, the arrows drawn on the bar and passing effects cut the
         // bar into pieces. There is only one bar, so join pieces with short gaps.
@@ -69,7 +81,7 @@ internal static class HalibutReelDetector
         int edge = (int)Math.Round(height * .006);
         int barLeft = Math.Max(0, found.Left - edge), barRight = Math.Min(crop.Width, found.Right + edge);
         return new(new Rect(barLeft, track.Top, barRight - barLeft, track.Height),
-            new Rect(stems[0].Left, track.Top, stems[0].Right - stems[0].Left, track.Height),
+            stems.Count == 1 ? new Rect(stems[0].Left, track.Top, stems[0].Right - stems[0].Left, track.Height) : null,
             FindMark(crop, track.Top, height));
     }
 
@@ -192,5 +204,9 @@ internal static class HalibutReelDetector
     private static unsafe bool IsBar(byte* p) => p[0] is >= 142 and <= 182 && p[1] is >= 60 and <= 92 && p[2] is >= 70 and <= 104;
     private static unsafe bool IsBlack(byte* p) => p[0] < 45 && p[1] < 45 && p[2] < 45 &&
         Math.Max(p[0], Math.Max(p[1], p[2])) - Math.Min(p[0], Math.Min(p[1], p[2])) < 15;
+    // Track, bar and waveform are violet: their green never reaches their red by this much.
+    // Light blue or pure red; both darken as they fade.
+    private static unsafe bool IsSlash(byte* p) => p[1] >= p[2] + 12 && p[1] * 2 >= p[0] && p[0] >= 60 ||
+        p[2] >= 90 && p[2] >= p[0] * 2 && p[2] >= p[1] * 3;
     private static unsafe bool IsIndigo(byte* p) => p[0] > 90 && p[0] > p[1] * 1.8 && p[0] > p[2] * 1.7;
 }

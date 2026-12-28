@@ -414,7 +414,11 @@ viewport from 2026-12-24. `frame_*` are frames 17, 26, 28, 33 and 47 of
 `play_*` are frames 8 and 40 of
 `session_20261224_200751_367_bfd6bca8e35b4888b8f64defa4c4673b` (JPEG source).
 They cover the "!" disc bright and dim, the harpoons landing, a red slash over
-the marker, a burning progress fill and the marker outside the bar. The gun's
+the marker, a burning progress fill and the marker outside the bar.
+`slash_00000415`, `slash_00000417` and `landing_00000433` are the same crop of
+`session_20261228_050628`, `slash_00002846` and `slash_00002847` of
+`session_20261228_045142` (both 3440×1369, PNG): blue and red slashes over the
+marker, and a harpoon landing beside it. No player names or chat. The gun's
 buttons are drawn from measured colors in `HalibutHarpoonTests` because its
 recorded frames show chat and player names.
 
