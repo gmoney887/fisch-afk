@@ -3380,7 +3380,7 @@ public class FishingEngine : IDisposable
             {
                 // Guard against phantom reel bounce: while verifying catch outcome or during the initial
                 // reel UI fade-out window (< 600ms), do not re-enter reeling on residual fading UI elements.
-                if (!_catchFailureSeen && _catchOutcome.IsFinalized && GetElapsedMs(_stateStartTime) >= 600 && detect.HasLiveReel && TryResumeVisibleReel())
+                if (!_catchFailureSeen && _catchOutcome.IsFinalized && GetElapsedMs(_stateStartTime) >= 600 && detect.CanResumeReel && TryResumeVisibleReel())
                 {
                     detect.AnnotatedFrame?.Dispose();
                     continue;
@@ -3392,7 +3392,12 @@ public class FishingEngine : IDisposable
                     _catchOutcome.Observe(_catchBannerSeen, _catchFailureSeen);
                     _readyHotbarFrames = IsRodEquipped(robloxHwnd, winW, winH) && _lastHotbarGeometryConfirmed
                         ? _readyHotbarFrames + 1 : 0;
-                    var outcome = _catchOutcome.FinalizeOnce(
+                    // The Oppressor can hook the next fish by itself about a second after a
+                    // catch. That reel hides the hotbar, so waiting for the hotbar would
+                    // leave it alone until its first parry is lost.
+                    bool nextReelUp = _catchBannerSeen && detect.ResolvedTheme == MinigameTheme.Oppressor &&
+                        detect.CanResumeReel && GetElapsedMs(_stateStartTime) >= 600;
+                    var outcome = _catchOutcome.FinalizeOnce(nextReelUp ||
                         FishingCyclePolicy.CanFinalize(_catchBannerSeen || _catchFailureSeen, _readyHotbarFrames, GetElapsedMs(_stateStartTime)));
                     if (outcome == null) { Delay(20); continue; }
                     _cycleStarted = false;

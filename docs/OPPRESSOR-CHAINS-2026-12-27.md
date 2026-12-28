@@ -24,3 +24,18 @@ Four reels opened right after a catch. The app read frets as a bar for up to 3 s
 ## Not known
 - Whether the red "!" can be avoided, and what the game expects there. The app keeps the bar on the fish.
 - Whether the chained bar is steered well live. Only one such reel has been recorded.
+
+## The parry missed later that night
+Session `session_20261228_051203_270`, on a build that already had the changes above. Five parries were pressed; one other reel was stunned without a press.
+
+- **The next fish hooked itself.** After some catches a new Oppressor reel opens about a second later without a cast. That reel hides the hotbar. The app waited for the hotbar before counting the catch, and only then looked for a new reel. It timed out, tried to cast, and waited again for the hotbar. It took over the reel 4.2 s after the last catch, with the bar at the far left, and the bar was stunned 0.7 s later.
+- **The fish was not read over snow.** Snow blends into the blade's colour range. The fish was then unread for about a second as the landing spot appeared, and a reel without a fish could not be taken over.
+
+The pictures of the stunned reel were not kept. The order of events comes from the journal, and the start of that reel is estimated from the usual 4.2 s between the start of a reel and its first parry.
+
+Changes, for this rod only:
+- Once the catch text has been seen and a new reel is up, the catch is counted and the reel is taken over.
+- If the wider colour range finds no single blade, the blade's exact colour is tried.
+- A readable bar on this rod's neck is enough to take over a reel.
+
+Every saved reel picture was read before and after: 3,664 readings, 52 changed, all on this rod.
