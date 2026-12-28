@@ -55,13 +55,13 @@ public class RodSeparationTests
         (MinigameTheme.Oppressor, "264"), (MinigameTheme.HalibutHarpoon, "frame_00000017"),
         (MinigameTheme.Noiseform, "noiseform/frame_146.png"), (MinigameTheme.NeverAfter, "never-after/frame_00000042.png"),
         (MinigameTheme.Fabulous, "fabulous/frame_00000035.png"), (MinigameTheme.LemonadeSerenade, "lemonade-serenade/frame_00000025.png"),
-        (MinigameTheme.FallenDivinity, "58")
+        (MinigameTheme.FallenDivinity, "frame_00000058"), (MinigameTheme.FallenDivinity, "devil-20")
     ];
 
     private static Mat Window(MinigameTheme rod, string file)
     {
         if (rod is MinigameTheme.Oppressor or MinigameTheme.HalibutHarpoon) return Frame(rod, file, 1920, 1009);
-        if (rod == MinigameTheme.FallenDivinity) return FallenDivinityTests.Window(int.Parse(file), 1920, 1009);
+        if (rod == MinigameTheme.FallenDivinity) return FallenDivinityTests.Window(file, 1920, 1009);
         using var crop = Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", file));
         var frame = new Mat(1009, 1920, MatType.CV_8UC3, Scalar.All(100));
         using var area = new Mat(frame, new Rect(406, 746, crop.Width, crop.Height));
