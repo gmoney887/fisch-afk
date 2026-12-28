@@ -29,16 +29,21 @@ internal static class OppressorParryDetector
         var bars = contours.Select(Cv2.BoundingRect)
             .Where(r => r.Height <= height * .011 && r.Width <= height * .09).ToArray();
         double same = Math.Max(2, height * .003);
-        foreach (var upper in bars.OrderBy(r => r.X))
+        // Each corner bar on top has its twin below. Bright scenery leaves bars on
+        // the same rows, so only matched ones may set the ends of the reticle.
+        var corners = bars.SelectMany(upper => bars
+            .Where(lower => lower.Y - upper.Y >= height * .056 && lower.Y - upper.Y <= height * .070 &&
+                Math.Abs(lower.Left - upper.Left) <= same && Math.Abs(lower.Right - upper.Right) <= same)
+            .Select(lower => (Upper: upper, Lower: lower))).OrderBy(c => c.Upper.X).ToArray();
+        for (int i = 0; i < corners.Length; i++)
+        for (int j = corners.Length - 1; j >= i; j--)
         {
-            var upperRow = bars.Where(r => Math.Abs(r.Y - upper.Y) <= same).ToArray();
-            var lowerRow = bars.Where(r => r.Y - upper.Y >= height * .056 && r.Y - upper.Y <= height * .070).ToArray();
-            if (lowerRow.Length == 0) continue;
-            int left = upperRow.Min(r => r.Left), right = upperRow.Max(r => r.Right);
-            if (Math.Abs(lowerRow.Min(r => r.Left) - left) > same || Math.Abs(lowerRow.Max(r => r.Right) - right) > same) continue;
-            int width = right - left;
+            var (first, last) = (corners[i], corners[j]);
+            if (Math.Abs(first.Upper.Y - last.Upper.Y) > same || Math.Abs(first.Lower.Y - last.Lower.Y) > same ||
+                Math.Abs(first.Upper.Width - last.Upper.Width) > same * 2) continue;
+            int left = first.Upper.Left, right = last.Upper.Right, width = right - left;
             if (width < height * .055 || width > height * .30) continue;
-            var inside = new Rect(left, upper.Bottom, width, lowerRow[0].Top - upper.Bottom);
+            var inside = new Rect(left, first.Upper.Bottom, width, first.Lower.Top - first.Upper.Bottom);
             return new ParryMark(offsetX + left, offsetX + right, IsGlowing(hsv, inside, height));
         }
         return null;

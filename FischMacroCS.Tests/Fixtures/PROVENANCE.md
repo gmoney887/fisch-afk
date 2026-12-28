@@ -414,7 +414,11 @@ viewport from 2026-12-24. `frame_*` are frames 17, 26, 28, 33 and 47 of
 `play_*` are frames 8 and 40 of
 `session_20261224_200751_367_bfd6bca8e35b4888b8f64defa4c4673b` (JPEG source).
 They cover the "!" disc bright and dim, the harpoons landing, a red slash over
-the marker, a burning progress fill and the marker outside the bar. The gun's
+the marker, a burning progress fill and the marker outside the bar.
+`slash_00000415`, `slash_00000417` and `landing_00000433` are the same crop of
+`session_20261228_050628`, `slash_00002846` and `slash_00002847` of
+`session_20261228_045142` (both 3440×1369, PNG): blue and red slashes over the
+marker, and a harpoon landing beside it. No player names or chat. The gun's
 buttons are drawn from measured colors in `HalibutHarpoonTests` because its
 recorded frames show chat and player names.
 
@@ -480,3 +484,15 @@ Unchanged 660x300 crops of the inventory panel only (JPEG frames). From `session
 
 Reward rows only, cut at x 3090 (350 wide) from y 535 and y 560 down to 1040 of frames 119 and 135 of local session
 `session_20261228_044312_410_b08fefd85f57467682d3fc3f4b0a1bb5` (3440x1369, JPEG). No chat or player names. The expected items were read by eye.
+`fallen-divinity`: Fallen Divinity (angel form) on a 3424x1353 viewport, from `session_20261227_052116_286_4eae536d4f0b4a71b8d9bc580aa77326`
+(PNG source). Frames 49, 62 and 69 are unchanged reel captures at (968, 1001), 1488x270. Frames 36, 42, 53, 58, 67 and 73 are
+crops of full frames at the same corner, 1488x332, so that they include the meter. Frame 36 is the reel about to slide in.
+They cover the sword over both ends of the bar and a feather's ring over the bar. No player names or chat.
+One reel on one PC, not independent validation.
+`slash-267`, `slash-331` and `fire-359` are frames 267, 331 and 359 of `session_20261228_013940_080_32bc65f5afe54093ba0134a9d0863507`,
+`burst-1544` is frame 1544 of `session_20261228_012936_193_af5113ccab754cca9b6a704184c386cb`, all 1488x327 at the same corner:
+Empyrean slashes over the sword, fire on the meter, and a feather bursting on the sword. No player names or chat.
+`devil-20`, `devil-28`, `devil-30`, `devil-slash-35` and `devil-37` are frames of `session_20261228_021914_870_8e46be1a78984342b5f14b54230ca8ba`,
+the rod's devil form, at the same corner: 28 and 35 unchanged 1488x270 captures, the others 1488x327 crops of full frames with the meter.
+`slash-upright-182` is frame 182 of `session_20261228_020425_442_5adfad4a81904f638ae7e5b006010110`, `slash-upright-138` frame 138 of
+`session_20261228_021831_241_8b5510e1659244f5a220dace1e11b884`: upright slashes in the angel form. No player names or chat.
