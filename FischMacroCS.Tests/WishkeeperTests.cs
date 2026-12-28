@@ -40,6 +40,37 @@ public class WishkeeperTests
         }
     }
 
+    // Plain red bar without the blue tint, from the 3440x1369 sessions
+    // session_20261228_203637_429_6edba18e7d8846dc8d5cffd79901eb61 (a_) and
+    // session_20261228_203805_237_b60db94e791246408d90f7cdc68c883d (b_).
+    [Theory]
+    [InlineData(MinigameTheme.AutoCalibrate, 1369)]
+    [InlineData(MinigameTheme.Default, 1080)]
+    [InlineData(MinigameTheme.Wishkeeper, 720)]
+    public void FollowsThePlainRedBar(MinigameTheme theme, int height)
+    {
+        var vision = new VisionProcessor();
+        double scale = height / 1369.0;
+        int x = (int)Math.Round(968 * scale), y = (int)Math.Round(1013 * scale);
+        // a_469 and b_99/b_165 sit at the left stop. a_451, a_487 and b_165
+        // carry fire or glow effects. In b_143 the marker crosses the bar.
+        foreach (var (name, left, right, fish) in new[] { ("a_00000441", 340, 1046, 752),
+                     ("a_00000451", 508, 1176, 1012), ("a_00000469", 52, 708, 1090),
+                     ("a_00000487", 179, 808, 918), ("b_00000099", 51, 758, 748),
+                     ("b_00000143", 399, 1105, 752), ("b_00000165", 57, 728, 241) })
+        {
+            using var source = Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "wishkeeper-plain", name + ".png"));
+            using var crop = new Mat();
+            Cv2.Resize(source, crop, new Size(), scale, scale);
+            using var result = vision.ProcessTrack(crop, x, y, height / 1080.0, theme, false);
+            Assert.True(result.ResolvedTheme == MinigameTheme.Wishkeeper && result.HasLiveReel &&
+                Math.Abs(result.FishX - x - fish * scale) <= 3 &&
+                Math.Abs(result.BarLeft - x - left * scale) <= 3 &&
+                Math.Abs(result.BarRight - x - right * scale) <= 3,
+                $"{name} at {height}: {result.DetectorPath}, fish {result.FishX - x}, bar {result.BarLeft - x}..{result.BarRight - x}");
+        }
+    }
+
     [Fact]
     public void ReelContextAcquiresTheBarFromAFullCapture()
     {
@@ -86,6 +117,10 @@ public class WishkeeperTests
     [InlineData("nov04-reel/oath_236.png")]
     [InlineData("nov04-reel/oath_258.png")]
     [InlineData("random-rod/frame_00000045.png")]
+    [InlineData("bright-meter/frame_00003000.png")]
+    [InlineData("catch-end-dec15/frame_00000345.png")]
+    [InlineData("oath_red_475.png")]
+    [InlineData("reel_dim_bar_524.png")]
     public void LeavesOtherRodsToTheirOwnReaders(string fixture)
     {
         using var crop = Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", fixture));

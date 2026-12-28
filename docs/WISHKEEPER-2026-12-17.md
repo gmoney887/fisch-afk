@@ -28,3 +28,15 @@ other red rods staying with their own readers.
 
 Not yet verified in live gameplay. The reel's first frames (entry animation)
 were not retained, so entry is covered only by the full-frame context test.
+
+## Plain red bar (2026-12-28)
+
+On build 1.0.37-TEST-all-fixes-0cc3589 the 1:31 and 1:32 PM sessions tracked
+the bar, but the 2:36 and 2:38 PM sessions lost it in 81% and 84% of reel
+decisions. In those sessions the Wishkeeper bar was plain red, without the
+magenta tint and light-blue lower edge, and the reader required that blue
+edge on half the bar. It now also accepts a plain red bar: at least a quarter
+of the viewport height wide, saturated red in 80% of its columns, and the dark
+red rim under at least half of it. Flat red bars of other rods (losing state,
+Ruinous) have no rim and are still left to their own readers. All 627 fixture
+images were checked: none outside the Wishkeeper sets is claimed.
