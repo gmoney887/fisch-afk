@@ -1137,6 +1137,7 @@ public partial class MainWindow : Window
         _crateCts?.Cancel();
         _diagnosticCts?.Cancel();
         _hasPreFlightPassed = false;
+        if (!_closing) SessionLogger.Instance.Log("STOP", "Emergency stop (End)");
         _engine.Stop(_closing ? "Window closing" : "Emergency stop");
     }
 

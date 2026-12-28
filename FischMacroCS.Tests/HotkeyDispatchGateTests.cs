@@ -10,7 +10,28 @@ public class HotkeyDispatchGateTests
         var gate = new HotkeyDispatchGate();
         gate.RecordInjected(0x23, 100);
         Assert.False(gate.TryDispatch(0x23, 100, false));
-        Assert.True(gate.TryDispatch(0x23, 101, false));
+        Assert.True(gate.TryDispatch(0x23, 300, false));
+    }
+
+    [Theory]
+    [InlineData(1)] // The clock ticked between sending End and the hotkey message. This stopped five crate runs.
+    [InlineData(16)]
+    [InlineData(-1)]
+    public void AutomatedEndWithASlightlyDifferentTimeIsNotAStop(int milliseconds)
+    {
+        var gate = new HotkeyDispatchGate();
+        gate.RecordInjected(0x23, 100);
+        Assert.False(gate.TryDispatch(0x23, (uint)(100 + milliseconds), false));
+        gate.RecordInjected(0x23, uint.MaxValue);
+        Assert.False(gate.TryDispatch(0x23, unchecked(uint.MaxValue + (uint)milliseconds), false));
+    }
+
+    [Fact]
+    public void ARealEndRightAfterAnAutomatedOneStillStops()
+    {
+        var gate = new HotkeyDispatchGate();
+        gate.RecordInjected(0x23, 100);
+        Assert.True(gate.TryDispatch(0x23, 105, true));
     }
 
     [Fact]

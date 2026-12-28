@@ -385,7 +385,9 @@ public static partial class Win32
         // Game input needs a physical scan code; a VK-only event with scan=0
         // can reach text controls while being ignored by gameplay bindings.
         uint scan = MapVirtualKey(key, 4); // MAPVK_VK_TO_VSC_EX, including E0 prefix
-        bool extended = (scan & 0xFF00) is 0xE000 or 0xE100;
+        // Windows maps Home and End to the number pad. With Num Lock on, those type a digit,
+        // or lose a held Shift, which turns Shift+End into the End stop hotkey.
+        bool extended = (scan & 0xFF00) is 0xE000 or 0xE100 || key is VK_HOME or VK_END;
         return new() { type = 1, data = new INPUTUNION { keyboard = new KEYBDINPUT
         {
             wVk = scan == 0 ? key : (ushort)0,

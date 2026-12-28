@@ -118,4 +118,14 @@ public class AfkRecoveryTests
         Assert.Equal(Win32.KEYEVENTF_KEYUP | 8u, input.data.keyboard.dwFlags);
         Assert.NotEqual(0, input.data.keyboard.wScan);
     }
+
+    [Theory]
+    [InlineData(Win32.VK_HOME, 0x47)]
+    [InlineData(Win32.VK_END, 0x4F)]
+    public void HomeAndEndAreNotSentAsNumberPadKeys(int key, int scan)
+    {
+        var input = Win32.KeyboardInput((byte)key, 0);
+        Assert.Equal(scan, input.data.keyboard.wScan);
+        Assert.Equal(8u | 1u, input.data.keyboard.dwFlags);
+    }
 }
