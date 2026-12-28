@@ -69,6 +69,63 @@ public class HalibutHarpoonTests
         Assert.False(next.HasLiveReel);
     }
 
+    // Recorded on 2026-12-27: a blue slash over the marker (415, fading in 417, 2846), a red one (2847),
+    // and in 433 a landing harpoon beside the marker, which leaves only the bar certain.
+    [Theory]
+    [InlineData(3440, 1369)] [InlineData(2560, 1440)] [InlineData(2254, 1353)]
+    [InlineData(1920, 1080)] [InlineData(1920, 1009)] [InlineData(1366, 768)]
+    public void SlashesOverTheMarkerDoNotHideTheReel(int width, int height)
+    {
+        var vision = new VisionProcessor();
+        double scale = width / 3440.0;
+        foreach (var (name, left, right, fish) in new[] { ("frame_00000033", 96, 642, 1059), ("slash_00000415", 619, 1164, 1103),
+                     ("slash_00000417", 794, 1339, 1178), ("slash_00002846", 464, 1010, 752), ("slash_00002847", 407, 953, 753),
+                     ("landing_00000433", 63, 608, 0) })
+        {
+            using var band = Frame(name);
+            using var frame = WindowShapeTests.Frame(band, width, height);
+            var region = vision.GetReelCapture(vision.GetReelLayout(frame.Size()));
+            using var crop = new Mat(frame, region);
+            using var result = vision.ProcessReel(crop, region.X, region.Y, frame.Size(), MinigameTheme.AutoCalibrate, false);
+            double Place(int x) => width / 2.0 + (x + 968 - 1720) * scale;
+            string read = $"{name} at {width}x{height}: {result.DetectorPath}, fish {result.FishX}, bar {result.BarLeft}..{result.BarRight}";
+            Assert.True(result.ResolvedTheme == MinigameTheme.HalibutHarpoon && result.BarFound && result.ReelProgressFound, read);
+            Assert.True(Math.Abs(result.BarLeft - Place(left)) <= 4 && Math.Abs(result.BarRight - Place(right)) <= 4, read);
+            Assert.True(result.FishFound == fish > 0 && (fish == 0 || Math.Abs(result.FishX - Place(fish)) <= 4), read);
+        }
+    }
+
+    [Theory]
+    [InlineData(1369)] [InlineData(1080)] [InlineData(720)]
+    public void KeepsReadingTheBarWhileTheMarkerIsHidden(int height)
+    {
+        double scale = height / 1369.0;
+        int x = (int)Math.Round(968 * scale), y = (int)Math.Round(1013 * scale);
+        using var source = Frame("frame_00000033");
+        using var clear = new Mat();
+        Cv2.Resize(source, clear, new Size(), scale, scale, InterpolationFlags.Area);
+        using var hidden = source.Clone();
+        Cv2.Rectangle(hidden, new Rect(1030, 90, 60, 120), new Scalar(255, 200, 120), -1);
+        Cv2.Resize(hidden, hidden, new Size(), scale, scale, InterpolationFlags.Area);
+
+        var vision = new VisionProcessor();
+        DetectionResult Read(Mat crop) => vision.ProcessTrack(crop, x, y, height / 1080.0, MinigameTheme.AutoCalibrate, false);
+        // The bar alone does not identify the rod.
+        using (var unknown = Read(hidden)) Assert.NotEqual(MinigameTheme.HalibutHarpoon, unknown.ResolvedTheme);
+        using (var first = Read(clear)) Assert.True(first.HasLiveReel);
+        for (int i = 0; i < 60; i++)
+        {
+            using var next = Read(hidden);
+            Assert.True(next.ResolvedTheme == MinigameTheme.HalibutHarpoon && next.BarFound && next.ReelProgressFound && !next.FishFound);
+            Assert.InRange(next.BarLeft - x, 96 * scale - 4, 96 * scale + 4);
+        }
+        // Once the reel is gone, other rods are looked for again.
+        using var scenery = new Mat(clear.Size(), MatType.CV_8UC3, new Scalar(61, 33, 37));
+        for (int i = 0; i < 40; i++) Read(scenery).Dispose();
+        using var after = Read(hidden);
+        Assert.NotEqual(MinigameTheme.HalibutHarpoon, after.ResolvedTheme);
+    }
+
     [Theory]
     [InlineData("wishkeeper/frame_00000100.png")]
     [InlineData("oath_red_45.png")]
@@ -221,8 +278,10 @@ public partial class FishingEngineReplayTests
 
     // Closed loop like LeviathanSteeringTests: the engine's own presses move the drawn bar.
     // Every 5 s a "!" is up for 1 s and its harpoons land 0.3-0.7 s after it fades.
-    [Fact]
-    public async Task HalibutMarksLandInsideTheBarWhileTheFishStaysInIt()
+    // With slashes, the harpoon is hidden for 0.7 s out of every 2 s, and flames stand on the frame.
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public async Task HalibutMarksLandInsideTheBarWhileTheFishStaysInIt(bool slashes)
     {
         const int width = 546, x0 = 968, y0 = 1013, end = 21000;
         const double left = x0 + 55, right = x0 + 1449, pull = 1100, fall = 1150;
@@ -279,6 +338,11 @@ public partial class FishingEngineReplayTests
             Cv2.Rectangle(reel, new Rect(barLeft, 131, width, 46), new Scalar(27, 42, 60), -1);
             Cv2.Rectangle(reel, new Rect(barLeft + 8, 131, width - 16, 46), new Scalar(160, 72, 83), -1);
             Cv2.Rectangle(reel, new Rect(fish - 5, 98, 10, 104), new Scalar(12, 10, 10), -1);
+            if (slashes)
+            {
+                if (simulated % 2000 >= 1300) Cv2.Rectangle(reel, new Rect(fish - 8, 60, 16, 170), new Scalar(255, 200, 120), -1);
+                Cv2.Rectangle(reel, new Rect(fish + 60, 40, 90, 88), new Scalar(20, 130, 240), -1);
+            }
             Cv2.Rectangle(reel, new Rect(377, 250, (int)(100 + 600 * simulated / (double)end), 15), new Scalar(160, 67, 71), -1);
             if (MarkAt(simulated) is { Age: < 1000 } mark)
             {
@@ -293,13 +357,19 @@ public partial class FishingEngineReplayTests
             EnableAntiAfk = false, EnableWatchdogRecovery = false, EnableHumanizedJitter = false }, frames, frames,
             clock: clock, desktop: new Desktop { ClientWidth = 3440, ClientHeight = 1369 }, hardware: input);
         running = engine;
-        engine.OnTelemetry += t => { if (start < 0 && t.State == MacroState.Reeling) start = clock.Timestamp; t.Dispose(); };
+        int leftEarly = 0;
+        engine.OnTelemetry += t =>
+        {
+            if (start < 0 && t.State == MacroState.Reeling) start = clock.Timestamp;
+            if (start >= 0 && simulated < end && t.State == MacroState.PostCatch) leftEarly++;
+            t.Dispose();
+        };
         clock.Tick = () => { Advance(); if (clock.Timestamp > 60000) engine.Stop(); };
         engine.Start();
         try { await engine.Completion.WaitAsync(HostTimeout.Seconds(60)); }
         finally { engine.Stop(); }
-        string result = $"{simulated} ms, fish outside {fishOutside} ms, mark covered {landed} of {landing} ms; {string.Join(", ", missed.Take(5))}";
-        Assert.True(simulated >= end * .9 && landing >= 1500, result);
+        string result = $"{simulated} ms, fish outside {fishOutside} ms, mark covered {landed} of {landing} ms, left the reel {leftEarly}; {string.Join(", ", missed.Take(5))}";
+        Assert.True(simulated >= end * .9 && landing >= 1500 && leftEarly == 0, result);
         Assert.True(fishOutside == 0 && landed >= landing * .95, result);
     }
 }
