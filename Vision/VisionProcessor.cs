@@ -27,6 +27,8 @@ public class DetectionResult : IDisposable
     public ParryMark? Parry { get; set; }
     public bool? CatchNotificationFound { get; set; }
     public bool HasLiveReel => FishFound && (BarFound || ReelProgressFound);
+    /// <summary>A reel worth taking over. Only the Oppressor's neck can stand in for an unread fish.</summary>
+    public bool CanResumeReel => HasLiveReel || BarFound && ReelStillUp;
     public MinigameTheme ResolvedTheme { get; set; } = MinigameTheme.Default;
     public int FishX { get; set; }
     /// <summary>Left and right of the Halibut Harpoon's "!", which belongs inside the control bar.</summary>
