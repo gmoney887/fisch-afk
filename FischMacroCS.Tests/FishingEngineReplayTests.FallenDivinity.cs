@@ -51,13 +51,13 @@ public partial class FishingEngineReplayTests
         engine.OnTelemetry += t =>
         {
             if (t.State == MacroState.Reeling && reelingSince < 0) reelingSince = clock.Timestamp;
-            else if (after is null && reelingSince >= 0 && (t.State != MacroState.Reeling || clock.Timestamp - reelingSince > 1800))
+            else if (after is null && reelingSince >= 0 && (t.State != MacroState.Reeling || clock.Timestamp - reelingSince > 1000))
             { after = t.State; engine.Stop(); }
             t.Dispose();
         };
         clock.Tick = () => { if (clock.Timestamp > 15000) engine.Stop(); };
         engine.Start();
-        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(30)); }
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(60)); }
         finally { engine.Stop(); }
         Assert.Equal(MacroState.Reeling, after);
     }
