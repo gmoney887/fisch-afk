@@ -375,6 +375,14 @@ public sealed class CrateVision(string directory, bool useBundledTemplates = fal
         return null;
     }
 
+    /// <summary>A picture of the inventory cell around <paramref name="item"/>.</summary>
+    internal static Mat Cell(Mat frame, Point item)
+    {
+        int size = Math.Max(1, (int)Math.Round(CellPitch * frame.Height));
+        using var cell = new Mat(frame, new Rect(item.X - size / 2, item.Y - size / 2, size, size) & new Rect(0, 0, frame.Width, frame.Height));
+        return cell.Clone();
+    }
+
     public Mat? Contents(Mat frame)
     {
         var header = Find(frame, "bag");
@@ -557,7 +565,11 @@ public static class CrateWorkflow
         // A stopped run leaves its dialog open.
         if (See(f => Shows(f, "dialog")) && !Until(f => !Shows(f, "dialog"), CloseDialog))
             return new(ActionOutcome.Unknown, "Close the existing crate dialog before starting.");
-        int opened = 0, failures = 0, unchanged = 0, skip = 0;
+        // A stack that cannot be opened stays in the inventory, so the next one is looked for after it.
+        int opened = 0, failures = 0, unchanged = 0, skip = 0, openedThisPass = 0;
+        var skipped = new List<Mat>();
+        Mat? cell = null; // The stack that is being opened.
+        void Skip() { skip++; if (cell != null) skipped.Add(cell); cell = null; }
         bool verify = false; // The last stack's effect on the inventory has not been checked yet.
         Mat? contents = null;
         long stackStarted = clock.Timestamp;
@@ -567,6 +579,7 @@ public static class CrateWorkflow
             {
                 cancellation.ThrowIfCancellationRequested();
                 string? problem = null;
+                bool skips = false;
                 if (See(f => Shows(f, "dialog"))) problem = Confirm(thorough: true); // Left open by the previous try.
                 else
                 {
@@ -587,7 +600,7 @@ public static class CrateWorkflow
                         else
                         {
                             observer?.NotOpened();
-                            opened--; skip++;
+                            opened--; openedThisPass--; Skip();
                             if (++unchanged >= MaximumFailures)
                                 return GiveUp($"The game accepted {MaximumFailures} openings in a row, but the inventory did not change. Opened {opened} before that.");
                         }
@@ -599,7 +612,7 @@ public static class CrateWorkflow
                     Point? target = null;
                     if (problem == null)
                     {
-                        Point? Choose(Mat f) => failures == 1 ? vision.Find(f, "item") ?? vision.Crate(f, skip)
+                        Point? Choose(Mat f) => failures == 1 && skip == 0 ? vision.Find(f, "item") ?? vision.Crate(f, skip)
                             : vision.Crate(f, skip) ?? (skip == 0 ? vision.Find(f, "item") : null);
                         if (!Await(f => (target = Choose(f)) != null, 1000))
                         {
@@ -610,6 +623,15 @@ public static class CrateWorkflow
                                 return CloseBag() ? new(ActionOutcome.ConfirmedSuccess, $"Empty inventory and inventory closure visually confirmed; opened {opened} crate stack(s)", RewardClaimed: opened > 0)
                                     : new(ActionOutcome.Unknown, "Empty inventory detected, but inventory closure was not confirmed.");
                             }
+                            // The game can sort the inventory again after an opening, and a slow moment can look like a
+                            // stack that cannot be opened. So try the rest once more, but only after a pass that opened something.
+                            if (skip > 0 && openedThisPass > 0)
+                            {
+                                skip = openedThisPass = 0;
+                                foreach (var image in skipped) image.Dispose();
+                                skipped.Clear();
+                                continue;
+                            }
                             if (skip > 0) return GiveUp($"Opened {opened} crate stack(s). {skip} could not be opened.");
                             problem = "No recognizable crate or verified empty result grid was found.";
                         }
@@ -617,10 +639,11 @@ public static class CrateWorkflow
                     if (problem == null)
                     {
                         contents?.Dispose();
-                        using (var frame = Frame()) contents = vision.Contents(frame);
+                        cell?.Dispose();
+                        using (var frame = Frame()) { contents = vision.Contents(frame); cell = CrateVision.Cell(frame, target!.Value); }
                         // Clicking a selected cell would deselect it.
                         if (!Until(f => vision.Selected(f, target!.Value), () => { if (See(f => !vision.Selected(f, target!.Value))) click(target!.Value); }, 2, 1000))
-                        { problem = "Crate selection was not confirmed."; skip++; }
+                        { problem = "Crate selection was not confirmed."; skips = true; }
                     }
                     if (problem == null && !CloseBag()) problem = "Inventory did not close.";
                     if (problem == null)
@@ -628,9 +651,17 @@ public static class CrateWorkflow
                         progress?.Invoke("Opening the selected crate stack...");
                         if (opened > 0) Look(); // Opening the dialog hides the last notification.
                         if (!Until(f => Shows(f, "dialog"), () => { using var frame = Frame(); click(new Point(frame.Width / 2, (int)(frame.Height * .65))); }))
-                        { problem = "The selected crate did not open a confirmation dialog."; skip++; }
+                        { problem = "The selected crate did not open a confirmation dialog."; skips = true; }
                     }
                     problem ??= Confirm(thorough: false);
+                }
+                if (skips)
+                {
+                    // One kind of crate must not keep the others from being opened. Only the visible cells are tried, so this ends.
+                    Skip();
+                    failures = 0;
+                    progress?.Invoke($"{problem} Going on with the next crate stack...");
+                    continue;
                 }
                 if (problem != null)
                 {
@@ -640,12 +671,18 @@ public static class CrateWorkflow
                 }
                 failures = 0;
                 opened++;
+                openedThisPass++;
                 observer?.Opened();
                 verify = true;
                 progress?.Invoke($"Opened crate stack {opened} in {clock.ElapsedMilliseconds(stackStarted) / 1000:F1}s");
                 stackStarted = clock.Timestamp;
             }
         }
-        finally { contents?.Dispose(); }
+        finally
+        {
+            if (skipped.Count > 0) observer?.Skipped(skipped);
+            contents?.Dispose(); cell?.Dispose();
+            foreach (var image in skipped) image.Dispose();
+        }
     }
 }

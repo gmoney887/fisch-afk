@@ -48,6 +48,28 @@ internal static partial class CrateRewardReader
         return readings.Count == 0 ? null : (MostCommon(readings.Select(r => r.Crate)), MostCommon(readings.Select(r => r.Count)));
     }
 
+    /// <summary>The crate type in the white part of an inventory cell's label, or null when it is not readable.</summary>
+    public static string? ReadCell(Mat cell, Func<Mat, double, AppraisalTextReader.Word[][]> read)
+    {
+        double unit = cell.Height / 69.0;
+        var crates = new List<string>();
+        foreach (var (prepare, scale) in CellViews)
+        {
+            using var view = prepare(cell, unit);
+            // The amount is above the label and the weight is below it.
+            var words = read(view, scale / unit).SelectMany(l => l).Where(w => w.Text.Count(char.IsLetter) > 2)
+                .OrderBy(w => (int)Math.Round((w.Bounds.Y + w.Bounds.Height / 2) / (13 * unit))).ThenBy(w => w.Bounds.X).Select(w => Clean(w.Text)).ToArray();
+            // A modifier can be white as well, so every word has to fit.
+            bool Ends(string[] name) => name.Length <= words.Length && name.Zip(words[^name.Length..])
+                .All(w => Core.AppraisalWorkflow.Distance(w.First.ToLowerInvariant(), w.Second.ToLowerInvariant()) <= w.First.Length / 4);
+            if (KnownCrates.Where(c => Ends(c.Split(' '))).MaxBy(c => c.Length) is { } crate) crates.Add(crate);
+        }
+        // A lost word turns one type into another, so the longest name that two views agree on counts.
+        string? agreed = crates.GroupBy(c => c).Where(g => g.Count() > 1).MaxBy(g => g.Key.Length)?.Key;
+        // Every view can lose the "Quality" of a Quality Bait Crate.
+        return agreed == "Bait Crate" ? "Bait Crate (kind unclear)" : agreed;
+    }
+
     /// <summary>
     /// The items of the newest notification, or null when it is not readable. Empty means that the
     /// notification names a crate without listing an item, as cosmetic crates do.
@@ -253,6 +275,9 @@ internal static partial class CrateRewardReader
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] PromptViews =
         [(Soft, 3), (Soft, 2), (Soft, 4), (Dark, 3), (Raw, 2), (Raw, 3)];
 
+    private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] CellViews =
+        [(White, 4), (White, 3), (Soft, 4), (Soft, 3)];
+
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] CloseViews =
         [(Outlined, 4), (Raw, 4), (Outlined, 3), (Dark, 3), (Thin, 3), (Separated, 3), (Separated, 4), (Separated, 2)];
 
@@ -449,7 +474,8 @@ internal static partial class CrateRewardReader
 
     // Names that a slightly misread one is corrected to. Any other name is kept as it was read.
     private static readonly string[] KnownCrates = ["Common Crate", "Carbon Crate", "Bait Crate", "Quality Bait Crate",
-        "Tropical Bait Crate", "Festive Bait Crate", "Admin Bait Crate", "Beach Crate", "Bloop Cosmetic Crate"];
+        "Tropical Bait Crate", "Festive Bait Crate", "Admin Bait Crate", "Beach Crate", "Bloop Cosmetic Crate",
+        "Thankful Bait Crate", "Shady Crate"];
 
     private static readonly string[] KnownBaits = new[] { "Ant", "Astrolure", "Aurora Bait", "Bagel", "Beach Ball", "Beached Pearl",
         "Beetle Grub", "Centipede", "Chocolate Fish", "Coal", "Colossal Ink Bait", "Coral", "Crawlurion", "Cricket", "Crystal Bananas",
