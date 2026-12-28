@@ -23,7 +23,8 @@ public enum MinigameTheme
     Noiseform = 14,
     NeverAfter = 15,
     Fabulous = 16,
-    LemonadeSerenade = 17
+    LemonadeSerenade = 17,
+    FallenDivinity = 18
 }
 
 public class Settings
