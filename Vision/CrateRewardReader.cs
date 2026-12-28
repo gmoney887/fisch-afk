@@ -12,7 +12,10 @@ internal static partial class CrateRewardReader
     // Positions are in viewport heights: the prompt is centered, the notification hangs on the right edge
     // and grows upwards, so its newest entry is always the lowest one.
     public static Mat Prompt(Mat frame) => Crop(frame, frame.Width / 2.0 / frame.Height - .25, .42, .50, .05);
-    public static Mat Notification(Mat frame) => Crop(frame, frame.Width / (double)frame.Height - .45, .40, .45, .40);
+    public static Mat Notification(Mat frame) => Crop(frame, frame.Width / (double)frame.Height - .45, .25, .45, .55);
+
+    // Room for the notification of an ordinary stack. The rest above it is for lists of up to 30 items.
+    private const double UsualHeight = .40;
 
     private static Mat Crop(Mat frame, double left, double top, double width, double height)
     {
@@ -48,6 +51,16 @@ internal static partial class CrateRewardReader
     /// </summary>
     public static List<Item>? ReadNewest(Mat region, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read)
     {
+        int usual = Math.Min(region.Height, (int)(UsualHeight * viewportHeight));
+        using var lower = new Mat(region, new Rect(0, region.Height - usual, region.Width, usual));
+        var items = ReadNewest(lower, viewportHeight, read, out bool continues);
+        return items == null && continues && usual < region.Height ? ReadNewest(region, viewportHeight, read, out _) : items;
+    }
+
+    /// <param name="continues">Whether item rows without a heading reach the top of the region.</param>
+    private static List<Item>? ReadNewest(Mat region, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read, out bool continues)
+    {
+        continues = false;
         double unit = viewportHeight / 1369.0;
         var views = new List<List<Row>>();
         var readings = new List<List<Item>>();
@@ -62,6 +75,7 @@ internal static partial class CrateRewardReader
         }
         // Something is behind the text. The heading is the brightest text there, so it can still be found.
         using (var heading = White(region, unit)) views.Add(Rows(read(heading, 2 / unit), region.Width, unit));
+        continues = views.Any(v => v.Count(r => r.Count != null) >= 8 && v.Any(r => r.Count != null && r.Middle < 60 * unit));
         return Combine(region, views, unit, read);
     }
 
