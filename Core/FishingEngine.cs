@@ -2787,7 +2787,10 @@ public class FishingEngine : IDisposable
                     _recorder.StartSession(reelCapture.Width, reelCapture.Height);
                 }
 
-                if (detect.BarFound || detect.HasLiveReel || detect.ControlStunned)
+                // An effect can hide the bar while the reel is plainly still running.
+                // Bounded, so a misread screen cannot hold the macro here.
+                bool reelStillUp = detect.ReelStillUp && !_catchBannerSeen && _lastBarPosSeenTime > 0 && GetElapsedMs(_lastBarPosSeenTime) < 3000;
+                if (detect.BarFound || detect.HasLiveReel || detect.ControlStunned || reelStillUp)
                     _lastBarSeenTime = _clock.Timestamp;
 
                 ConfigureReelDynamics(detect.HasLiveReel ? detect.ResolvedTheme : MinigameTheme.Default, trackW, winW, winH);
@@ -2799,7 +2802,8 @@ public class FishingEngine : IDisposable
                 // reading whose width collapses under the burst is not trusted.
                 if (Config.EnableHazardDodge && _prevFishX > 0 && GetElapsedMs(_lastFishSeenTime) < 1500)
                 {
-                    var glow = StarburstGlowDetector.Find(reelCrop, reelView.X, reelView.Height);
+                    // The Oppressor's red "!" warning has a glow too, but its bar is read through it.
+                    var glow = detect.BarAltered ? null : StarburstGlowDetector.Find(reelCrop, reelView.X, reelView.Height);
                     if (glow is { }) { _lastGlow = glow; _lastGlowMs = observationMs; }
                     if (glow is { } burst && _prevBarCenter > 0 && _prevBarWidth > 0 &&
                         burst.Right > _prevBarCenter - _prevBarWidth && burst.Left < _prevBarCenter + _prevBarWidth)
@@ -2828,7 +2832,7 @@ public class FishingEngine : IDisposable
                 // A missed Oppressor parry really does shrink the bar to 0.85x.
                 // A wrong Noiseform zone shrinks it to 0.72x.
                 double clippedBar = detect.ResolvedTheme switch { MinigameTheme.Oppressor => .8, MinigameTheme.Noiseform => .65, _ => .85 };
-                if (detect.BarFound && _prevBarWidth > 0 && detect.BarWidth < _prevBarWidth * clippedBar)
+                if (detect.BarFound && !detect.BarAltered && _prevBarWidth > 0 && detect.BarWidth < _prevBarWidth * clippedBar)
                 {
                     if (_narrowBarSinceMs <= 0 || Math.Abs(detect.BarWidth - _narrowBarWidth) > _narrowBarWidth * .05)
                     { _narrowBarSinceMs = observationMs; _narrowBarWidth = detect.BarWidth; }
@@ -3194,12 +3198,12 @@ public class FishingEngine : IDisposable
                     }
                 }
                 else if (hasBarTarget || detect.ResolvedTheme == MinigameTheme.Oppressor && !detect.ControlStunned &&
-                    !_catchBannerSeen && _parry.AwaitingReturn(observationMs))
+                    !_catchBannerSeen && (_parry.AwaitingReturn(observationMs) || reelStillUp))
                 {
                     // The hit shakes the reel. Hover so the bar stays about where it
                     // is; letting go drops it to the far left before the ball returns.
                     if (!hasBarTarget) _lastBarSeenTime = _clock.Timestamp;
-                    action = hasBarTarget ? "Searching for Needle..." : "Holding through the parry";
+                    action = hasBarTarget ? "Searching for Needle..." : _parry.AwaitingReturn(observationMs) ? "Holding through the parry" : "Holding while the bar is hidden";
                     if (GetElapsedMs(_lastPulseTime) >= _pulseDuration)
                     {
                         _pulseState = !_pulseState;
