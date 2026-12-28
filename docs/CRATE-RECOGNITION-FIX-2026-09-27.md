@@ -72,3 +72,21 @@ had exactly the same time, and the Windows clock can tick in between (5 of 171 p
   take away the Shift of Shift+End, which made it match the End hotkey.
 - An emergency stop is written to the log.
 - A dialog left open by a stopped run is closed with No when the next run starts.
+
+## Missing text in daylight, 2026-12-27
+
+A run of 305 stacks marked 381 item lines as uncertain. All 81 recorded stacks were compared with their pictures.
+At night every last look was read correctly. In daylight 42 of 113 rows were read for sure, although nothing covered them.
+
+- Scenery is as bright as the lettering by day. A new view measures each letter against its own dark outline and removes
+  scenery showing between letters by its color. It replaces weaker views.
+- Several of one fish ("x2 White Bass") counted as one.
+- A list of 24 rows reached above the area that was read, which lost the whole stack. The area now has room for about 30 rows.
+- The lowest row always has the same height above the bottom and rows have a fixed distance, so the place of the heading
+  tells how many rows there are. Lost rows are now reported as unread, and text between rows is ignored.
+- Rows that the latest look leaves uncertain are completed from the earlier look at the same stack.
+- An amount is only certain when differently prepared views agree on it.
+
+On the same recording 112 of the 113 daylight rows are now read for sure and the other one is right but marked uncertain.
+Rows under the text of the game's event window are not read better than before. Smaller windows were only tested on
+shrunken pictures, which are blurrier than the game's own small text.

@@ -135,27 +135,22 @@ internal static partial class CrateRewardReader
     {
         var headings = views.SelectMany(v => v).Where(r => r.Heading).ToArray();
         if (headings.Length == 0) return null;
-        int heading = headings.Max(r => r.Middle);
-        var lines = new List<List<Row>>();
-        foreach (var row in views.SelectMany(v => v).Where(r => r.Name != null && r.Middle > heading + 14 * unit).OrderBy(r => r.Middle))
-            if (lines.Count > 0 && row.Middle - lines[^1][0].Middle < 10 * unit) lines[^1].Add(row);
-            else lines.Add([row]);
-        lines.RemoveAll(l => l.Count < 2); // Scenery is rarely misread the same way twice.
+        int newest = headings.Max(r => r.Middle);
+        double heading = headings.Where(r => newest - r.Middle < 14 * unit).Average(r => r.Middle);
+        // Rows have a fixed distance, so the place of the heading tells how many there are.
+        // Text from behind lies between them, or is rarely misread the same way twice.
+        double lowest = region.Height - LowestRow * unit, pitch = 20.15 * unit;
+        int count = Math.Max(0, (int)Math.Round((lowest - heading - 4 * unit) / pitch));
+        var lines = views.SelectMany(v => v).Where(r => r.Name != null && r.Middle > heading + 14 * unit)
+            .Where(r => Math.Abs((lowest - r.Middle) / pitch - Math.Round((lowest - r.Middle) / pitch)) < .35)
+            .ToLookup(r => (int)Math.Round((lowest - r.Middle) / pitch));
         var items = new List<Item>();
-        double above = heading + 5 * unit, pitch = 19.6 * unit; // The heading is a little taller than an item.
-        double lowest = region.Height - LowestRow * unit;
-        foreach (var line in lines)
+        for (int above = count - 1; above >= 0; above--)
         {
-            double middle = line.Average(r => r.Middle);
-            if (middle > lowest + pitch / 2) break;
-            int steps = Math.Max(1, (int)Math.Round((middle - above) / pitch));
-            for (int step = 1; step < steps; step++) items.Add(Settle([], above + (middle - above) * step / steps));
-            items.Add(Settle(line, middle));
-            above = middle;
+            var line = lines[above].ToList();
+            if (line.Count < 2) items.Add(Settle([], lowest - above * pitch));
+            else items.Add(Settle(line, line.Average(r => r.Middle)));
         }
-        // Rows that no view shows below the last one that was seen.
-        int lost = (int)Math.Round((lowest - above) / pitch);
-        for (int step = 1; step <= lost; step++) items.Add(Settle([], above + (lowest - above) * step / lost));
         return items;
 
         Item Settle(List<Row> seen, double middle)
@@ -213,8 +208,12 @@ internal static partial class CrateRewardReader
 
     // Text from behind easily turns into one more digit, so one reading is not enough here,
     // and neither are several readings of images that were prepared in the same way.
-    private static int? Agreed(IReadOnlyCollection<(int Count, string View)> counts) =>
-        counts.GroupBy(c => c.Count).Where(g => g.DistinctBy(c => c.View).Count() > 1 && g.Count() * 2 > counts.Count).Select(g => (int?)g.Key).FirstOrDefault();
+    private static int? Agreed(IReadOnlyCollection<(int Count, string View)> counts)
+    {
+        var agreed = counts.GroupBy(c => c.Count).FirstOrDefault(g => g.DistinctBy(c => c.View).Count() > 1 && g.Count() * 2 > counts.Count);
+        // A digit can be lost as well: 5 and 5 do not settle an amount that was also read as 15.
+        return agreed == null || counts.Any(c => c.Count > agreed.Key && $"{c.Count}".EndsWith($"{agreed.Key}", StringComparison.Ordinal)) ? null : agreed.Key;
+    }
 
     // Whether something is written in front of a name that was read without an amount.
     private static bool MissesAmount(Mat region, Row row, double unit)

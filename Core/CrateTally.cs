@@ -89,7 +89,8 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
 
     // An early look can still show the reward of the stack before.
     private static bool Shows(List<CrateRewardReader.Item> look, List<CrateRewardReader.Item>? reward) =>
-        reward?.Count == look.Count && look.Zip(reward).All(p => p.First == p.Second || !(p.First.Certain && p.Second.Certain));
+        reward?.Count == look.Count && look.Zip(reward).All(p => p.First == p.Second
+            || !(p.First.Certain && p.Second.Certain) && (p.First.Name == p.Second.Name || p.First.Name.StartsWith("Unread", StringComparison.Ordinal) || p.Second.Name.StartsWith("Unread", StringComparison.Ordinal)));
 
     public void NotOpened()
     {
