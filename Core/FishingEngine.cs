@@ -135,6 +135,10 @@ public class FishingEngine : IDisposable
     private readonly FreshFailureEvidence _failureEvidence;
     private long _lastFailureCheckTicks;
     private bool _catchFailureSeen;
+    // A fish that got away, until its name can be read from the chat.
+    private (DateTime Time, bool Confirmed)? _missedFish;
+    private Mat? _missedFishBanner;
+    internal MissedFishLog MissedFish { get; } = new();
     private ReelHoldRecovery? _holdRecovery;
     private readonly MissingNeedleRecovery _missingNeedleRecovery = new();
     private readonly ReelProgressWatch _reelProgressWatch;
@@ -1098,6 +1102,7 @@ public class FishingEngine : IDisposable
             finally
             {
                 _input.ReleaseAll(); _isMouseDown = false;
+                RecordMissedFish(readChat: false);
                 if (PauseReason != null) CaptureDiagnosticTail();
                 double duration = Math.Max(0, _clock.ElapsedMilliseconds(_recordingStarted) / 1000);
                 _recorder.StopSession(PauseReason ?? "Stopped", new { TotalCatches = _lifetimeCatches - _recordingStartCatches,
@@ -1116,6 +1121,19 @@ public class FishingEngine : IDisposable
             return true;
         });
         }
+    }
+
+    private void RecordMissedFish(bool readChat)
+    {
+        if (_missedFish is not { } missed) return;
+        double displayScale = Math.Max(1, _activeDpi / 96.0);
+        var region = Vision.MissedFishReader.Region(_activeGeometry.Width, _activeGeometry.Height, displayScale);
+        Mat? chat = readChat ? _capture.CaptureClientRegion(_activeWindow, region.X, region.Y, region.Width, region.Height) : null;
+        // The banner belongs to a confirmed loss only; an older one would name another fish.
+        if (!missed.Confirmed) { _missedFishBanner?.Dispose(); _missedFishBanner = null; }
+        _ = MissedFish.Add(missed.Time, missed.Confirmed, _missedFishBanner, _activeGeometry.Height, chat, displayScale);
+        _missedFish = null;
+        _missedFishBanner = null;
     }
 
     public void Stop(string source = "Requested")
@@ -2436,6 +2454,7 @@ public class FishingEngine : IDisposable
                 // AFK mode watches for shake/reel immediately after release.
                 if (!Config.AfkPerformanceMode) Delay(GetJitteredMs(Config.PostCastDelayMs, 40));
                 Transition(MacroState.Luring, "Cast dispatched");
+                RecordMissedFish(readChat: true);
                 continue;
             }
 
@@ -2700,6 +2719,8 @@ public class FishingEngine : IDisposable
                 if (!_catchFailureSeen && newFailure)
                 {
                     _catchFailureSeen = true;
+                    _missedFishBanner?.Dispose();
+                    _missedFishBanner = crop!.RowRange(0, Math.Min(crop.Height, Math.Max(1, (int)(winH * .11)))).Clone();
                     _recorder.RecordEvent("catch-failure-evidence", new { Evidence = "Catch streak ended banner confirmed on two frames" });
                 }
                 if (CurrentState == MacroState.Reeling && _catchFailureSeen)
@@ -2723,6 +2744,7 @@ public class FishingEngine : IDisposable
                     _recorder.RecordEvent("missing-needle-recovery", new { Reason = "Bar visible without a fish needle for 3 seconds", detect.BarLeft, detect.BarRight, detect.ReelProgressFound });
                     lock (_statistics) { UnknownCatches++; CurrentStreak = 0; }
                     _lifetimeUnknown++;
+                    _missedFish = (DateTime.Now, false);
                     _recorder.RecordEvent("outcome", new { Outcome = "Unknown", Reason = "Fish needle missing during reel; retrying" });
                     RecoverAndRestart("Fish needle missing for 3 seconds; resetting rod and recasting");
                     continue;
@@ -2746,6 +2768,7 @@ public class FishingEngine : IDisposable
                 {
                     lock (_statistics) { UnknownCatches++; CurrentStreak = 0; }
                     _lifetimeUnknown++;
+                    _missedFish = (DateTime.Now, false);
                     _recorder.RecordEvent("outcome", new { Outcome = "Unknown", Reason = "Stall Timeout" });
                     RecoverAndRestart($"Reel progress stalled ({Config.ReelTimeoutMs / 1000}s without verified advance)");
                     continue;
@@ -3407,6 +3430,7 @@ public class FishingEngine : IDisposable
                     {
                         lock (_statistics) { TotalCatches++; CurrentStreak++; }
                         _lifetimeCatches++; _catchesSinceLastCrateOpen++;
+                        _missedFish = null; // One long fight can look like several reels before the catch.
                         _lastProgressTicks = _clock.Timestamp;
                         _recoveryBudget.ConfirmProgress();
                         long nextCycleBudgetMs = Math.Max(120000,
@@ -3443,13 +3467,14 @@ public class FishingEngine : IDisposable
                         }
                     }
                     else if (outcome == ActionOutcome.ConfirmedFailure)
-                    { lock (_statistics) { TotalFails++; CurrentStreak = 0; } _lifetimeFails++; }
-                    else { lock (_statistics) { UnknownCatches++; CurrentStreak = 0; } _lifetimeUnknown++; }
+                    { lock (_statistics) { TotalFails++; CurrentStreak = 0; } _lifetimeFails++; _missedFish = (DateTime.Now, true); }
+                    else { lock (_statistics) { UnknownCatches++; CurrentStreak = 0; } _lifetimeUnknown++; _missedFish = (DateTime.Now, false); }
                     _recorder.RecordEvent("outcome", new { Outcome = outcome.Value.ToString(), TotalCatches, TotalFails, UnknownCatches, SessionUptimeSeconds });
                 }
 
                 if (IsStopQueued)
                 {
+                    RecordMissedFish(readChat: true);
                     Stop("Queued stop after catch");
                     continue;
                 }
@@ -3461,6 +3486,9 @@ public class FishingEngine : IDisposable
                     Delay(20);
                     continue;
                 }
+
+                // Without a loss message the same fish can still be on the line, so that waits for the next cast.
+                if (_missedFish is { Confirmed: true }) RecordMissedFish(readChat: true);
 
                 CheckAntiAfkHeartbeat();
                 CheckAquariumClaimHeartbeat();

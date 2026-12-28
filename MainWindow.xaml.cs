@@ -941,6 +941,12 @@ public partial class MainWindow : Window
         _engine.Config.SelectedTheme = _settings.SelectedTheme;
     }
 
+    private void BtnMissedFish_Click(object sender, RoutedEventArgs e)
+    {
+        try { new MissedFishDialog(_engine.MissedFish) { Owner = this }.ShowDialog(); }
+        catch (Exception ex) { MessageBox.Show("Unable to open the missed fish log: " + ex.Message); }
+    }
+
     private void BtnResetStats_Click(object sender, RoutedEventArgs e)
     {
         _engine.ResetStats();

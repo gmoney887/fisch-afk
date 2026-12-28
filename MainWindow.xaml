@@ -477,6 +477,7 @@
 
                         <!-- Header with Reset Button -->
                         <DockPanel Grid.Row="0" Margin="0,0,0,8" LastChildFill="True">
+                            <Button x:Name="BtnMissedFish" Click="BtnMissedFish_Click" Content="Missed fish" DockPanel.Dock="Right" MinHeight="26" Padding="8,3" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="List the fish that got away, by name"/>
                             <Button x:Name="BtnResetStats" Click="BtnResetStats_Click" Content="↺ Reset" DockPanel.Dock="Right" MinHeight="26" Padding="8,3" Margin="10,0,0,0" VerticalAlignment="Center" ToolTip="Reset session counters without stopping fishing"/>
                             <WrapPanel VerticalAlignment="Center">
                                 <TextBlock Text="THIS SESSION" FontSize="9" FontWeight="Black" Foreground="#64748B"/>
