@@ -88,10 +88,74 @@ public class OppressorChainTests
         using var caught = Read(vision, "frame_00000350", 1);
         Assert.False(caught.HasLiveReel || caught.ReelStillUp);
     }
+
+    // Snow blends into the blade's colour range. The fish then went unread for about a
+    // second as the landing spot appeared, and such a reel could not be taken over.
+    [Theory]
+    [InlineData(1369)] [InlineData(1080)] [InlineData(720)]
+    public void FindsTheFishOverSnowFromAColdStart(int height)
+    {
+        double scale = height / 1369.0;
+        foreach (var (name, fish) in new[] { ("snow2_00000035", 1719), ("snow2_00000040", 1595), ("snow2_00000042", 1550), ("snow1_00000045", 1720) })
+        {
+            using var source = Load(name); using var crop = new Mat();
+            Cv2.Resize(source, crop, new Size(), scale, scale, InterpolationFlags.Area);
+            using var result = new VisionProcessor().ProcessTrack(crop, (int)Math.Round(968 * scale), (int)Math.Round(1013 * scale), 1369 * scale / 1080, MinigameTheme.AutoCalibrate, false);
+            Assert.True(result.ResolvedTheme == MinigameTheme.Oppressor && result.HasLiveReel && Math.Abs(result.FishX / scale - fish) <= 5,
+                $"{name} at {height}: {result.DetectorPath}, fish {result.FishX / scale:0}");
+        }
+    }
+
+    [Fact]
+    public void OnlyTheOppressorsNeckCanStandInForAnUnreadFish()
+    {
+        using var other = new DetectionResult { BarFound = true };
+        using var neck = new DetectionResult { BarFound = true, ReelStillUp = true };
+        using var noBar = new DetectionResult { ReelStillUp = true };
+        Assert.False(other.CanResumeReel || noBar.CanResumeReel);
+        Assert.True(neck.CanResumeReel && !neck.HasLiveReel);
+    }
 }
 
 public partial class FishingEngineReplayTests
 {
+    // session_20261228_051203_270: the next fish hooked itself a second after a catch.
+    // Its reel hid the hotbar, the app waited for the hotbar, and the parry was lost.
+    [Fact]
+    public async Task OppressorTakesOverTheNextReelWhileItHidesTheHotbar()
+    {
+        var clock = new Clock { CaptureMs = 35 }; var input = new Input(clock);
+        var desktop = new Desktop { ClientWidth = 3440, ClientHeight = 1369 };
+        using var first = OppressorChainTests.Load("snow2_00000035"); using var caught = OppressorChainTests.Load("snow1_00000065");
+        using var second = OppressorChainTests.Load("snow2_00000042");
+        long? started = null, resumed = null; int catchesAtResume = -1; const int Reel = 1200, Gap = 1000;
+        double Elapsed() => clock.Timestamp - (started ?? clock.Timestamp);
+        using var frames = new Frames(() =>
+        {
+            var image = Elapsed() < Reel ? first : Elapsed() < Reel + Gap ? caught : second;
+            var full = new Mat(1369, 3440, MatType.CV_8UC3, Scalar.All(120));
+            using var roi = new Mat(full, new Rect(968, 1013, 1504, 273)); image.CopyTo(roi); return full;
+        }, clock);
+        using var engine = new FishingEngine(new Settings { EnableRecording = false, EnableAutoClaimAquarium = false,
+            EnableAntiAfk = false, EnableWatchdogRecovery = false }, frames, frames, clock: clock, desktop: desktop, hardware: input);
+        engine.OnTelemetry += t =>
+        {
+            if (t.State == MacroState.Reeling)
+            {
+                started ??= clock.Timestamp;
+                if (Elapsed() >= Reel + Gap && resumed is null) { resumed = clock.Timestamp; catchesAtResume = engine.TotalCatches; }
+            }
+            t.Dispose();
+        };
+        clock.Tick = () => { if (resumed is not null || clock.Timestamp > 20000) engine.Stop(); };
+        engine.Start();
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(30)); }
+        finally { engine.Stop(); }
+        Assert.True(resumed is not null, engine.PauseReason);
+        Assert.Equal(1, catchesAtResume);
+        // The landing spot closes about two seconds after it appears.
+        Assert.InRange(resumed!.Value - started!.Value - Reel - Gap, 0, 450);
+    }
     // The recorded frames of the lost reel, held for about as long as they lasted.
     // The app used to give up 0.4 s into the warning with the reel four fifths done.
     [Theory]

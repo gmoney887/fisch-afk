@@ -284,7 +284,15 @@ internal static class OppressorReelDetector
         Cv2.InRange(hsv, new Scalar(102, 120, 90), new Scalar(104, 165, 255), slash);
         Cv2.BitwiseOr(steel, slash, steel);
         Rect? blade = FindBlade(steel, body, height, out bool seen);
-        if (seen) return blade;
+        if (seen)
+        {
+            if (blade is not null) return blade;
+            // Snow and pale water blend into the wider range. The blade itself keeps
+            // almost one exact colour, so look once more for only that.
+            using var exact = new Mat();
+            Cv2.InRange(hsv, new Scalar(102, 45, 60), new Scalar(104, 52, 235), exact);
+            return FindBlade(exact, body, height, out _);
+        }
         using var red = new Mat();
         Cv2.InRange(hsv, new Scalar(0, 135, 60), new Scalar(5, 180, 235), red);
         return FindBlade(red, body, height, out _);

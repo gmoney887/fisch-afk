@@ -11,7 +11,7 @@ public static class ReelEntryGuard
         {
             cancellation.ThrowIfCancellationRequested();
             using var detection = observe();
-            if (!detection.HasLiveReel) return false;
+            if (!detection.CanResumeReel) return false;
             if (sample == 0) delay(30);
         }
         cancellation.ThrowIfCancellationRequested();
