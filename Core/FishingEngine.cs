@@ -2787,7 +2787,10 @@ public class FishingEngine : IDisposable
                     _recorder.StartSession(reelCapture.Width, reelCapture.Height);
                 }
 
-                if (detect.BarFound || detect.HasLiveReel || detect.ControlStunned)
+                // An effect can hide the bar while the reel is plainly still running.
+                // Bounded, so a misread screen cannot hold the macro here.
+                bool reelStillUp = detect.ReelStillUp && !_catchBannerSeen && _lastBarPosSeenTime > 0 && GetElapsedMs(_lastBarPosSeenTime) < 3000;
+                if (detect.BarFound || detect.HasLiveReel || detect.ControlStunned || reelStillUp)
                     _lastBarSeenTime = _clock.Timestamp;
 
                 ConfigureReelDynamics(detect.HasLiveReel ? detect.ResolvedTheme : MinigameTheme.Default, trackW, winW, winH);
@@ -2799,7 +2802,8 @@ public class FishingEngine : IDisposable
                 // reading whose width collapses under the burst is not trusted.
                 if (Config.EnableHazardDodge && _prevFishX > 0 && GetElapsedMs(_lastFishSeenTime) < 1500)
                 {
-                    var glow = StarburstGlowDetector.Find(reelCrop, reelView.X, reelView.Height);
+                    // The Oppressor's red "!" warning has a glow too, but its bar is read through it.
+                    var glow = detect.BarAltered ? null : StarburstGlowDetector.Find(reelCrop, reelView.X, reelView.Height);
                     if (glow is { }) { _lastGlow = glow; _lastGlowMs = observationMs; }
                     if (glow is { } burst && _prevBarCenter > 0 && _prevBarWidth > 0 &&
                         burst.Right > _prevBarCenter - _prevBarWidth && burst.Left < _prevBarCenter + _prevBarWidth)
@@ -2828,7 +2832,7 @@ public class FishingEngine : IDisposable
                 // A missed Oppressor parry really does shrink the bar to 0.85x.
                 // A wrong Noiseform zone shrinks it to 0.72x.
                 double clippedBar = detect.ResolvedTheme switch { MinigameTheme.Oppressor => .8, MinigameTheme.Noiseform => .65, _ => .85 };
-                if (detect.BarFound && _prevBarWidth > 0 && detect.BarWidth < _prevBarWidth * clippedBar)
+                if (detect.BarFound && !detect.BarAltered && _prevBarWidth > 0 && detect.BarWidth < _prevBarWidth * clippedBar)
                 {
                     if (_narrowBarSinceMs <= 0 || Math.Abs(detect.BarWidth - _narrowBarWidth) > _narrowBarWidth * .05)
                     { _narrowBarSinceMs = observationMs; _narrowBarWidth = detect.BarWidth; }
@@ -2950,7 +2954,9 @@ public class FishingEngine : IDisposable
                     }
                 }
                 else if (_prevFishX > 0 && (GetElapsedMs(_lastFishSeenTime) < 400 ||
-                    (underStarburst && GetElapsedMs(_lastFishSeenTime) < StarburstMaxBlindMs)))
+                    (underStarburst && GetElapsedMs(_lastFishSeenTime) < StarburstMaxBlindMs) ||
+                    // Slashes hide the harpoon for about half a second at a time while its bar stays in view.
+                    (detect.BarFound && detect.ResolvedTheme == MinigameTheme.HalibutHarpoon && GetElapsedMs(_lastFishSeenTime) < 1000)))
                 {
                     // Extrapolate needle position during momentary occlusion (water splash, particles)
                     double timeSinceSeenSec = GetElapsedMs(_lastFishSeenTime) / 1000.0;
@@ -3076,7 +3082,8 @@ public class FishingEngine : IDisposable
                     {
                         hazards = OlympianHazardDetector.Find(reelCrop, reelView.X, reelView.OffsetY, reelView.Height);
                         // The Northstar burst halo has the sun block's warm colour.
-                        if (underStarburst && hazards.Count > 0)
+                        // So do flames over the Halibut Harpoon's gold frame.
+                        if ((underStarburst || detect.ResolvedTheme == MinigameTheme.HalibutHarpoon) && hazards.Count > 0)
                             hazards = hazards.Where(h => h.Kind != ReelHazardKind.SunBlock).ToList();
                         _nextHazardScanMs = decisionMs + 40;
                     }
@@ -3194,12 +3201,12 @@ public class FishingEngine : IDisposable
                     }
                 }
                 else if (hasBarTarget || detect.ResolvedTheme == MinigameTheme.Oppressor && !detect.ControlStunned &&
-                    !_catchBannerSeen && _parry.AwaitingReturn(observationMs))
+                    !_catchBannerSeen && (_parry.AwaitingReturn(observationMs) || reelStillUp))
                 {
                     // The hit shakes the reel. Hover so the bar stays about where it
                     // is; letting go drops it to the far left before the ball returns.
                     if (!hasBarTarget) _lastBarSeenTime = _clock.Timestamp;
-                    action = hasBarTarget ? "Searching for Needle..." : "Holding through the parry";
+                    action = hasBarTarget ? "Searching for Needle..." : _parry.AwaitingReturn(observationMs) ? "Holding through the parry" : "Holding while the bar is hidden";
                     if (GetElapsedMs(_lastPulseTime) >= _pulseDuration)
                     {
                         _pulseState = !_pulseState;
@@ -3373,7 +3380,7 @@ public class FishingEngine : IDisposable
             {
                 // Guard against phantom reel bounce: while verifying catch outcome or during the initial
                 // reel UI fade-out window (< 600ms), do not re-enter reeling on residual fading UI elements.
-                if (!_catchFailureSeen && _catchOutcome.IsFinalized && GetElapsedMs(_stateStartTime) >= 600 && detect.HasLiveReel && TryResumeVisibleReel())
+                if (!_catchFailureSeen && _catchOutcome.IsFinalized && GetElapsedMs(_stateStartTime) >= 600 && detect.CanResumeReel && TryResumeVisibleReel())
                 {
                     detect.AnnotatedFrame?.Dispose();
                     continue;
@@ -3385,7 +3392,12 @@ public class FishingEngine : IDisposable
                     _catchOutcome.Observe(_catchBannerSeen, _catchFailureSeen);
                     _readyHotbarFrames = IsRodEquipped(robloxHwnd, winW, winH) && _lastHotbarGeometryConfirmed
                         ? _readyHotbarFrames + 1 : 0;
-                    var outcome = _catchOutcome.FinalizeOnce(
+                    // The Oppressor can hook the next fish by itself about a second after a
+                    // catch. That reel hides the hotbar, so waiting for the hotbar would
+                    // leave it alone until its first parry is lost.
+                    bool nextReelUp = _catchBannerSeen && detect.ResolvedTheme == MinigameTheme.Oppressor &&
+                        detect.CanResumeReel && GetElapsedMs(_stateStartTime) >= 600;
+                    var outcome = _catchOutcome.FinalizeOnce(nextReelUp ||
                         FishingCyclePolicy.CanFinalize(_catchBannerSeen || _catchFailureSeen, _readyHotbarFrames, GetElapsedMs(_stateStartTime)));
                     if (outcome == null) { Delay(20); continue; }
                     _cycleStarted = false;

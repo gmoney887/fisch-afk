@@ -19,10 +19,16 @@ public class DetectionResult : IDisposable
     public bool ReelProgressFound { get; set; }
     /// <summary>The reel is running, but the game has taken control of the bar away.</summary>
     public bool ControlStunned { get; set; }
+    /// <summary>The reel is on screen even though its bar or fish cannot be read.</summary>
+    public bool ReelStillUp { get; set; }
+    /// <summary>The bar was read through an effect lying over it, so its new width is real.</summary>
+    public bool BarAltered { get; set; }
     /// <summary>The Oppressor's landing spot in this frame, in client pixels.</summary>
     public ParryMark? Parry { get; set; }
     public bool? CatchNotificationFound { get; set; }
     public bool HasLiveReel => FishFound && (BarFound || ReelProgressFound);
+    /// <summary>A reel worth taking over. Only the Oppressor's neck can stand in for an unread fish.</summary>
+    public bool CanResumeReel => HasLiveReel || BarFound && ReelStillUp;
     public MinigameTheme ResolvedTheme { get; set; } = MinigameTheme.Default;
     public int FishX { get; set; }
     /// <summary>Left and right of the Halibut Harpoon's "!", which belongs inside the control bar.</summary>
@@ -86,8 +92,14 @@ public class VisionProcessor
     private bool _ordinaryLayoutHint;
     private bool _duskwireHint;
     private bool _randomRodHint;
-    private bool _oppressorHint, _neverAfterHint;
+    private bool _oppressorHint, _neverAfterHint, _fallenDivinityHint, _halibutHint;
+    private int _fallenDivinityMissed, _halibutMissed;
+    private double _fallenDivinityHeight;
+    // Its white rail resembles the ordinary control bar, so a hidden sword must
+    // not hand the reel to the other readers at once.
+    private const int FallenDivinityMissesAllowed = 30, HalibutMissesAllowed = 30;
     private int _oppressorWidth, _oppressorMissed;
+    private bool _oppressorSeen;
     // While the ball hits, the reel can be unreadable for a moment. Its frets
     // look like fish and bars to the other readers, so keep them off it.
     private const int OppressorMissesAllowed = 45;
@@ -100,8 +112,9 @@ public class VisionProcessor
     private Size _pointedViewport;
     public Rect GetReelCaptureRegion(Rect ordinary,Size viewport)
     {
-        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=false;_pointedViewport=viewport;}
+        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=false;_pointedViewport=viewport;}
         var region=_pointedCaptureHint is Rect hint?(ordinary|hint)&new Rect(0,0,viewport.Width,viewport.Height):ordinary;
+        if(_fallenDivinityHint)region.Height=Math.Max(region.Height,Math.Min(viewport.Height,(int)(_fallenDivinityHeight*FallenDivinityReelDetector.Bottom))-region.Y);
         return _duskwireHint ? new Rect(region.X,region.Y,region.Width,viewport.Height-region.Y) : region;
     }
 
@@ -277,7 +290,7 @@ public class VisionProcessor
     private MinigameTheme? _lockedTheme;
     private MinigameTheme? _candidateTheme;
     private int _themeMatches;
-    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
+    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=false; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
     private static void MaskBar(Mat hsv, Mat output, MinigameTheme theme)
     {
         switch (theme)
@@ -427,38 +440,21 @@ public class VisionProcessor
                 probedPointed = false;
             }
         }
-        if (automaticFamily || theme == MinigameTheme.HalibutHarpoon)
+        if ((automaticFamily || theme == MinigameTheme.HalibutHarpoon)
+            && ReadHalibut(crop, absOffsetX, absOffsetY, scaleFactor * 1080, theme, generateDebug) is { } halibut)
         {
-            double height = scaleFactor * 1080;
-            var observed = HalibutReelDetector.Find(crop, absOffsetY, height);
-            if (observed.HasValue || theme == MinigameTheme.HalibutHarpoon)
-            {
-                result?.Dispose();
-                var reading = new DetectionResult { DetectorPath = "HalibutHarpoon", ResolvedTheme = MinigameTheme.HalibutHarpoon };
-                if (observed is { } reel)
-                {
-                    _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
-                    _pointedCaptureHint = _pointedMeterHint = null;
-                    reading.BarFound = reading.FishFound = true;
-                    reading.BarLeft = absOffsetX + reel.Body.Left;
-                    reading.BarRight = absOffsetX + reel.Body.Right;
-                    reading.BarWidth = reel.Body.Width;
-                    reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
-                    reading.FishX = absOffsetX + reel.Marker.X + reel.Marker.Width / 2;
-                    if (reel.Mark is Rect mark) reading.RailMark = (absOffsetX + mark.Left, absOffsetX + mark.Right);
-                    reading.ReelProgressFound = HalibutReelDetector.MeasureFill(crop, absOffsetY, height).HasValue;
-                    if (generateDebug)
-                    {
-                        reading.AnnotatedFrame = crop.Clone();
-                        Cv2.Rectangle(reading.AnnotatedFrame, reel.Body, Scalar.LimeGreen, 2);
-                        Cv2.Rectangle(reading.AnnotatedFrame, reel.Marker, Scalar.Yellow, 2);
-                        if (reel.Mark is Rect shown) Cv2.Rectangle(reading.AnnotatedFrame, shown, Scalar.Yellow, 2);
-                    }
-                }
-                reading.FamilyProbeLatencyMs = familyMs;
-                reading.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                return reading;
-            }
+            result?.Dispose();
+            halibut.FamilyProbeLatencyMs = familyMs;
+            halibut.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            return halibut;
+        }
+        if ((automaticFamily || theme == MinigameTheme.FallenDivinity)
+            && ReadFallenDivinity(crop, absOffsetX, absOffsetY, scaleFactor * 1080, theme, generateDebug) is { } divinity)
+        {
+            result?.Dispose();
+            divinity.FamilyProbeLatencyMs = familyMs;
+            divinity.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            return divinity;
         }
         if (automaticFamily || theme is MinigameTheme.Fabulous or MinigameTheme.LemonadeSerenade)
         {
@@ -645,11 +641,94 @@ public class VisionProcessor
         return reading;
     }
 
+    private DetectionResult? ReadHalibut(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
+    {
+        bool selected = theme == MinigameTheme.HalibutHarpoon;
+        var observed = HalibutReelDetector.Find(crop, y, height);
+        // Bar and harpoon together identify the rod. After that the bar alone
+        // shows that the reel goes on while an effect hides the harpoon.
+        if (observed is not { } reel || reel.Marker is null && !_halibutHint && !selected)
+        {
+            if (_halibutHint && ++_halibutMissed > HalibutMissesAllowed) _halibutHint = false;
+            if (!_halibutHint && !selected) return null;
+            return new DetectionResult { DetectorPath = "HalibutHarpoon", ResolvedTheme = MinigameTheme.HalibutHarpoon,
+                ReelProgressFound = HalibutReelDetector.MeasureFill(crop, y, height).HasValue };
+        }
+        _halibutHint = true;
+        _halibutMissed = 0;
+        _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+        _pointedCaptureHint = _pointedMeterHint = null;
+        var reading = new DetectionResult { DetectorPath = "HalibutHarpoon", ResolvedTheme = MinigameTheme.HalibutHarpoon,
+            BarFound = true, BarLeft = x + reel.Body.Left, BarRight = x + reel.Body.Right, BarWidth = reel.Body.Width,
+            BarCenter = x + reel.Body.Left + reel.Body.Width / 2.0,
+            ReelProgressFound = HalibutReelDetector.MeasureFill(crop, y, height).HasValue,
+            // The reel is still up, so there is no catch to look for yet. That search is slow.
+            CatchNotificationFound = false };
+        if (reel.Marker is Rect harpoon)
+        {
+            reading.FishFound = true;
+            reading.FishX = x + harpoon.X + harpoon.Width / 2;
+        }
+        if (reel.Mark is Rect mark) reading.RailMark = (x + mark.Left, x + mark.Right);
+        if (debug)
+        {
+            reading.AnnotatedFrame = crop.Clone();
+            Cv2.Rectangle(reading.AnnotatedFrame, reel.Body, Scalar.LimeGreen, 2);
+            if (reel.Marker is Rect seen) Cv2.Rectangle(reading.AnnotatedFrame, seen, Scalar.Yellow, 2);
+            if (reel.Mark is Rect shown) Cv2.Rectangle(reading.AnnotatedFrame, shown, Scalar.Yellow, 2);
+        }
+        return reading;
+    }
+
+    private DetectionResult? ReadFallenDivinity(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
+    {
+        bool selected = theme == MinigameTheme.FallenDivinity;
+        var reading = new DetectionResult { DetectorPath = "FallenDivinity", ResolvedTheme = MinigameTheme.FallenDivinity };
+        // Bar and sword together identify the rod. After that the bar alone
+        // shows that the reel goes on while an effect hides the sword.
+        if (FallenDivinityReelDetector.Find(crop, y, height) is not { } reel || reel.Marker is null && !_fallenDivinityHint && !selected)
+        {
+            if (_fallenDivinityHint && ++_fallenDivinityMissed > FallenDivinityMissesAllowed) _fallenDivinityHint = false;
+            if (_fallenDivinityHint || selected) return reading;
+            reading.Dispose();
+            return null;
+        }
+        _fallenDivinityHint = true;
+        _fallenDivinityMissed = 0;
+        _fallenDivinityHeight = height;
+        _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+        _pointedCaptureHint = _pointedMeterHint = null;
+        reading.BarFound = true;
+        reading.BarLeft = x + reel.Body.Left;
+        reading.BarRight = x + reel.Body.Right;
+        reading.BarWidth = reel.Body.Width;
+        reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
+        if (reel.Marker is Rect sword)
+        {
+            reading.FishFound = true;
+            reading.FishX = x + sword.X + sword.Width / 2;
+        }
+        reading.ReelProgressFound = FallenDivinityReelDetector.MeasureFill(crop, y, height).HasValue;
+        if (debug)
+        {
+            reading.AnnotatedFrame = crop.Clone();
+            Cv2.Rectangle(reading.AnnotatedFrame, reel.Body, Scalar.LimeGreen, 2);
+            if (reel.Marker is Rect seen) Cv2.Rectangle(reading.AnnotatedFrame, seen, Scalar.Yellow, 2);
+        }
+        return reading;
+    }
+
     private DetectionResult? ReadOppressor(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
     {
         bool selected = theme == MinigameTheme.Oppressor;
         if (!_oppressorHint) _oppressorWidth = _oppressorMissed = 0;
-        var observed = OppressorReelDetector.Find(crop, y, height, _oppressorHint || selected, _oppressorWidth, out bool wholeBar, out bool shaken);
+        var spot = OppressorParryDetector.Find(crop, x, y, height);
+        // A new reel can start with the bar already off the fish and drawn dark. That
+        // is enough for a rod this session has already identified.
+        bool known = _oppressorHint || selected || _oppressorSeen &&
+            OppressorReelDetector.ShowsNeck(crop, y, height) && OppressorReelDetector.ShowsFrame(crop, y, height);
+        var observed = OppressorReelDetector.Find(crop, y, height, known, _oppressorWidth,
+            spot is { } at ? (at.Left - x, at.Right - x) : null, out bool wholeBar, out bool shaken);
         double? fill = OppressorReelDetector.MeasureFill(crop, y, height);
         // Bar and blade together identify the rod. After that, the bar, the
         // fretboard or the stun keeps the frets away from the other readers.
@@ -661,23 +740,24 @@ public class VisionProcessor
         {
             if (_oppressorHint && ++_oppressorMissed <= OppressorMissesAllowed)
                 return new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor,
-                    Parry = OppressorParryDetector.Find(crop, x, y, height) };
+                    Parry = spot };
             _oppressorHint = false;
             return selected ? new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor } : null;
         }
-        _oppressorHint = true;
+        _oppressorHint = _oppressorSeen = true;
         _oppressorMissed = 0;
         if (wholeBar && observed is { } full) _oppressorWidth = full.Body.Width;
         _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
         _pointedCaptureHint = _pointedMeterHint = null;
         var reading = new DetectionResult { DetectorPath = "Oppressor", ResolvedTheme = MinigameTheme.Oppressor,
             ReelProgressFound = fill.HasValue && neck, ControlStunned = stunned,
-            Parry = stunned ? null : OppressorParryDetector.Find(crop, x, y, height), AnnotatedFrame = debug ? crop.Clone() : null };
+            Parry = stunned ? null : spot, ReelStillUp = shaken || neck && OppressorReelDetector.ShowsFrame(crop, y, height), AnnotatedFrame = debug ? crop.Clone() : null };
         // The reel is still up, so there is no catch to look for yet. That search
         // takes about ten times longer than a frame and outlasts the parry window.
         if (observed.HasValue || stunned) reading.CatchNotificationFound = false;
         if (observed is not { } reel) return reading;
         reading.BarFound = true;
+        reading.BarAltered = reel.Altered;
         reading.BarLeft = x + reel.Body.Left;
         reading.BarRight = x + reel.Body.Right;
         reading.BarWidth = reel.Body.Width;
@@ -1703,6 +1783,7 @@ public class VisionProcessor
         if(theme==MinigameTheme.Oppressor) return OppressorReelDetector.MeasureFill(crop, offsetY, viewportHeight);
         if(theme==MinigameTheme.Noiseform) return NoiseformReelDetector.MeasureFill(crop, offsetY, viewportHeight);
         if(theme==MinigameTheme.NeverAfter) return NeverAfterReelDetector.MeasureFill(crop, offsetY, viewportHeight);
+        if(theme==MinigameTheme.FallenDivinity)return FallenDivinityReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.Fabulous)return FabulousReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.LemonadeSerenade)return LemonadeSerenadeReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.HalibutHarpoon)return HalibutReelDetector.MeasureFill(crop,offsetY,viewportHeight);
