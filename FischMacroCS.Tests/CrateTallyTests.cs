@@ -88,6 +88,62 @@ public class CrateTallyTests
             Newest(region, region, region, region, region, region, region, region, []));
     }
 
+    [Fact]
+    public void SeveralOfOneFishAreAllCounted()
+    {
+        AppraisalTextReader.Word[][] View(string text) => [Line("Opened Common Crate", 448), Line(text, 474)];
+        Assert.Equal([new("White Bass", 2)], Newest(View("x2 White Bass")));
+        // Half of the views lose the amount.
+        Assert.Equal([new("White Bass", 2)], Newest(View("x2 White Bass"), View("White Bass"), View("x2 White Bass"), View("White Bass")));
+    }
+
+    [Fact]
+    public void ALostLowestRowIsReportedInsteadOfLost() =>
+        Assert.Equal([new("C$", 114), new("Unread item", 1, false)], Newest([Line("Opened Common Crate", 428), Line("+114 C$", 454)]));
+
+    [Fact]
+    public void AnAmountThatMayHaveLostADigitIsUncertain()
+    {
+        AppraisalTextReader.Word[][] View(string text) => [Line("Opened Bait Crate", 448), Line(text, 474)];
+        Assert.All(Newest(View("x15 Worm (Bait)"), View("5 Worm (Bait)"))!, i => Assert.False(i.Certain));
+    }
+
+    [Fact]
+    public void AnEarlierLookOnlyCompletesTheSameReward()
+    {
+        List<CrateRewardReader.Item> latest = [new("C$", 1, false), new("Unread bait", 1, false), new("Cod", 1)];
+        Assert.Equal([new("C$", 68), new("Worm (Bait)", 5), new("Cod", 1)], CrateRewardReader.Complete(latest, [new("C$", 68), new("Worm (Bait)", 5), new("Cod", 1)]));
+        Assert.Equal(latest, CrateRewardReader.Complete(latest, [new("C$", 68), new("Worm (Bait)", 5), new("Carp", 1)]));
+        Assert.Equal(latest, CrateRewardReader.Complete(latest, [new("C$", 68), new("Cod", 1)]));
+        Assert.Equal([new("Worm (Bait)", 5, false)], CrateRewardReader.Complete([new("Worm (Bait)", 5)], [new("Worm (Bait)", 61)]));
+    }
+
+    [Fact]
+    public void AnEarlierLookAtTheStackBeforeIsNotUsed()
+    {
+        AppraisalTextReader.Word[][] Bait(string item) => [Line("Opened Bait Crate", 448), Line(item, 474)];
+        var looks = new Dictionary<int, AppraisalTextReader.Word[][]>
+        {
+            [10] = Bait("x4 Worm (Bait)"), [20] = Bait("Worm (Bait)"), [30] = Bait("x6 Seaweed (Bait)"), [40] = Bait("Seaweed (Bait)"),
+        };
+        using var tally = new CrateTally((image, _) => looks.GetValueOrDefault(Look(image), []));
+        void Open(params int[] numbers)
+        {
+            tally.Opened();
+            foreach (int look in numbers)
+            {
+                using var frame = new Mat(1369, 2400, MatType.CV_8UC3, Scalar.Black);
+                Cv2.Rectangle(frame, new Rect(2000, 800, look, 1), Scalar.White, -1);
+                tally.Reward(frame);
+            }
+        }
+        Open(10); Open(10, 20); Open(30, 40);
+        string summary = tally.Summary()!;
+        Assert.Contains("6 × Seaweed (Bait)", summary);
+        Assert.Contains("5 × Worm (Bait)", summary); // 4 of the first stack, and an unreadable amount.
+        Assert.Contains("covered 1 item line", summary);
+    }
+
     [Theory]
     [InlineData("D i s (Bai", "Unread bait")]
     [InlineData("eoa", "Unread item")]
@@ -135,6 +191,15 @@ public class CrateTallyTests
         Assert.Equal((crate, count), CrateRewardReader.ReadPrompt(prompt, 1369, (_, _) => [Line(text, 20)]));
     }
 
+    // Each prompt and each look is a frame with a white strip of that many pixels, which every view keeps as black or white.
+    private static int Look(Mat image)
+    {
+        using var gray = new Mat();
+        Cv2.CvtColor(image, gray, ColorConversionCodes.BGR2GRAY);
+        int white = Cv2.CountNonZero(gray);
+        return Math.Min(white, image.Rows * image.Cols - white);
+    }
+
     [Fact]
     public void SummaryAddsUpTheWholeRun()
     {
@@ -145,14 +210,7 @@ public class CrateTallyTests
         {
             [10] = Bait("x6 Worm (Bait)"), [20] = [], [30] = Bait("+377 C$"), [40] = [], [50] = Bait("x4 Worm (Bait)"), [60] = [Line("Opened Bloop Cosmetic Crate", 468)],
         };
-        // Each prompt and each look is a frame with a white strip of that many pixels, which every view keeps as black or white.
-        static int Look(Mat image)
-        {
-            using var gray = new Mat();
-            Cv2.CvtColor(image, gray, ColorConversionCodes.BGR2GRAY);
-            int white = Cv2.CountNonZero(gray);
-            return Math.Min(white, image.Rows * image.Cols - white);
-        }
+
         using var tally = new CrateTally((image, _) => image.Rows < 100 ? [Line(prompts[Look(image) - 1], 20)] : rewards.GetValueOrDefault(Look(image), []));
         int stack = 0;
         void Open(params int[] looks)

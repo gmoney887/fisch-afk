@@ -464,3 +464,9 @@ One reel on one PC, not independent validation.
 `session_20261225_033544_245_32d6cfcce88f4ae6b46b8ccc9ec93e8f` and `session_20261225_033821_599_c431f8ca9ca54b0da54832f8f9b5349d`
 (PNG source). They cover the lit and dimmed Fabulous bar, a slash over the marker and the meter, the Lemonade Serenade
 marker over the end of its bar and outside it, and one frame of each without a reel. No player names or chat.
+
+
+### Crate rewards in daylight (`crate_summary_sand`, `_two_fish`, `_money_day`, `_long_list`)
+Unchanged crops of the reward rows only, from Garret's 305-stack run,
+`session_20261228_014116_966_7facc5a71d7a43bb87a181f24a52deaa` (3424x1353, JPEG frames): frames 303 at (3104,832),
+156 at (3104,916), 223 at (3104,976) and 160 at (3184,518). No player names or chat. One run on one PC, not independent validation.
