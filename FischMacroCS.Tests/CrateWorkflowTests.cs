@@ -66,6 +66,28 @@ public class CrateWorkflowTests
         Assert.True(vision.Selected(frame, new Point(1645, 1083)));
         Assert.False(vision.Selected(frame, new Point(1577, 1083)));
     }
+    // The outline and corners of a selected cell have the color of the crate's rarity: blue, purple, green or gray.
+    [Theory]
+    [InlineData("crate_selected_limited.png", 3440, 1369, 915, 3)]
+    [InlineData("crate_selected_limited_white.png", 3440, 1369, 915, 0)] // With the white outline of the last click.
+    [InlineData("crate_selected_quality.png", 3424, 1353, 895, 0)]
+    [InlineData("crate_selected_common.png", 3440, 1369, 915, 0)] // Still lit up by the cursor.
+    public void OnlyTheSelectedCellIsSelectedInAnyColor(string file, int width, int height, int top, int selected)
+    {
+        using var crop = Cv2.ImRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", file));
+        using var screen = new Mat(height, width, MatType.CV_8UC3, new Scalar(30, 20, 20));
+        using (var place = new Mat(screen, new Rect(width / 2 - 330, top, crop.Width, crop.Height))) crop.CopyTo(place);
+        foreach (int viewport in new[] { height, 1080, 1009 })
+        {
+            using var frame = new Mat();
+            Cv2.Resize(screen, frame, new Size((int)Math.Round(width * viewport / (double)height), viewport), 0, 0, InterpolationFlags.Area);
+            using var vision = Vision();
+            var cells = Enumerable.Range(0, 27).Select(n => vision.Crate(frame, n)!.Value).ToArray();
+            Assert.Equal([selected], Enumerable.Range(0, 27).Where(n => vision.Selected(frame, cells[n])));
+            // A click on a label lands away from the middle of the cell.
+            Assert.True(vision.Selected(frame, cells[selected] + new Point(0, viewport / 70)));
+        }
+    }
     [Theory]
     [InlineData("crate_reward_mutated.png")]
     [InlineData("crate_reward_silver.png")]
