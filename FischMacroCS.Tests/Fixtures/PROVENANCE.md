@@ -492,3 +492,14 @@ Empyrean slashes over the sword, fire on the meter, and a feather bursting on th
 the rod's devil form, at the same corner: 28 and 35 unchanged 1488x270 captures, the others 1488x327 crops of full frames with the meter.
 `slash-upright-182` is frame 182 of `session_20261228_020425_442_5adfad4a81904f638ae7e5b006010110`, `slash-upright-138` frame 138 of
 `session_20261228_021831_241_8b5510e1659244f5a220dace1e11b884`: upright slashes in the angel form. No player names or chat.
+
+`wishkeeper-plain`: Santa's Wishkeeper with the plain red bar (no magenta or
+blue tint), reel-region crops at (968, 1013) on a 3440×1369 viewport. `a_*`
+are frames 441, 451, 469 and 487 of
+`session_20261228_203637_429_6edba18e7d8846dc8d5cffd79901eb61` and `b_*` are
+frames 99, 143 and 165 of
+`session_20261228_203805_237_b60db94e791246408d90f7cdc68c883d`. Build
+1.0.37-TEST-all-fixes-0cc3589 read the bar in none of these sessions' saved
+frames because it required the blue edge. Of the 75 saved band frames from
+both sessions, the new reader misses two: one where a glow burst hides the
+marker and one where fire covers its upper half.
