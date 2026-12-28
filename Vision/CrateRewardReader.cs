@@ -212,10 +212,10 @@ internal static partial class CrateRewardReader
         [(Soft, 3), (Soft, 2), (Soft, 4), (Dark, 3), (Raw, 2), (Raw, 3)];
 
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] CloseViews =
-        [(Dark, 3), (Thin, 3), (Dark, 4), (Thin, 4), (Thin, 2), (Separated, 3), (Separated, 4), (Separated, 2)];
+        [(Outlined, 4), (Raw, 4), (Outlined, 3), (Dark, 3), (Thin, 3), (Separated, 3), (Separated, 4), (Separated, 2)];
 
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] Views =
-        [(Dark, 2), (Soft, 2), (Dark, 3), (Soft, 3), (Raw, 3), (Thin, 2), (Thin, 3)];
+        [(Outlined, 4), (Raw, 4), (Outlined, 2), (Dark, 2), (Raw, 3), (Soft, 2), (Dark, 3)];
 
     private static Mat Raw(Mat image, double unit) => image.Clone();
 
@@ -239,6 +239,30 @@ internal static partial class CrateRewardReader
     {
         using var brightest = Brightest(image);
         return Page(Strokes(brightest, unit), 45);
+    }
+
+    // Every letter has a dark outline. Measured against that outline instead of the scenery behind it,
+    // the lettering stands out equally over sand, sky and night.
+    private static Mat Outlined(Mat image, double unit)
+    {
+        using var strokes = Brightest(image);
+        int size = 2 * Math.Max(1, (int)Math.Round(2 * unit)) + 1; // Wider than a stroke, narrower than a stroke with its outline.
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(size, size));
+        Cv2.MorphologyEx(strokes, strokes, MorphTypes.TopHat, kernel);
+        // Scenery between two letters is as narrow as a stroke, but it has the color of the scenery around the row.
+        using var scenery = new Mat();
+        Cv2.MedianBlur(image, scenery, 2 * (int)Math.Round(12 * unit) + 1);
+        Cv2.Absdiff(image, scenery, scenery);
+        using var different = Brightest(scenery);
+        different.ConvertTo(different, MatType.CV_8U, 5);
+        Cv2.Min(strokes, different, strokes);
+        // Dim names and white amounts share a row, so every part is compared to the strongest stroke near it.
+        using var near = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(2 * (int)Math.Ceiling(6 * unit) + 1, 2 * (int)Math.Ceiling(4 * unit) + 1));
+        using var strongest = new Mat();
+        Cv2.Dilate(strokes, strongest, near);
+        Cv2.Max(strongest, new Scalar(40), strongest); // Anything weaker is texture.
+        Cv2.Divide(strokes, strongest, strokes, 255);
+        return Stretch(strokes, 50, 170);
     }
 
     // Like Dark, but keeps the soft edges that thin lettering needs.
