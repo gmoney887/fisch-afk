@@ -470,3 +470,8 @@ marker over the end of its bar and outside it, and one frame of each without a r
 Unchanged crops of the reward rows only, from Garret's 305-stack run,
 `session_20261228_014116_966_7facc5a71d7a43bb87a181f24a52deaa` (3424x1353, JPEG frames): frames 303 at (3104,832),
 156 at (3104,916), 223 at (3104,976) and 160 at (3184,518). No player names or chat. One run on one PC, not independent validation.
+
+### Selected crates (`crate_selected_limited`, `_limited_white`, `_quality`, `_common`)
+Unchanged 660x300 crops of the inventory panel only (JPEG frames). From `session_20261228_044312_410_b08fefd85f57467682d3fc3f4b0a1bb5`
+(3440x1369) at (1390,915): frames 219, 215 and 37. From `session_20261227_032143_979_1e42ea816d9648b9a53fe2fef38c9c9c`
+(3424x1353) at (1382,895): frame 212. No player names or chat.
