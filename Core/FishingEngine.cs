@@ -2950,7 +2950,9 @@ public class FishingEngine : IDisposable
                     }
                 }
                 else if (_prevFishX > 0 && (GetElapsedMs(_lastFishSeenTime) < 400 ||
-                    (underStarburst && GetElapsedMs(_lastFishSeenTime) < StarburstMaxBlindMs)))
+                    (underStarburst && GetElapsedMs(_lastFishSeenTime) < StarburstMaxBlindMs) ||
+                    // Slashes hide the harpoon for about half a second at a time while its bar stays in view.
+                    (detect.BarFound && detect.ResolvedTheme == MinigameTheme.HalibutHarpoon && GetElapsedMs(_lastFishSeenTime) < 1000)))
                 {
                     // Extrapolate needle position during momentary occlusion (water splash, particles)
                     double timeSinceSeenSec = GetElapsedMs(_lastFishSeenTime) / 1000.0;
@@ -3076,7 +3078,8 @@ public class FishingEngine : IDisposable
                     {
                         hazards = OlympianHazardDetector.Find(reelCrop, reelView.X, reelView.OffsetY, reelView.Height);
                         // The Northstar burst halo has the sun block's warm colour.
-                        if (underStarburst && hazards.Count > 0)
+                        // So do flames over the Halibut Harpoon's gold frame.
+                        if ((underStarburst || detect.ResolvedTheme == MinigameTheme.HalibutHarpoon) && hazards.Count > 0)
                             hazards = hazards.Where(h => h.Kind != ReelHazardKind.SunBlock).ToList();
                         _nextHazardScanMs = decisionMs + 40;
                     }
