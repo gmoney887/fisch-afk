@@ -66,6 +66,28 @@ public class CrateWorkflowTests
         Assert.True(vision.Selected(frame, new Point(1645, 1083)));
         Assert.False(vision.Selected(frame, new Point(1577, 1083)));
     }
+    // The outline and corners of a selected cell have the color of the crate's rarity: blue, purple, green or gray.
+    [Theory]
+    [InlineData("crate_selected_limited.png", 3440, 1369, 915, 3)]
+    [InlineData("crate_selected_limited_white.png", 3440, 1369, 915, 0)] // With the white outline of the last click.
+    [InlineData("crate_selected_quality.png", 3424, 1353, 895, 0)]
+    [InlineData("crate_selected_common.png", 3440, 1369, 915, 0)] // Still lit up by the cursor.
+    public void OnlyTheSelectedCellIsSelectedInAnyColor(string file, int width, int height, int top, int selected)
+    {
+        using var crop = Cv2.ImRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", file));
+        using var screen = new Mat(height, width, MatType.CV_8UC3, new Scalar(30, 20, 20));
+        using (var place = new Mat(screen, new Rect(width / 2 - 330, top, crop.Width, crop.Height))) crop.CopyTo(place);
+        foreach (int viewport in new[] { height, 1080, 1009 })
+        {
+            using var frame = new Mat();
+            Cv2.Resize(screen, frame, new Size((int)Math.Round(width * viewport / (double)height), viewport), 0, 0, InterpolationFlags.Area);
+            using var vision = Vision();
+            var cells = Enumerable.Range(0, 27).Select(n => vision.Crate(frame, n)!.Value).ToArray();
+            Assert.Equal([selected], Enumerable.Range(0, 27).Where(n => vision.Selected(frame, cells[n])));
+            // A click on a label lands away from the middle of the cell.
+            Assert.True(vision.Selected(frame, cells[selected] + new Point(0, viewport / 70)));
+        }
+    }
     [Theory]
     [InlineData("crate_reward_mutated.png")]
     [InlineData("crate_reward_silver.png")]
@@ -280,7 +302,7 @@ public class CrateWorkflowTests
         public string? Held, Quantity;
         public bool Missing, Filtered;
         public int Yeses, Opened, LostKeys, LostWorldClicks, LostYeses;
-        public bool OpeningDoesNothing, FieldRejectsText, SearchFails;
+        public bool OpeningDoesNothing, FieldRejectsText, SearchFails, HiddenButtons;
         public string? Unopenable;
 
         public string[] MissingTemplates() => Missing ? ["bag"] : [];
@@ -289,7 +311,7 @@ public class CrateWorkflowTests
             (Screen.Bag, "bag") => new Point(10, 10),
             (Screen.Bag, "search") when Filtered => new Point(58, 11),
             (Screen.Dialog, "dialog") => new Point(50, 40),
-            (Screen.Dialog, "yes") => Yes,
+            (Screen.Dialog, "yes") when !HiddenButtons => Yes,
             _ => null
         };
         private static Point Cell(int index) => new(100 + index, 80);
@@ -495,10 +517,21 @@ public class CrateWorkflowTests
     }
 
     [Fact]
-    public void AnExistingDialogIsLeftAlone()
+    public void ADialogLeftByAStoppedRunIsClosedWithoutOpeningItsCrate()
+    {
+        var game = WithStacks(2);
+        game.Screen = Screen.Dialog; game.Held = "stack 0"; game.Quantity = "1";
+        var (result, _) = Play(game);
+        Assert.Equal("click 80,57", game.Actions[0]); // No
+        Assert.Equal(ActionOutcome.ConfirmedSuccess, result.Outcome);
+        Assert.Equal(2, game.Opened);
+    }
+
+    [Fact]
+    public void AnExistingDialogWithoutAKnownButtonIsLeftAlone()
     {
         var game = WithStacks(1);
-        game.Screen = Screen.Dialog;
+        game.Screen = Screen.Dialog; game.HiddenButtons = true;
         var (result, _) = Play(game);
         Assert.Contains("Close the existing crate dialog", result.Evidence);
         Assert.Empty(game.Actions);

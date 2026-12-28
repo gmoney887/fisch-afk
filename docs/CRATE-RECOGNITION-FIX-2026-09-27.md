@@ -59,3 +59,34 @@ the same crate, "+185 cs" as an item and two unread stacks. Causes and fixes:
 - The game's event window ("Guide Me" / "Are you sure?") shows its text right behind the rewards. Item names
   are colored and that text is not, so such rows are read one at a time by color. An amount that is still
   covered counts as 1 and the summary says so. Closing that window before a run avoids this.
+
+## Runs that stopped by themselves, 2026-12-26
+
+Five live runs on v1.0.36 stopped after 7 to 72 stacks, each 0.8 to 1.4 ms after the app pressed End to select
+the old quantity. End is also the emergency stop hotkey. The app ignored its own End only when the hotkey message
+had exactly the same time, and the Windows clock can tick in between (5 of 171 presses).
+
+- The hotkey message is now ignored within 100 ms of an injected press. A real press still arrives through the
+  keyboard hook, which can tell the two apart.
+- Home and End are sent as the navigation keys. As number pad keys, Num Lock turned Home into a digit and could
+  take away the Shift of Shift+End, which made it match the End hotkey.
+- An emergency stop is written to the log.
+- A dialog left open by a stopped run is closed with No when the next run starts.
+
+## Missing text in daylight, 2026-12-27
+
+A run of 305 stacks marked 381 item lines as uncertain. All 81 recorded stacks were compared with their pictures.
+At night every last look was read correctly. In daylight 42 of 113 rows were read for sure, although nothing covered them.
+
+- Scenery is as bright as the lettering by day. A new view measures each letter against its own dark outline and removes
+  scenery showing between letters by its color. It replaces weaker views.
+- Several of one fish ("x2 White Bass") counted as one.
+- A list of 24 rows reached above the area that was read, which lost the whole stack. The area now has room for about 30 rows.
+- The lowest row always has the same height above the bottom and rows have a fixed distance, so the place of the heading
+  tells how many rows there are. Lost rows are now reported as unread, and text between rows is ignored.
+- Rows that the latest look leaves uncertain are completed from the earlier look at the same stack.
+- An amount is only certain when differently prepared views agree on it.
+
+On the same recording 112 of the 113 daylight rows are now read for sure and the other one is right but marked uncertain.
+Rows under the text of the game's event window are not read better than before. Smaller windows were only tested on
+shrunken pictures, which are blurrier than the game's own small text.

@@ -9,24 +9,26 @@ namespace FischMacroCS.Vision;
 // blade continues outside the neck.
 internal static class OppressorReelDetector
 {
-    internal readonly record struct Observation(Rect Body, Rect? Blade);
+    /// <param name="Altered">Chains or the red "!" warning lie over the bar, and it was read through them.</param>
+    internal readonly record struct Observation(Rect Body, Rect? Blade, bool Altered = false);
 
     /// <param name="fullWidth">The last bar width read with both ends visible, or 0.</param>
     internal static Observation? Find(Mat crop, int offsetY, double height, bool tracking = false, int fullWidth = 0)
-        => Find(crop, offsetY, height, tracking, fullWidth, out _, out _);
+        => Find(crop, offsetY, height, tracking, fullWidth, null, out _, out _);
 
-    internal static Observation? Find(Mat crop, int offsetY, double height, bool tracking, int fullWidth, out bool wholeBar, out bool neck)
+    /// <param name="spot">The landing spot in this frame, in crop pixels. It hides the end of the bar it lies on.</param>
+    internal static Observation? Find(Mat crop, int offsetY, double height, bool tracking, int fullWidth, (int Left, int Right)? spot, out bool wholeBar, out bool neck)
     {
         neck = false;
-        var settled = Read(crop, offsetY, height, tracking, false, fullWidth, out wholeBar);
+        var settled = Read(crop, offsetY, height, tracking, false, fullWidth, spot, out wholeBar);
         if (settled.HasValue || !tracking) return settled;
         using var level = Straighten(crop, offsetY, height, out _, out _, out _);
         if (level is null) return null;
         neck = true;
-        return Read(level, offsetY, height, true, true, fullWidth, out wholeBar);
+        return Read(level, offsetY, height, true, true, fullWidth, null, out wholeBar);
     }
 
-    private static Observation? Read(Mat crop, int offsetY, double height, bool tracking, bool flashing, int fullWidth, out bool wholeBar)
+    private static Observation? Read(Mat crop, int offsetY, double height, bool tracking, bool flashing, int fullWidth, (int Left, int Right)? spot, out bool wholeBar)
     {
         wholeBar = false;
         int top = Math.Max(0, (int)(height * .76) - offsetY);
@@ -35,10 +37,15 @@ internal static class OppressorReelDetector
         using var band = crop.RowRange(top, bottom);
         using var hsv = new Mat();
         Cv2.CvtColor(band, hsv, ColorConversionCodes.BGR2HSV);
-        if ((FindBody(hsv, height, flashing ? (int)(height * SettledLine) - offsetY - top : null) ?? (tracking ? FindDimmedBody(hsv, offsetY + top, height) : null)) is not Rect body) return null;
-        body = RestoreHiddenEnd(hsv, body, height, fullWidth, out wholeBar);
+        if (tracking && !flashing && ShowsFrame(crop, offsetY, height) && FindChainedBody(hsv, offsetY + top, height) is Rect chained)
+        {
+            Rect? marker = FindBlade(hsv, chained, height);
+            return new(chained with { Y = chained.Y + top }, marker is Rect m ? m with { Y = m.Y + top } : null, true);
+        }
+        if ((FindBody(hsv, height, flashing ? (int)(height * SettledLine) - offsetY - top : null, out bool warned) ?? (tracking ? FindDimmedBody(hsv, offsetY + top, height) : null)) is not Rect body) return null;
+        body = RestoreHiddenEnd(hsv, body, height, fullWidth, spot, out wholeBar);
         Rect? blade = FindBlade(hsv, body, height);
-        return new(body with { Y = body.Y + top }, blade is Rect b ? b with { Y = b.Y + top } : null);
+        return new(body with { Y = body.Y + top }, blade is Rect b ? b with { Y = b.Y + top } : null, warned);
     }
 
     /// <summary>
@@ -94,7 +101,7 @@ internal static class OppressorReelDetector
 
     // The reticle and the ball can cover one end of the bar. The end with black
     // fretboard beside it is real, so measure the known width from that one.
-    private static Rect RestoreHiddenEnd(Mat hsv, Rect body, double height, int fullWidth, out bool whole)
+    private static Rect RestoreHiddenEnd(Mat hsv, Rect body, double height, int fullWidth, (int Left, int Right)? spot, out bool whole)
     {
         int top = body.Y + (int)(height * .006), bottom = Math.Min(hsv.Rows, body.Y + (int)(height * .019));
         int near = (int)Math.Ceiling(height * .003), far = (int)(height * .012);
@@ -108,6 +115,15 @@ internal static class OppressorReelDetector
         }
         bool left = Clear(body.Left - far, body.Left - near), right = Clear(body.Right + near, body.Right + far);
         whole = left && right;
+        // A fret beside the far end looks like a hidden end. Where the landing spot
+        // touches only one end, that is the hidden one.
+        if (!left && !right && spot is { } cover)
+        {
+            int touch = (int)(height * .006);
+            bool Hidden(int end) => end >= cover.Left - touch && end <= cover.Right + touch;
+            left = !Hidden(body.Left);
+            right = !Hidden(body.Right);
+        }
         if (left == right || fullWidth <= 0 || body.Width >= fullWidth * .97 || body.Width < fullWidth * .3) return body;
         var full = left ? body with { Width = fullWidth } : new Rect(body.Right - fullWidth, body.Y, fullWidth, body.Height);
         // At the end of the neck there is no fretboard left to see; nothing is hidden.
@@ -115,8 +131,9 @@ internal static class OppressorReelDetector
         return full.Left >= end && full.Right <= hsv.Cols - end ? full : body;
     }
 
-    private static Rect? FindBody(Mat hsv, double height, int? flashingLine)
+    private static Rect? FindBody(Mat hsv, double height, int? flashingLine, out bool underWarning)
     {
+        underWarning = false;
         // Every bar column holds one unbroken run of this steel blue. The parry
         // reticle's tint stays inside the range.
         using var steel = new Mat();
@@ -150,12 +167,67 @@ internal static class OppressorReelDetector
         // A fret tinted by the reticle is a sliver standing apart from the bar.
         bool Joins(Rect part, int space) => space <= gap && (part.Width >= height * .02 || space <= height * .03);
         foreach (var part in level.Where(r => r.Left >= main.Right))
-            if (Joins(part, part.Left - right)) { right = part.Right; covered += part.Width; }
+        {
+            int warned = WarnedWidth(hsv, main, right, part.Left, height);
+            if (warned > 0 || Joins(part, part.Left - right)) { right = part.Right; covered += part.Width + warned; underWarning |= warned > 0; }
+        }
         foreach (var part in level.Where(r => r.Right <= main.Left).Reverse())
-            if (Joins(part, left - part.Right)) { left = part.Left; covered += part.Width; }
+        {
+            int warned = WarnedWidth(hsv, main, part.Right, left, height);
+            if (warned > 0 || Joins(part, left - part.Right)) { left = part.Left; covered += part.Width + warned; underWarning |= warned > 0; }
+        }
         int width = right - left;
         return width >= height * .12 && width <= height * .65 && covered >= width * .45
             ? new Rect(left, main.Y, width, main.Height) : null;
+    }
+
+    // The red "!" warning is a see-through square with a wide glow. Bar on both
+    // sides of it goes on underneath.
+    private static int WarnedWidth(Mat hsv, Rect body, int from, int to, double height)
+    {
+        if (to - from < height * .06 || to - from > height * .24) return 0;
+        using var gap = new Mat(hsv, new Rect(from, body.Y, to - from, body.Height));
+        using var red = new Mat();
+        Cv2.InRange(gap, new Scalar(170, 100, 95), new Scalar(179, 230, 255), red);
+        using var columns = FullColumns(red);
+        return Cv2.CountNonZero(columns) >= (to - from) * .3 ? to - from : 0;
+    }
+
+    // After the red "!" warning the bar can come back short and wrapped in grey
+    // chains, with a red end. The chains cross every part of it, so a column counts
+    // where a quarter of its rows show bar. Only read on a reel already being tracked.
+    private static Rect? FindChainedBody(Mat hsv, int bandTop, double height)
+    {
+        int top = (int)(height * .832) - bandTop, bottom = (int)(height * .851) - bandTop;
+        if (top < 0 || bottom > hsv.Rows || bottom - top < 6) return null;
+        using var strip = hsv.RowRange(top, bottom);
+        using var chain = new Mat();
+        Cv2.InRange(strip, new Scalar(0, 0, 90), new Scalar(179, 14, 155), chain);
+        if (Cv2.CountNonZero(chain) < strip.Rows * height * .009) return null;
+        using var links = FullColumns(chain, .2);
+        using var part = new Mat();
+        using var bar = new Mat();
+        Cv2.InRange(strip, new Scalar(101, 53, 60), new Scalar(106, 74, 172), bar);
+        Cv2.InRange(strip, new Scalar(15, 20, 18), new Scalar(99, 110, 90), part);
+        Cv2.BitwiseOr(bar, part, bar);
+        Cv2.InRange(strip, new Scalar(0, 55, 20), new Scalar(14, 200, 210), part);
+        Cv2.BitwiseOr(bar, part, bar);
+        Cv2.InRange(strip, new Scalar(170, 60, 20), new Scalar(179, 200, 210), part);
+        Cv2.BitwiseOr(bar, part, bar);
+        using var columns = FullColumns(bar, .25);
+        using var join = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(Math.Max(3, (int)(height * .038) | 1), 1));
+        Cv2.MorphologyEx(columns, columns, MorphTypes.Close, join);
+        Cv2.FindContours(columns, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        if (contours.Length == 0) return null;
+        var body = contours.Select(Cv2.BoundingRect).MaxBy(r => r.Width);
+        if (body.Width < height * .11 || body.Width > height * .65) return null;
+        // Chains cross the whole bar, at regular distances.
+        using var across = links.ColRange(body.Left, body.Right);
+        int half = body.Width / 2;
+        using var first = across.ColRange(0, half);
+        using var second = across.ColRange(half, body.Width);
+        if (Cv2.CountNonZero(first) < half * .10 || Cv2.CountNonZero(second) < half * .10) return null;
+        return new Rect(body.Left, (int)(height * .826) - bandTop, body.Width, (int)(height * .041));
     }
 
     // While the blade is outside the bar the game draws the bar as a dark, see-through
@@ -193,12 +265,12 @@ internal static class OppressorReelDetector
             ? new Rect(left, (int)(height * .826) - bandTop, width, (int)(height * .041)) : null;
     }
 
-    private static Mat FullColumns(Mat mask)
+    private static Mat FullColumns(Mat mask, double share = .9)
     {
         using var counts = new Mat();
         Cv2.Reduce(mask, counts, ReduceDimension.Row, ReduceTypes.Sum, MatType.CV_32S);
         var full = new Mat();
-        Cv2.InRange(counts, new Scalar(255 * mask.Rows * .9), new Scalar(int.MaxValue), full);
+        Cv2.InRange(counts, new Scalar(255 * mask.Rows * share), new Scalar(int.MaxValue), full);
         return full;
     }
 
@@ -212,7 +284,15 @@ internal static class OppressorReelDetector
         Cv2.InRange(hsv, new Scalar(102, 120, 90), new Scalar(104, 165, 255), slash);
         Cv2.BitwiseOr(steel, slash, steel);
         Rect? blade = FindBlade(steel, body, height, out bool seen);
-        if (seen) return blade;
+        if (seen)
+        {
+            if (blade is not null) return blade;
+            // Snow and pale water blend into the wider range. The blade itself keeps
+            // almost one exact colour, so look once more for only that.
+            using var exact = new Mat();
+            Cv2.InRange(hsv, new Scalar(102, 45, 60), new Scalar(104, 52, 235), exact);
+            return FindBlade(exact, body, height, out _);
+        }
         using var red = new Mat();
         Cv2.InRange(hsv, new Scalar(0, 135, 60), new Scalar(5, 180, 235), red);
         return FindBlade(red, body, height, out _);
@@ -271,6 +351,26 @@ internal static class OppressorReelDetector
         Cv2.BitwiseOr(neck, red, neck);
         using var columns = FullColumns(neck);
         return Cv2.CountNonZero(columns) >= height * .12;
+    }
+
+    /// <summary>
+    /// The pale line along the top of the settled neck. A black shadow can pass for
+    /// the fretboard, but has no such line.
+    /// </summary>
+    internal static bool ShowsFrame(Mat crop, int offsetY, double height)
+    {
+        int line = (int)Math.Round(height * SettledLine) - offsetY, near = Math.Max(2, (int)(height * .005));
+        int half = Math.Min(crop.Width / 2, (int)(height * .45));
+        if (height < 200 || line - near < 0 || line + near > crop.Rows) return false;
+        using var band = new Mat(crop, new Rect(crop.Width / 2 - half, line - near, half * 2, near * 2));
+        using var hsv = new Mat();
+        using var pale = new Mat();
+        using var rows = new Mat();
+        Cv2.CvtColor(band, hsv, ColorConversionCodes.BGR2HSV);
+        Cv2.InRange(hsv, new Scalar(101, 38, 85), new Scalar(106, 80, 255), pale);
+        Cv2.Reduce(pale, rows, ReduceDimension.Column, ReduceTypes.Avg, MatType.CV_32F);
+        Cv2.MinMaxLoc(rows, out _, out double most);
+        return most >= 255 * .3;
     }
 
     /// <summary>
