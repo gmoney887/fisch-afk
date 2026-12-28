@@ -141,8 +141,17 @@ internal static partial class CrateRewardReader
             if (!bait && (name ?? agreed) is { } fish && Known(fish, KnownFish) is { } known) name = known;
             if (name == null || !ItemName().IsMatch(name)) name = agreed != null && ItemName().IsMatch(agreed) ? agreed : null;
             if (name == null) return new Item(bait ? "Unread bait" : "Unread item", Agreed(counts) ?? 1, false);
-            // Fish are listed without an amount. Bait always has one.
-            if (!IsBait(name)) return new Item(name, 1);
+            // A single fish is listed without an amount. Bait always has one.
+            if (!IsBait(name))
+            {
+                var named = seen.Where(r => r.Name is { } n && (n == name || Known(n, KnownFish) == name)).ToArray();
+                var rows = named.Length > 0 ? named : seen.ToArray();
+                var amounts = rows.Select(r => r.Count).OfType<int>().ToArray();
+                if (amounts.Length == 0) return new Item(name, 1);
+                // An amount is lost far more often than one is made up, so a row without it does not settle anything.
+                bool sure = Agreed(rows.Select(r => r.Count ?? 1).ToArray()) is { } most && most == Agreed(amounts);
+                return new Item(name, MostCommon(amounts), sure);
+            }
             foreach (var (prepare, scale) in CloseViews)
             {
                 if (Agreed(counts) != null) break;
