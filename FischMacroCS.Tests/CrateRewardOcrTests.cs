@@ -102,6 +102,34 @@ public class CrateRewardOcrTests
         Assert.True(items.Count(i => !i.Certain) <= uncertain, string.Join(", ", items));
     }
 
+    // Holiday baits have dark blue names that are as bright as the scenery. S$ is a second currency, which also floats by in large digits.
+    [Theory]
+    [InlineData("crate_summary_holiday_three.png", 3130, 947, "28 Pumpkin Pie Bits (Bait), 14 Stuffing Pieces (Bait), 10 Mini Pinecones (Bait)", 0)]
+    [InlineData("crate_summary_holiday_two.png", 3090, 967, "7 Mistletoe Cluster (Bait), 9 Candy Cane Cluster (Bait)", 0)]
+    [InlineData("crate_summary_gingerbread.png", 3090, 967, "9 Gingerbread Grub (Bait), 5 Candy Cane Cluster (Bait)", 0)]
+    [InlineData("crate_summary_barnacle.png", 3130, 947, "2 UFO (Bait), 3 Singularity (Bait), 3 Barnacle Cluster (Bait)", 0)]
+    [InlineData("crate_summary_shady_list.png", 3130, 947, "58 S$, 2 Golden Coin (Bait), 5 Singularity (Bait)", 1)]
+    [InlineData("crate_summary_shady_money.png", 3130, 987, "60 S$", 1)]
+    [InlineData("crate_summary_dim_baits.png", 3130, 827, "3 Super Flakes (Bait), 2 Rapid Catcher (Bait), 15 Minnow (Bait), 3 Squid (Bait), 14 Magnet (Bait), " +
+        "6 Maggot (Bait), 8 Worm (Bait), 5 Insect (Bait), 6 Garbage (Bait)", 3)]
+    public void HolidayAndShadyRewardsAreRead(string file, int x, int y, string expected, int uncertain)
+    {
+        using var crop = Fixture(file);
+        foreach (int height in new[] { 1369, 1080, 1009 })
+        {
+            using var frame = OnScreen(crop, x, y, height);
+            var reader = new AppraisalTextReader();
+            using var region = CrateRewardReader.Notification(frame);
+            var items = CrateRewardReader.ReadNewest(region, frame.Height, (image, scale) => reader.Read(image, scale, default))!;
+            var wanted = expected.Split(", ");
+            string actual = $"{height}: {string.Join(", ", items)}";
+            Assert.True(wanted.Length == items.Count, actual);
+            Assert.All(wanted.Zip(items), p => Assert.True(!p.Second.Certain || $"{p.Second.Count} {p.Second.Name}" == p.First, $"{p.First} was read as {p.Second}"));
+            Assert.DoesNotContain(items, i => i.Name == "C$");
+            // Text of a smaller window has lost detail.
+            if (height == 1369) Assert.True(items.Count(i => !i.Certain) <= uncertain, actual);
+        }
+    }
     [Fact]
     public void ARewardOverBrightSandIsRead()
     {

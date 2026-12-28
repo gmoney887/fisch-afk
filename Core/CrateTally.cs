@@ -82,18 +82,25 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
             foreach (var (image, viewportHeight) in looks)
                 using (image)
                 {
-                    if (stack.Items?.All(i => i.Certain) == true) continue;
+                    if (stack.Items is { Count: > 0 } && stack.Items.All(i => i.Certain)) continue;
                     if (CrateRewardReader.ReadNewest(image, viewportHeight, read) is not { } items) continue;
                     if (image != looks[0].Image && items.Count > 0 && Shows(items, previous?.Items)) continue;
-                    stack.Items = stack.Items == null ? items : CrateRewardReader.Complete(stack.Items, items);
+                    stack.Items = stack.Items == null ? items : CrateRewardReader.Merge(stack.Items, items);
                 }
         });
     }
 
     // An early look can still show the reward of the stack before.
-    private static bool Shows(List<CrateRewardReader.Item> look, List<CrateRewardReader.Item>? reward) =>
-        reward?.Count == look.Count && look.Zip(reward).All(p => p.First == p.Second
-            || !(p.First.Certain && p.Second.Certain) && (p.First.Name == p.Second.Name || p.First.Name.StartsWith("Unread", StringComparison.Ordinal) || p.Second.Name.StartsWith("Unread", StringComparison.Ordinal)));
+    private static bool Shows(List<CrateRewardReader.Item> look, List<CrateRewardReader.Item>? reward)
+    {
+        static bool Unread(CrateRewardReader.Item item) => item.Name.StartsWith("Unread", StringComparison.Ordinal);
+        static bool Same(CrateRewardReader.Item a, CrateRewardReader.Item b) => a.Name == b.Name && (a.Count == b.Count || !(a.Certain && b.Certain));
+        if (reward == null) return false;
+        if (reward.Count == look.Count && look.Zip(reward).All(p => Same(p.First, p.Second) || Unread(p.First) || Unread(p.Second))) return true;
+        // Some rows can be missing in one of them.
+        var read = look.Where(i => !Unread(i)).ToArray();
+        return read.Length > 0 && read.All(i => reward.Any(r => Same(i, r)));
+    }
 
     public void NotOpened()
     {
@@ -139,7 +146,7 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
                 .OrderByDescending(e => e.Count).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToArray();
             if (totals.Length == 0) return;
             text.AppendLine().AppendLine(title);
-            foreach (var (name, count) in totals) text.AppendLine(name == "C$" ? $"  {count:N0} C$" : $"  {count:N0} × {name}");
+            foreach (var (name, count) in totals) text.AppendLine(name is "C$" or "S$" ? $"  {count:N0} {name}" : $"  {count:N0} × {name}");
         }
         var summary = new StringBuilder();
         summary.AppendLine($"Opened {Plural(stacks.Sum(s => s.Crates), "crate")} from {Plural(stacks.Length, "stack")}.");

@@ -110,7 +110,7 @@ internal static partial class CrateRewardReader
         foreach (var (prepare, scale) in Views)
         {
             using var view = prepare(region, unit);
-            views.Add(Rows(read(view, scale / unit), region.Width, unit, prepare.Method.Name));
+            views.Add(Rows(read(view, scale / unit), region.Size(), unit, prepare.Method.Name));
             // Complete views that agree are enough, if they were not prepared in the same way:
             // those can make the same mistake.
             if (Complete(views[^1], region.Height - LowestRow * unit, unit) is not { } items) continue;
@@ -119,7 +119,7 @@ internal static partial class CrateRewardReader
                 && !views[^1].TakeWhile(r => !r.Heading).Any(r => MissesAmount(region, r, unit))) return items;
         }
         // Something is behind the text. The heading is the brightest text there, so it can still be found.
-        using (var heading = White(region, unit)) views.Add(Rows(read(heading, 2 / unit), region.Width, unit, nameof(White)));
+        using (var heading = White(region, unit)) views.Add(Rows(read(heading, 2 / unit), region.Size(), unit, nameof(White)));
         continues = views.Any(v => v.Count(r => r.Count != null) >= 8 && v.Any(r => r.Count != null && r.Middle < 60 * unit));
         return Combine(region, [.. views, .. known], unit, read);
     }
@@ -130,13 +130,53 @@ internal static partial class CrateRewardReader
     /// </summary>
     public static List<Item> Complete(List<Item> latest, List<Item> earlier)
     {
-        static bool Unread(Item item) => item.Name.StartsWith("Unread", StringComparison.Ordinal);
         if (latest.Count != earlier.Count || latest.Zip(earlier).Any(p => !Unread(p.First) && !Unread(p.Second) && p.First.Name != p.Second.Name)) return latest;
         return latest.Zip(earlier, (late, early) =>
             late.Certain && early.Certain ? late with { Certain = late.Count == early.Count }
             : late.Certain || Unread(early) ? late
             : early.Certain || Unread(late) || late.Count == 1 ? early : late).ToList();
     }
+
+    /// <summary>
+    /// Everything that two looks at one reward show. A later look can be the worse one: the notification fades, and the
+    /// scenery behind it is sharper while the inventory is closed. So rows that only one look has are kept.
+    /// </summary>
+    public static List<Item> Merge(List<Item> latest, List<Item> earlier)
+    {
+        if (earlier.Count == 0) return latest;
+        // One look saw items and the other saw none, so neither is sure.
+        if (latest.Count == 0) return earlier.Select(i => i with { Certain = false }).ToList();
+        if (latest.Count == earlier.Count && latest.Zip(earlier).All(p => Unread(p.First) || Unread(p.Second) || p.First.Name == p.Second.Name)) return Complete(latest, earlier);
+
+        // Match the rows up in their order, as many of them as possible.
+        static int Match(Item late, Item early) => late.Name == early.Name && !Unread(late) ? late.Count == early.Count ? 5 : 4 : Unread(late) || Unread(early) ? 1 : -1;
+        var best = new int[latest.Count + 1, earlier.Count + 1];
+        for (int i = latest.Count - 1; i >= 0; i--)
+            for (int k = earlier.Count - 1; k >= 0; k--)
+            {
+                int match = Match(latest[i], earlier[k]);
+                best[i, k] = Math.Max(Math.Max(best[i + 1, k], best[i, k + 1]), match < 0 ? 0 : match + best[i + 1, k + 1]);
+            }
+        var merged = new List<Item>();
+        int shared = 0, late = 0, soon = 0;
+        while (late < latest.Count || soon < earlier.Count)
+        {
+            if (late < latest.Count && soon < earlier.Count && Match(latest[late], earlier[soon]) is var match and > 0 && best[late, soon] == match + best[late + 1, soon + 1])
+            {
+                if (match > 1) shared++;
+                merged.Add(Complete([latest[late++]], [earlier[soon++]])[0]);
+            }
+            else if (soon >= earlier.Count || late < latest.Count && best[late, soon] == best[late + 1, soon]) merged.Add(latest[late++]);
+            else merged.Add(earlier[soon++]);
+        }
+        // Without a common row these can be two rewards. The one that was read better counts.
+        if (shared == 0 && latest.Any(i => !Unread(i)) && earlier.Any(i => !Unread(i)))
+            return latest.Any(i => i.Certain) || !earlier.Any(i => i.Certain) ? latest : earlier;
+        // A look that was read completely also tells how many rows there are.
+        return earlier.All(i => i.Certain) ? merged.Where(i => !Unread(i)).ToList() : merged;
+    }
+
+    private static bool Unread(Item item) => item.Name.StartsWith("Unread", StringComparison.Ordinal);
 
     // One view on its own, when every row in it is understood.
     private static List<Item>? Complete(List<Row> rows, double lowest, double unit)
@@ -149,7 +189,8 @@ internal static partial class CrateRewardReader
             below = row.Middle;
             if (row.Heading) { items.Reverse(); return items; }
             if (row.Name is not { } name) return null;
-            if (name == Money) items.Add(new Item(name, row.Count ?? 1));
+            if (name == SomeMoney) return null;
+            if (name is Money or ShadyMoney) items.Add(new Item(name, row.Count ?? 1));
             else if (!IsBait(name))
             {
                 string fish = Known(name, KnownFish) ?? name;
@@ -165,7 +206,10 @@ internal static partial class CrateRewardReader
     // Matches up the rows of all views, and looks closer at what they do not settle.
     private static List<Item>? Combine(Mat region, List<List<Row>> views, double unit, Func<Mat, double, AppraisalTextReader.Word[][]> read)
     {
-        var headings = views.SelectMany(v => v).Where(r => r.Heading).ToArray();
+        // A misread item can look like a heading, which would cut off everything above it.
+        int Views(Row at, Func<Row, bool> which) => views.Count(v => v.Any(r => which(r) && Math.Abs(r.Middle - at.Middle) < 7 * unit));
+        static bool Item(Row row) => row.Name != null && (row.Count != null || IsBait(row.Name) || Known(row.Name, KnownFish) != null);
+        var headings = views.SelectMany(v => v).Where(r => r.Heading && Views(r, h => h.Heading) >= Views(r, Item)).ToArray();
         if (headings.Length == 0) return null;
         int newest = headings.Max(r => r.Middle);
         double heading = headings.Where(r => newest - r.Middle < 14 * unit).Average(r => r.Middle);
@@ -178,6 +222,8 @@ internal static partial class CrateRewardReader
         double pitch = PitchesToTry[0] * unit, closer = PitchesToTry.Select(p => p * unit).MaxBy(OnRows);
         if (lowest - heading > 9 * pitch && OnRows(closer) > OnRows(pitch) * 1.25) pitch = closer;
         int count = Math.Max(0, (int)Math.Round((lowest - heading - 4 * unit) / pitch));
+        // While it moves in, a notification of one item is lower and looks like one without items.
+        if (count == 0 && views.Count(v => v.Any(r => Item(r) && r.Middle > heading + 10 * unit)) > 1) count = 1;
         var lines = views.SelectMany(v => v).Where(r => r.Name != null && r.Middle > heading + 14 * unit)
             .Where(r => Math.Abs((lowest - r.Middle) / pitch - Math.Round((lowest - r.Middle) / pitch)) < .35)
             .ToLookup(r => (int)Math.Round((lowest - r.Middle) / pitch));
@@ -205,8 +251,24 @@ internal static partial class CrateRewardReader
                 if (white?.Name is { } text && (IsBait(text) || white.Count != null)) names.Add(text);
                 if (white?.Count is { } amount) counts.Add((amount, nameof(White)));
             }
-            if (names.Contains(Money)) return new Item(Money, Agreed(counts) ?? (counts.Count > 0 ? MostCommon(counts.Select(c => c.Count)) : 1), Agreed(counts) != null && !contested);
-            bool bait = names.Any(IsBait);
+            if (names.Any(n => n is Money or ShadyMoney or SomeMoney))
+            {
+                // The currencies differ in one letter, so it has to be seen in views of different kinds and never as the other one.
+                var letters = seen.Select(r => (r.Name, r.View)).ToList();
+                int Seen(string currency) => letters.Where(r => r.Name == currency).Distinct().Count();
+                foreach (var (prepare, scale) in CloseViews)
+                {
+                    if (Agreed(counts) != null && Math.Max(Seen(Money), Seen(ShadyMoney)) > 1) break;
+                    if (Row.Parse(ReadRow(region, middle, prepare, scale, unit, read), default) is not { Name: Money or ShadyMoney or SomeMoney, Count: { } close } row) continue;
+                    letters.Add((row.Name, prepare.Method.Name));
+                    counts.Add((close, prepare.Method.Name));
+                }
+                int amount = Agreed(counts) ?? (counts.Count > 0 ? MostCommon(counts.Select(c => c.Count)) : 1);
+                var (common, shady) = (Seen(Money), Seen(ShadyMoney));
+                if (common == shady && !(common == 0 && names.Contains(Money))) return new Item("Unread item", 1, false);
+                return new Item(shady > common ? ShadyMoney : Money, amount, Agreed(counts) != null && !contested && Math.Max(common, shady) > 1 && Math.Min(common, shady) == 0);
+            }
+            bool bait = names.Any(IsBait), corrected = false;
             string? name = bait
                 ? names.Select(n => Known(n, KnownBaits)).OfType<string>().GroupBy(n => n).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key
                 : null;
@@ -216,7 +278,11 @@ internal static partial class CrateRewardReader
             if (name == null)
             {
                 var colored = CloseScales.Select(s => Row.Parse(ReadRow(region, middle, Colored, s, unit, read), default).Name).OfType<string>().ToArray();
-                if (bait || names.Count == 0) name = colored.Select(c => Known(c, KnownBaits) ?? (bait ? Known(c, KnownBaits, true) : null)).FirstOrDefault(c => c != null);
+                if (bait && !colored.Any(c => Known(c, KnownBaits) != null))
+                    colored = [.. CloseScales.Select(s => Row.Parse(ReadRow(region, middle, Tinted, s, unit, read), default).Name).OfType<string>(), .. colored];
+                if (bait || names.Count == 0) name = colored.Select(c => Known(c, KnownBaits)).FirstOrDefault(c => c != null);
+                // A guess. A few letters are close to every short name, so those do not count.
+                if (bait && name == null) corrected = (name = colored.Select(c => Known(c, KnownBaits, true)).FirstOrDefault(c => c?.Length >= 5 + BaitSuffix.Length)) != null;
                 if (!bait && name == null) name = colored.Select(c => Known(c, KnownFish)).FirstOrDefault(c => c != null)
                     ?? colored.Where(c => ItemName().IsMatch(c)).GroupBy(c => c).OrderByDescending(g => g.Count()).FirstOrDefault(g => g.Count() > 1)?.Key;
             }
@@ -224,8 +290,15 @@ internal static partial class CrateRewardReader
             if (!bait && (name ?? agreed) is { } fish && Known(fish, KnownFish) is { } known) name = known;
 
             if (name == null || !ItemName().IsMatch(name)) name = agreed != null && ItemName().IsMatch(agreed) ? agreed : null;
-            bool corrected = false;
             if (!bait && name != null && NearFish(name) is { } near) (name, corrected) = (near, true);
+            // Bait always has an amount, also when its name is not readable.
+            if (bait || name != null && IsBait(name))
+                foreach (var (prepare, scale) in CloseViews)
+                {
+                    if (Agreed(counts) != null) break;
+                    var match = CountText().Match(ReadRow(region, middle, prepare, scale, unit, read));
+                    if (match.Success && Number(match.Groups[1].Value) is { } close) counts.Add((close, prepare.Method.Name));
+                }
             if (name == null) return new Item(bait ? "Unread bait" : "Unread item", Agreed(counts) ?? 1, false);
             // Part of a heading or of a row that is still moving in can look like a name.
             bool familiar = !corrected && (Known(name, KnownBaits) != null || Known(name, KnownFish) != null || names.All(n => n == name));
@@ -238,12 +311,6 @@ internal static partial class CrateRewardReader
                 // An amount is lost far more often than one is made up, so a row without it proves nothing.
                 if (amounts.Length > 0) return new Item(name, MostCommon(amounts.Select(a => a.Count)), familiar && Agreed(amounts) != null);
                 return new Item(name, 1, familiar && rows.Length > 0 && !MissesAmount(region, rows[0], unit));
-            }
-            foreach (var (prepare, scale) in CloseViews)
-            {
-                if (Agreed(counts) != null) break;
-                var match = CountText().Match(ReadRow(region, middle, prepare, scale, unit, read));
-                if (match.Success && Number(match.Groups[1].Value) is { } close) counts.Add((close, prepare.Method.Name));
             }
             // An amount that nothing contradicts is a better estimate than one, but text from behind can add digits to a single reading.
             int estimate = counts.Count > 0 && (counts[0].Count < 10 || counts.Count > 1) && counts.All(c => c.Count == counts[0].Count) ? counts[0].Count : 1;
@@ -302,10 +369,10 @@ internal static partial class CrateRewardReader
         [(White, 4), (White, 3), (Soft, 4), (Soft, 3)];
 
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] CloseViews =
-        [(Outlined, 4), (Raw, 4), (Outlined, 3), (Dark, 3), (Thin, 3), (Separated, 3), (Separated, 4), (Separated, 2)];
+        [(Outlined, 4), (Raw, 4), (Tinted, 3), (Outlined, 3), (Dark, 3), (Thin, 3), (Separated, 3), (Separated, 4), (Separated, 2), (White, 3), (White, 4)];
 
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] Views =
-        [(Outlined, 4), (Raw, 4), (Dark, 2), (Outlined, 2), (Raw, 3), (Soft, 2), (Dark, 3)];
+        [(Outlined, 4), (Raw, 4), (Tinted, 3), (Outlined, 2), (Raw, 3), (Soft, 2), (Dark, 2)];
 
     private static Mat Raw(Mat image, double unit) => image.Clone();
 
@@ -351,6 +418,34 @@ internal static partial class CrateRewardReader
         using var strongest = new Mat();
         Cv2.Dilate(strokes, strongest, near);
         Cv2.Max(strongest, new Scalar(40), strongest); // Anything weaker is texture.
+        Cv2.Divide(strokes, strongest, strokes, 255);
+        return Stretch(strokes, 50, 170);
+    }
+
+    // Names that are as bright as the scenery behind them, but have a stronger color, together with the white parts.
+    private static Mat Tinted(Mat image, double unit)
+    {
+        using var strokes = Brightest(image);
+        using var white = strokes.Clone();
+        white.ConvertTo(white, MatType.CV_8U, 255 / 45.0, -170 * 255 / 45.0);
+        // How far each channel is below the strongest one is the color without its brightness.
+        using var color = new Mat();
+        Cv2.CvtColor(strokes, color, ColorConversionCodes.GRAY2BGR);
+        Cv2.Subtract(color, image, color);
+        using var scenery = new Mat();
+        Cv2.MedianBlur(color, scenery, 2 * (int)Math.Round(12 * unit) + 1);
+        Cv2.Absdiff(color, scenery, scenery);
+        using var tint = Brightest(scenery);
+        tint.ConvertTo(tint, MatType.CV_8U, 7, -140);
+        Cv2.Max(tint, white, tint);
+        int size = 2 * Math.Max(1, (int)Math.Round(2 * unit)) + 1;
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(size, size));
+        Cv2.MorphologyEx(strokes, strokes, MorphTypes.TopHat, kernel);
+        Cv2.Min(strokes, tint, strokes);
+        using var near = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(2 * (int)Math.Ceiling(6 * unit) + 1, 2 * (int)Math.Ceiling(4 * unit) + 1));
+        using var strongest = new Mat();
+        Cv2.Dilate(strokes, strongest, near);
+        Cv2.Max(strongest, new Scalar(30), strongest);
         Cv2.Divide(strokes, strongest, strokes, 255);
         return Stretch(strokes, 50, 170);
     }
@@ -456,6 +551,10 @@ internal static partial class CrateRewardReader
             text = Clean(text);
             var money = MoneyText().Match(text);
             if (money.Success && Number(money.Groups[1].Value) is { } amount) return new(Money, amount, false, bounds, Bare: !text.Contains('+'));
+            var shady = ShadyMoneyText().Match(text);
+            if (shady.Success && Number(shady.Groups[1].Value) is { } shadyAmount) return new(ShadyMoney, shadyAmount, false, bounds, Bare: !text.Contains('+'));
+            var some = SomeMoneyText().Match(text);
+            if (some.Success && Number(some.Groups[1].Value) is { } someAmount) return new(SomeMoney, someAmount, false, bounds, Bare: !text.Contains('+'));
             var counted = CountText().Match(text);
             if (counted.Success && Number(counted.Groups[1].Value) is { } count) return new(Named(counted.Groups[2].Value), count, false, bounds);
             if (HeadingText().IsMatch(NotLetters().Replace(text, ""))) return new(null, null, true, bounds);
@@ -471,7 +570,7 @@ internal static partial class CrateRewardReader
     }
 
     /// <summary>The rows that end at the right margin, from the lowest one upwards.</summary>
-    private static List<Row> Rows(AppraisalTextReader.Word[][] lines, int width, double unit, string view)
+    private static List<Row> Rows(AppraisalTextReader.Word[][] lines, Size region, double unit, string view)
     {
         // Recognition can split one row where the gap is wide. Join those parts again.
         var rows = new List<(string Text, Rect Bounds)>();
@@ -483,8 +582,11 @@ internal static partial class CrateRewardReader
             if (same < 0) rows.Add(line);
             else rows[same] = (rows[same].Text + " " + line.Text, rows[same].Bounds | line.Bounds);
         }
-        return rows.Where(r => width - r.Bounds.Right < 50 * unit || r.Text.StartsWith("Opened", StringComparison.Ordinal))
-            .Select(r => Row.Parse(r.Text, r.Bounds) with { View = view }).OrderByDescending(r => r.Middle).ToList();
+        return rows.Where(r => region.Width - r.Bounds.Right < 50 * unit || r.Text.StartsWith("Opened", StringComparison.Ordinal))
+            .Select(r => Row.Parse(r.Text, r.Bounds) with { View = view })
+            // Money that was just received also floats by below the list, in large digits.
+            .Where(r => r.Name is not (Money or ShadyMoney or SomeMoney) || r.Middle < region.Height - (LowestRow - 14) * unit)
+            .OrderByDescending(r => r.Middle).ToList();
     }
 
     private static int Middle(Rect r) => r.Y + r.Height / 2;
@@ -492,23 +594,24 @@ internal static partial class CrateRewardReader
     private static T MostCommon<T>(IEnumerable<T> values) where T : notnull =>
         values.GroupBy(v => v).OrderByDescending(g => g.Count()).First().Key; // Stable: ties go to the first view.
 
-    private const string Money = "C$", BaitSuffix = " (Bait)";
+    // SomeMoney is an amount in either currency, when the letter in front of the "$" is not readable.
+    private const string Money = "C$", ShadyMoney = "S$", SomeMoney = "$", BaitSuffix = " (Bait)";
 
     private static bool IsBait(string name) => name.EndsWith("(Bait)", StringComparison.Ordinal);
 
     // Names that a slightly misread one is corrected to. Any other name is kept as it was read.
     private static readonly string[] KnownCrates = ["Common Crate", "Carbon Crate", "Bait Crate", "Quality Bait Crate",
         "Tropical Bait Crate", "Festive Bait Crate", "Admin Bait Crate", "Beach Crate", "Bloop Cosmetic Crate",
-        "Thankful Bait Crate", "Shady Crate"];
+        "Thankful Bait Crate", "Shady Crate", "Holiday Bait Crate"];
 
-    private static readonly string[] KnownBaits = new[] { "Ant", "Astrolure", "Aurora Bait", "Bagel", "Beach Ball", "Beached Pearl",
-        "Beetle Grub", "Centipede", "Chocolate Fish", "Coal", "Colossal Ink Bait", "Coral", "Crawlurion", "Cricket", "Crystal Bananas",
-        "Deep Coral", "Dragonfly", "Earthworm", "Ember Berries", "Fish Head", "Flakes", "Gale Grub", "Garbage", "Glass Beetle", "Glowworm",
+    private static readonly string[] KnownBaits = new[] { "Ant", "Astrolure", "Aurora Bait", "Bagel", "Barnacle Cluster", "Beach Ball", "Beached Pearl",
+        "Beetle Grub", "Candy Cane Cluster", "Centipede", "Chocolate Fish", "Coal", "Colossal Ink Bait", "Coral", "Crawlurion", "Cricket", "Crystal Bananas",
+        "Deep Coral", "Dragonfly", "Earthworm", "Ember Berries", "Fish Head", "Flakes", "Gale Grub", "Garbage", "Gingerbread Grub", "Glass Beetle", "Glowworm", "Golden Coin",
         "Golden Shrimp Bait", "Golden Tentacle", "Golden Worm", "Hangman's Hook", "Holly Berry", "Hourglass Bait", "Insect", "Instant Catcher",
-        "Kraken Tentacle", "Lagoon Leech", "Luminous Larva", "Lushroom", "Maggot", "Magnet", "Meteor", "Minnow", "Mist Worm", "Moonhaze",
-        "Neuro Slug", "Night Shrimp", "Nightmare Larva", "Nullbit", "Peppermint Worm", "Phantom Leech", "Rapid Catcher", "Sapphire Krill",
-        "Seaweed", "Shark Head", "Shrimp", "Singularity", "Snail", "Snare", "Squid", "Stag Beetle", "Stud Bait", "Super Flakes", "Taco", "Toxic Jelly Core",
-        "Truffle Worm", "Tryhard Worm", "Umbrella", "Weird Algae", "Whale Bait", "Worm" }.Select(n => n + BaitSuffix).ToArray();
+        "Kraken Tentacle", "Lagoon Leech", "Luminous Larva", "Lushroom", "Maggot", "Magnet", "Meteor", "Mini Pinecones", "Minnow", "Mist Worm", "Mistletoe Cluster", "Moonhaze",
+        "Neuro Slug", "Night Shrimp", "Nightmare Larva", "Nullbit", "Peppermint Worm", "Phantom Leech", "Pumpkin Pie Bits", "Rapid Catcher", "Sapphire Krill",
+        "Seaweed", "Shark Head", "Shrimp", "Singularity", "Snail", "Snare", "Squid", "Stag Beetle", "Stud Bait", "Stuffing Pieces", "Super Flakes", "Taco", "Toxic Jelly Core",
+        "Truffle Worm", "Tryhard Worm", "UFO", "Umbrella", "Weird Algae", "Whale Bait", "Worm" }.Select(n => n + BaitSuffix).ToArray();
 
     // Fish that crates were seen to give.
     private static readonly string[] KnownFish = ["Abyssacuda", "Amberjack", "Arapaima", "Barracuda", "Carp", "Chub", "Cod", "Gudgeon", "Haddock",
@@ -549,6 +652,8 @@ internal static partial class CrateRewardReader
     [GeneratedRegex(@"x\s*([\ddGbOolIiSsBZz.,]+)\W*[\[\(\{fI1l|]\s*(\w.*?Crate)", RegexOptions.IgnoreCase)] private static partial Regex PromptText();
     [GeneratedRegex(@"\b[xX]\s*(\d[\d.,]*|[GbOolISsBZz]+(?=\s))\s*([^\d\s].*)$")] private static partial Regex CountText();
     [GeneratedRegex(@"^(?:\W*([\d.,]+)\s*[Cc]\s*[$Ss5]|\W*\+\s*(?<1>[\d.,]+)\s*(?:[Cc]|\s0))\W*$")] private static partial Regex MoneyText();
+    [GeneratedRegex(@"^\W*([\d.,]+)\s*[Ss]\s*[$Ss5]\W*$")] private static partial Regex ShadyMoneyText();
+    [GeneratedRegex(@"^\W*\+\s*([\d.,]+)\s*(?:(?:\s[^Cc\s])?\s*\$|\sS)\W*$")] private static partial Regex SomeMoneyText();
     [GeneratedRegex(@"(Crate|Crae|Crat)$|^Opened|^ate$", RegexOptions.IgnoreCase)] private static partial Regex HeadingText();
     [GeneratedRegex(@"^(\d{1,3})\s*([A-Z].* \(Bait\))$")] private static partial Regex BareCountText();
     [GeneratedRegex(@"[^A-Za-z]")] private static partial Regex NotLetters();
