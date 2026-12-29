@@ -300,7 +300,8 @@ public class CrateWorkflowTests
         public readonly List<string> Actions = [];
         public Screen Screen = Screen.World;
         public string? Held, Quantity;
-        public bool Missing, Filtered;
+        public bool Missing, Filtered, Focused, EnterKeepsFocus;
+        public string Search = "";
         public int Yeses, Opened, LostKeys, LostWorldClicks, LostYeses;
         public bool OpeningDoesNothing, FieldRejectsText, SearchFails, HiddenButtons;
         public string? Unopenable;
@@ -334,12 +335,15 @@ public class CrateWorkflowTests
         {
             Actions.Add("key " + key);
             if (LostKeys > 0) { LostKeys--; return; }
+            if (key == '\r') { Focused &= EnterKeepsFocus; return; }
+            if (Focused) { Search += key; Filtered = false; return; }
             if (Screen == Screen.Dialog) return;
             Screen = Screen == Screen.Bag ? Screen.World : Screen.Bag;
         }
         public void Click(Point p)
         {
             Actions.Add($"click {p.X},{p.Y}");
+            Focused = Screen == Screen.Bag && p.X == 58;
             if (Screen == Screen.Bag && p.X >= 100) Held = Held == Stacks[p.X - 100] ? null : Stacks[p.X - 100];
             else if (Screen == Screen.World && p == Center && Held != null && Held != Unopenable)
             {
@@ -359,7 +363,7 @@ public class CrateWorkflowTests
         public void Type(string text)
         {
             Actions.Add("type " + text);
-            if (Screen == Screen.Bag) Filtered = !SearchFails;
+            if (Screen == Screen.Bag) { Search = text; Filtered = !SearchFails; }
             else if (Screen == Screen.Dialog && !FieldRejectsText) Quantity = text;
         }
     }
@@ -582,6 +586,18 @@ public class CrateWorkflowTests
         if (problem == "missing") Assert.Empty(game.Actions);
         if (problem == "bag") Assert.DoesNotContain(game.Actions, a => a.StartsWith("click"));
         if (problem == "quantity") Assert.Equal(0, game.Yeses);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheKeyThatClosesAnEmptyInventoryIsNotLeftInTheSearchField(bool enterKeepsFocus)
+    {
+        var game = new Game { EnterKeepsFocus = enterKeepsFocus };
+        var (result, _) = Play(game, search: "workshop present");
+        Assert.Equal(ActionOutcome.ConfirmedSuccess, result.Outcome);
+        Assert.Equal(Screen.World, game.Screen);
+        if (!enterKeepsFocus) Assert.Equal("workshop present", game.Search);
     }
 
     [Fact]
