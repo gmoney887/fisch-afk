@@ -551,7 +551,7 @@ public static class CrateWorkflow
                 }
                 again = true;
                 key('g');
-            }, 3, 2000);
+            }, 2, 2000);
         }
 
         // Returns null once the filtered inventory is open and has stopped moving.
