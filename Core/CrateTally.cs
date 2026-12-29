@@ -23,7 +23,8 @@ public interface ICrateObserver
 /// Counts the crates and items of one run. The workflow only waits for small crops to be copied:
 /// reading them takes longer than a click should, so it happens in the background.
 /// </summary>
-internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]> read) : ICrateObserver, IDisposable
+/// <param name="search">The searched text when the run is not about crates.</param>
+internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]> read, string? search = null) : ICrateObserver, IDisposable
 {
     private sealed class Stack
     {
@@ -83,7 +84,7 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
                 using (image)
                 {
                     if (stack.Items is { Count: > 0 } && stack.Items.All(i => i.Certain)) continue;
-                    if (CrateRewardReader.ReadNewest(image, viewportHeight, read) is not { } items) continue;
+                    if (CrateRewardReader.ReadNewest(image, viewportHeight, read, search == null ? null : stack.Crate ?? search) is not { } items) continue;
                     if (image != looks[0].Image && items.Count > 0 && Shows(items, previous?.Items)) continue;
                     stack.Items = stack.Items == null ? items : CrateRewardReader.Merge(stack.Items, items);
                 }
@@ -118,7 +119,7 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
             Queue(() =>
             {
                 string? crate = null;
-                try { using (image) crate = CrateRewardReader.ReadCell(image, read); }
+                try { using (image) crate = search ?? CrateRewardReader.ReadCell(image, read); }
                 finally { lock (_gate) _skipped.Add(crate ?? "Unread crate type"); }
             });
     }
@@ -148,9 +149,10 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
             text.AppendLine().AppendLine(title);
             foreach (var (name, count) in totals) text.AppendLine(name is "C$" or "S$" ? $"  {count:N0} {name}" : $"  {count:N0} × {name}");
         }
+        string unreadType = search == null ? "Unread crate type" : "Unread item type";
         var summary = new StringBuilder();
-        summary.AppendLine($"Opened {Plural(stacks.Sum(s => s.Crates), "crate")} from {Plural(stacks.Length, "stack")}.");
-        Section(summary, "Crates opened", stacks.Select(s => (s.Crate ?? "Unread crate type", s.Crates)));
+        summary.AppendLine($"Opened {Plural(stacks.Sum(s => s.Crates), search == null ? "crate" : "item")} from {Plural(stacks.Length, "stack")}.");
+        Section(summary, search == null ? "Crates opened" : "Items opened", stacks.Select(s => (s.Crate ?? unreadType, s.Crates)));
         Section(summary, "Items obtained", stacks.SelectMany(s => s.Items ?? []).Select(i => (i.Name, i.Count)));
         Section(summary, "Stacks that could not be opened", skipped.Select(s => (s, 1)));
         int unread = stacks.Count(s => s.Items == null);

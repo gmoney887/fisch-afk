@@ -41,6 +41,7 @@ internal static partial class CrateRewardReader
             foreach (var line in read(view, scale / unit))
             {
                 var match = PromptText().Match(Clean(string.Join(' ', line.Select(w => w.Text))));
+                if (!match.Success) match = OtherPromptText().Match(Clean(string.Join(' ', line.Select(w => w.Text))));
                 if (!match.Success || Number(match.Groups[1].Value) is not { } count) continue;
                 string crate = Tidy(match.Groups[2].Value);
                 readings.Add((Known(crate, KnownCrates) ?? crate, count));
@@ -49,6 +50,18 @@ internal static partial class CrateRewardReader
             if (readings.Count > 1 && readings.GroupBy(r => r).Any(g => g.Count() > 1)) break;
         }
         return readings.Count == 0 ? null : (MostCommon(readings.Select(r => r.Crate)), MostCommon(readings.Select(r => r.Count)));
+    }
+
+    /// <summary>Whether the prompt asks to open something, whatever that is.</summary>
+    public static bool AsksToOpen(Mat prompt, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read)
+    {
+        double unit = viewportHeight / 1369.0;
+        foreach (var (prepare, scale) in PromptViews)
+        {
+            using var view = prepare(prompt, unit);
+            if (read(view, scale / unit).Any(line => OpenText().IsMatch(Clean(string.Join(' ', line.Select(w => w.Text)))))) return true;
+        }
+        return false;
     }
 
     /// <summary>The crate type in the white part of an inventory cell's label, or null when it is not readable.</summary>
@@ -77,7 +90,8 @@ internal static partial class CrateRewardReader
     /// The items of the newest notification, or null when it is not readable. Empty means that the
     /// notification names a crate without listing an item, as cosmetic crates do.
     /// </summary>
-    public static List<Item>? ReadNewest(Mat region, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read)
+    /// <param name="opened">What was opened, when that is not a crate. Its name then marks the heading as well.</param>
+    public static List<Item>? ReadNewest(Mat region, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read, string? opened = null)
     {
         if (viewportHeight < 1300)
         {
@@ -85,22 +99,22 @@ internal static partial class CrateRewardReader
             using var enlarged = new Mat();
             double scale = 1369.0 / viewportHeight;
             Cv2.Resize(region, enlarged, default, scale, scale, InterpolationFlags.Cubic);
-            return ReadNewest(enlarged, 1369, read);
+            return ReadNewest(enlarged, 1369, read, opened);
         }
         int usual = Math.Min(region.Height, (int)(UsualHeight * viewportHeight));
         using var lower = new Mat(region, new Rect(0, region.Height - usual, region.Width, usual));
-        var items = ReadNewest(lower, viewportHeight, read, [], out bool continues, out var views);
+        var items = ReadNewest(lower, viewportHeight, read, opened, [], out bool continues, out var views);
         if (items != null || !continues || usual == region.Height) return items;
         // What was read of the lower part still counts. Its uppermost row can be cut off.
         int above = region.Height - usual;
         var known = views.Select(v => v.Where(r => r.Middle > 14 * viewportHeight / 1369.0)
             .Select(r => r with { Bounds = r.Bounds + new Point(0, above) }).ToList()).ToList();
-        return ReadNewest(region, viewportHeight, read, known, out _, out _);
+        return ReadNewest(region, viewportHeight, read, opened, known, out _, out _);
     }
 
     /// <param name="known">What other views read of the same region.</param>
     /// <param name="continues">Whether item rows without a heading reach the top of the region.</param>
-    private static List<Item>? ReadNewest(Mat region, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read, List<List<Row>> known,
+    private static List<Item>? ReadNewest(Mat region, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read, string? opened, List<List<Row>> known,
         out bool continues, out List<List<Row>> views)
     {
         continues = false;
@@ -110,7 +124,7 @@ internal static partial class CrateRewardReader
         foreach (var (prepare, scale) in Views)
         {
             using var view = prepare(region, unit);
-            views.Add(Rows(read(view, scale / unit), region.Size(), unit, prepare.Method.Name));
+            views.Add(Rows(read(view, scale / unit), region.Size(), unit, prepare.Method.Name, opened));
             // Complete views that agree are enough, if they were not prepared in the same way:
             // those can make the same mistake.
             if (Complete(views[^1], region.Height - LowestRow * unit, unit) is not { } items) continue;
@@ -119,7 +133,7 @@ internal static partial class CrateRewardReader
                 && !views[^1].TakeWhile(r => !r.Heading).Any(r => MissesAmount(region, r, unit))) return items;
         }
         // Something is behind the text. The heading is the brightest text there, so it can still be found.
-        using (var heading = White(region, unit)) views.Add(Rows(read(heading, 2 / unit), region.Size(), unit, nameof(White)));
+        using (var heading = White(region, unit)) views.Add(Rows(read(heading, 2 / unit), region.Size(), unit, nameof(White), opened));
         continues = views.Any(v => v.Count(r => r.Count != null) >= 8 && v.Any(r => r.Count != null && r.Middle < 60 * unit));
         return Combine(region, [.. views, .. known], unit, read);
     }
@@ -570,7 +584,7 @@ internal static partial class CrateRewardReader
     }
 
     /// <summary>The rows that end at the right margin, from the lowest one upwards.</summary>
-    private static List<Row> Rows(AppraisalTextReader.Word[][] lines, Size region, double unit, string view)
+    private static List<Row> Rows(AppraisalTextReader.Word[][] lines, Size region, double unit, string view, string? opened)
     {
         // Recognition can split one row where the gap is wide. Join those parts again.
         var rows = new List<(string Text, Rect Bounds)>();
@@ -584,9 +598,18 @@ internal static partial class CrateRewardReader
         }
         return rows.Where(r => region.Width - r.Bounds.Right < 50 * unit || r.Text.StartsWith("Opened", StringComparison.Ordinal))
             .Select(r => Row.Parse(r.Text, r.Bounds) with { View = view })
+            .Select(r => opened != null && r is { Name: { } name, Count: null } && Ends(name, opened) ? r with { Name = null, Heading = true } : r)
             // Money that was just received also floats by below the list, in large digits.
             .Where(r => r.Name is not (Money or ShadyMoney or SomeMoney) || r.Middle < region.Height - (LowestRow - 14) * unit)
             .OrderByDescending(r => r.Middle).ToList();
+    }
+
+    // Whether text ends with a name, which modifiers can come before.
+    private static bool Ends(string text, string name)
+    {
+        string letters = NotLetters().Replace(text, "").ToLowerInvariant(), end = NotLetters().Replace(name, "").ToLowerInvariant();
+        return end.Length > 3 && letters.Length >= end.Length - 1 &&
+            Core.AppraisalWorkflow.Distance(letters[^Math.Min(letters.Length, end.Length)..], end) <= end.Length / 5;
     }
 
     private static int Middle(Rect r) => r.Y + r.Height / 2;
@@ -650,6 +673,9 @@ internal static partial class CrateRewardReader
 
     // The opening bracket is required, because it is easily read as one more digit: "x1 [Common" as "x11Common".
     [GeneratedRegex(@"x\s*([\ddGbOolIiSsBZz.,]+)\W*[\[\(\{fI1l|]\s*(\w.*?Crate)", RegexOptions.IgnoreCase)] private static partial Regex PromptText();
+    // Any other name has to be followed by what is left of "]?".
+    [GeneratedRegex(@"\b[O0]pen\s*x\s*([\ddGbOolIiSsBZz.,]+)\W*[\[\(\{fI1l|]\s*([A-Za-z][\w' -]*\w)\s*[\]\)\}|]\W*$", RegexOptions.IgnoreCase)] private static partial Regex OtherPromptText();
+    [GeneratedRegex(@"\b[O0]pen\s*x\s*[\ddGbOolIiSsBZz]", RegexOptions.IgnoreCase)] private static partial Regex OpenText();
     [GeneratedRegex(@"\b[xX]\s*(\d[\d.,]*|[GbOolISsBZz]+(?=\s))\s*([^\d\s].*)$")] private static partial Regex CountText();
     [GeneratedRegex(@"^(?:\W*([\d.,]+)\s*[Cc]\s*[$Ss5]|\W*\+\s*(?<1>[\d.,]+)\s*(?:[Cc]|\s0))\W*$")] private static partial Regex MoneyText();
     [GeneratedRegex(@"^\W*([\d.,]+)\s*[Ss]\s*[$Ss5]\W*$")] private static partial Regex ShadyMoneyText();

@@ -364,11 +364,11 @@ public class CrateWorkflowTests
         }
     }
 
-    private static (WorkflowResult Result, long Milliseconds) Play(Game game, int limit = 999, ICrateObserver? observer = null)
+    private static (WorkflowResult Result, long Milliseconds) Play(Game game, int limit = 999, ICrateObserver? observer = null, string search = CrateWorkflow.CrateSearch)
     {
         var clock = new Clock();
         var result = CrateWorkflow.Run(game, () => { clock.Delay(30, default); return new Mat(100, 100, MatType.CV_8UC3, Scalar.Black); },
-            ms => clock.Delay(ms, default), game.Click, game.Key, (text, _) => game.Type(text), default, clock: clock, limit: limit, observer: observer);
+            ms => clock.Delay(ms, default), game.Click, game.Key, (text, _) => game.Type(text), default, clock: clock, limit: limit, observer: observer, search: search);
         return (result, clock.Timestamp);
     }
 
@@ -466,6 +466,29 @@ public class CrateWorkflowTests
         Assert.Equal(ActionOutcome.Unknown, result.Outcome);
         Assert.Equal("Opened 3 crate stack(s). 1 could not be opened.", result.Evidence);
         Assert.Equal(["stack 1"], game.Stacks);
+        Assert.Equal(Screen.World, game.Screen);
+    }
+
+    [Fact]
+    public void AnyOtherSearchTextIsTypedAndOpenedTheSameWay()
+    {
+        var game = WithStacks(5);
+        var (result, _) = Play(game, search: "workshop present");
+        Assert.Equal(ActionOutcome.ConfirmedSuccess, result.Outcome);
+        Assert.EndsWith("opened 5 stack(s)", result.Evidence);
+        Assert.Single(game.Actions, "type workshop present");
+        Assert.DoesNotContain("type crate", game.Actions);
+    }
+
+    [Fact]
+    public void ASearchThatFindsItemsWithoutADialogEndsBeforeUsingThemAllUp()
+    {
+        var game = WithStacks(9);
+        game.LostWorldClicks = int.MaxValue;
+        var (result, _) = Play(game, search: "totem");
+        Assert.Equal(ActionOutcome.Unknown, result.Outcome);
+        Assert.Contains("does not seem to find items that can be opened", result.Evidence);
+        Assert.Equal(4, game.Actions.Count(a => a == $"click {Game.Center.X},{Game.Center.Y}")); // Two tries for each of two stacks.
         Assert.Equal(Screen.World, game.Screen);
     }
 
