@@ -67,11 +67,27 @@ public sealed class MissedFishTests : IDisposable
     private static AppraisalTextReader.Word[][] Lines(params string[] rows) => rows.Select((r, i) =>
         new[] { new AppraisalTextReader.Word(r, new Rect(16, 100 + 14 * i, 400, 12)) }).ToArray();
 
+    private static AppraisalTextReader.Word[][] Words(params string[] rows) => rows.Select((r, i) =>
+        r.Split(' ').Select((w, n) => new AppraisalTextReader.Word(w, new Rect(32 + 16 * string.Join(' ', r.Split(' ')[..n]).Length, 6 + 28 * i, 16 * w.Length, 24))).ToArray()).ToArray();
+
+    [Theory] [InlineData(1369)] [InlineData(1080)] [InlineData(720)]
+    public void AFaintBannerBehindTheBarStillGivesTheStreak(int height)
+    {
+        using var source = Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "reel_streak_ended.png"));
+        using var top = new Mat(source, new Rect(0, 0, source.Width, (int)(1369 * .11)));
+        using var banner = new Mat();
+        Cv2.Resize(top, banner, default, height / 1369.0, height / 1369.0, InterpolationFlags.Area);
+        var reader = new AppraisalTextReader();
+        Assert.Equal(3557, MissedFishReader.BannerStreak(banner, height, (image, scale) => reader.Read(image, scale, CancellationToken.None)));
+    }
+
     [Fact]
     public async Task MissesAreKeptByNameAndNeverCountedTwice()
     {
         string[] chat = ["[System] Angler's catch streak of 25 has ended while", "catching a Shiny Garland Glowfish."];
-        var log = new MissedFishLog(_directory, (image, _) => image.Rows < 90 ? Lines("Your catch streak of 25 has ended.") : Lines(chat));
+        // Only the middle of the banner is read, and the message is read a second time in a close look at twice the size.
+        var log = new MissedFishLog(_directory, (image, _) => image.Cols < 500 ? Lines("Your catch streak of 25 has ended.")
+            : image.Rows > 90 ? Lines(chat) : Words(chat));
         Mat Banner() => new(80, 600, MatType.CV_8UC3, Scalar.Black);
         Mat Chat() => new(480, 560, MatType.CV_8UC3, Scalar.Black);
         var time = new DateTime(2026, 12, 28, 16, 28, 0);
