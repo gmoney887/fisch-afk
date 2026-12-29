@@ -102,9 +102,9 @@ public sealed class IncidentEvidenceArchive : IDisposable
 
     private void MakeRoom()
     {
-        // A reservation marks a clip that is still being written, or that a crash cut off. Those stay.
+        // A reservation marks a clip that is still being written. After a day it is one that a crash cut off.
         var finished = new Queue<string>(Directory.GetDirectories(_root, "incident_*").Order(StringComparer.Ordinal)
-            .Where(d => !File.Exists(Path.Combine(d, "reservation.json"))));
+            .Where(d => !File.Exists(Path.Combine(d, "reservation.json")) || DateTime.UtcNow - Directory.GetLastWriteTimeUtc(d) > TimeSpan.FromDays(1)));
         while (finished.TryDequeue(out string? oldest) &&
             (Directory.GetDirectories(_root, "incident_*").Length >= _limits.Incidents ||
             RecordingStorageBudget.IncidentBytes(_root) + _limits.IncidentBytes + 256 * 1024 > _limits.ArchiveBytes))

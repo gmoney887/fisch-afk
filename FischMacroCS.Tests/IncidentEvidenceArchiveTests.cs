@@ -57,7 +57,11 @@ public sealed class IncidentEvidenceArchiveTests : IDisposable
         string clips = Path.Combine(_root, IncidentEvidenceArchive.MissedFishFolder);
         string broken = Path.Combine(clips, "incident_20260101_000000_000_broken");
         Directory.CreateDirectory(broken);
-        File.WriteAllText(Path.Combine(broken, "reservation.json"), "{\"Bytes\":0}");
+        File.WriteAllText(Path.Combine(broken, "reservation.json"), "{\"Bytes\":0}"); // Still being written.
+        string crashed = Path.Combine(clips, "incident_20250101_000000_000_crashed");
+        Directory.CreateDirectory(crashed);
+        File.WriteAllText(Path.Combine(crashed, "reservation.json"), "{\"Bytes\":0}");
+        Directory.SetLastWriteTimeUtc(crashed, DateTime.UtcNow.AddDays(-2));
         using (var archive = new IncidentEvidenceArchive(Session, JsonSerializer.SerializeToElement(new { BuildVersion = "test-build" }), 1000,
             IncidentEvidenceArchive.MissedFishLimits with { Incidents = 3 }, folder: IncidentEvidenceArchive.MissedFishFolder,
             isIncident: IncidentEvidenceArchive.IsMissedFish))
@@ -73,6 +77,7 @@ public sealed class IncidentEvidenceArchiveTests : IDisposable
         }
         Assert.True(Directory.Exists(incident));
         Assert.True(Directory.Exists(broken));
+        Assert.False(Directory.Exists(crashed));
         var kept = Directory.GetDirectories(clips, "incident_*").Where(d => d != broken).Order().ToArray();
         Assert.Equal(2, kept.Length);
         Assert.True(File.Exists(Path.Combine(kept[0], "start3.png")));

@@ -828,6 +828,7 @@ public class FishingEngine : IDisposable
             _operationCancellation, limit, progress);
         if (!outcome.Contains("Found ", StringComparison.Ordinal) && !outcome.Contains("Roll limit reached", StringComparison.Ordinal))
         {
+            StorageCleanup.TrimAppraisalProblems(Path.Combine(AppDataPaths.Root, "appraisal-debug"), StorageCleanup.AppraisalProblems - 1);
             string? saved = vision.SaveProblem(AppDataPaths.FilePath(Path.Combine("appraisal-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss"))));
             if (vision.LastProblem.Length > 0) outcome += $" Last look: {vision.LastProblem}.";
             if (saved != null) outcome += $" Saved what it saw to {saved}.";

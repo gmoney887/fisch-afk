@@ -37,7 +37,7 @@ public sealed class FlightRecorder : IDisposable
     public FlightRecorder(string? customDir, int maxRecordings, IncidentArchiveLimits? incidentLimits)
     {
         _baseDir = customDir ?? AppDataPaths.FilePath("recordings");
-        _incidentLimits = incidentLimits;
+        _incidentLimits = incidentLimits ?? new IncidentArchiveLimits(ReplaceOldest: true);
         MaxRecordingsToKeep = maxRecordings;
     }
     public void StartSession(int frameWidth, int frameHeight, object? metadata = null, bool demonstration = false)
@@ -287,6 +287,8 @@ public sealed class FlightRecorder : IDisposable
         try
         {
             if (!Directory.Exists(_baseDir)) return;
+            // Reports share the budget below, so old ones must not cost new recordings.
+            StorageCleanup.TrimReports(_baseDir);
             bool writersIdle;
             string? activeDir;
             lock (_gate)
