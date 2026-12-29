@@ -66,6 +66,11 @@ public class CrateTallyTests
     [InlineData("x3 (nstant Catcher (Balt)", "Instant Catcher (Bait)", 3)]
     [InlineData("x6SeaweeU(Bäit)", "Seaweed (Bait)", 6)]
     [InlineData("+92 C", "C$", 92)]
+    [InlineData("+52 Peppermints", "Peppermints", 52)]
+    [InlineData("+1,208 Pepperrnints", "Peppermints", 1208)]
+    [InlineData("x2 Peppermint Mocha", "Peppermint Mocha", 2)]
+    [InlineData("Snowball Pufferflsh", "Snowball Pufferfish", 1)]
+    [InlineData("Christmas Lights", "Christmas Lights", 1)]
     [InlineData("+63 0", "C$", 63)]
     [InlineData("x5 SharkHead (Bai0", "Shark Head (Bait)", 5)]
     [InlineData("x2 Seaweed (Baitb", "Seaweed (Bait)", 2)]
@@ -100,6 +105,18 @@ public class CrateTallyTests
     [Fact]
     public void ALostLowestRowIsReportedInsteadOfLost() =>
         Assert.Equal([new("C$", 114), new("Unread item", 1, false)], Newest([Line("Opened Common Crate", 428), Line("+114 C$", 454)]));
+
+    [Fact]
+    public void PeppermintsAlwaysHaveAnAmount()
+    {
+        AppraisalTextReader.Word[][] View(string text) => [Line("Opened Workshop Present", 448), Line(text, 474)];
+        // The sign is read as a digit in one kind of view.
+        Assert.Equal([new("Peppermints", 52)], Newest(View("+52 Peppermints"), View("+52 Peppermints"), View("452 Peppermints"), View("+52 Peppermints"), View("+52 Peppermints"), View("452 Peppermints")));
+        Assert.All(Newest(View("Peppermints"))!, i => Assert.False(i.Certain));
+        // The last ones float by below the list in large letters.
+        Assert.Equal([new("Peppermints", 69), new("Sugar Cookie", 1)],
+            Newest([Line("Opened Workshop Present", 428), Line("+69 Peppermints", 454), Line("Sugar Cookie", 474), Line("+20 Peppermints", 514)]));
+    }
 
     [Fact]
     public void AnAmountThatMayHaveLostADigitIsUncertain()

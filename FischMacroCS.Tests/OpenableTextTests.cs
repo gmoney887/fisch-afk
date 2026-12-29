@@ -23,6 +23,75 @@ public class OpenableTextTests
         return frame;
     }
 
+    // The list of the same panel, scrolled down so that its rows sit higher. Parts of a row are cut off at the top.
+    private static Mat Scrolled(int width, int height, int by)
+    {
+        using var native = Presents((int)Math.Round(width * 1369.0 / height), 1369);
+        int left = native.Width / 2 - 331, top = 932 + 18 + 74;
+        using (var list = new Mat(native, new Rect(left + 20, top, 624, 280)))
+        {
+            using var before = list.Clone();
+            using var kept = new Mat(before, new Rect(0, by, 624, 280 - by));
+            using var target = new Mat(list, new Rect(0, 0, 624, 280 - by));
+            kept.CopyTo(target);
+            // The next row comes up from below.
+            using var next = new Mat(before, new Rect(0, 280 - 69 - 2, 624, by));
+            using var end = new Mat(list, new Rect(0, 280 - by, 624, by));
+            next.CopyTo(end);
+        }
+        var frame = new Mat();
+        Cv2.Resize(native, frame, new Size(width, height), 0, 0, height < 1369 ? InterpolationFlags.Area : InterpolationFlags.Cubic);
+        return frame;
+    }
+
+    [Theory]
+    [MemberData(nameof(Windows))]
+    public void TheRowsAreFoundWhereverTheListIsScrolled(int width, int height)
+    {
+        double unit = height / 1369.0;
+        foreach (int by in new[] { 0, 9, 25, 41, 57 })
+        {
+            using var frame = Scrolled(width, height, by);
+            using var text = new OpenableText("workshop present", (_, _) => Words("workshop present"));
+            using var vision = Vision(text);
+            double first = 932 + 129 - by + (by > 0 ? 69 : 0);
+            for (int cell = 0; cell < 27; cell++)
+            {
+                var point = vision.Crate(frame, cell);
+                Assert.NotNull(point);
+                Assert.True(Math.Abs(point.Value.Y - (first + cell / 9 * 69) * unit) <= 4 * unit + 1, $"{by}: cell {cell} at {point.Value.Y / unit}, not {first + cell / 9 * 69}");
+            }
+            // Fill the corners of one cell, as the game does when it is selected.
+            int selected = 12;
+            var middle = vision.Crate(frame, selected)!.Value;
+            double x = middle.X, y = (first + selected / 9 * 69) * unit, half = 33 * unit, leg = 11 * unit;
+            foreach (var (sx, sy) in new[] { (-1, -1), (1, -1), (-1, 1), (1, 1) })
+                Cv2.FillConvexPoly(frame, new[] { new Point(x + sx * half, y + sy * half), new Point(x + sx * (half - leg), y + sy * half), new Point(x + sx * half, y + sy * (half - leg)) }, new Scalar(230, 90, 60));
+            Assert.Equal([selected], Enumerable.Range(0, 27).Where(n => vision.Selected(frame, vision.Crate(frame, n)!.Value)));
+        }
+    }
+
+    // The search before this one had a longer list, so this one was still scrolled down when it was first shown.
+    [Fact]
+    public void AListThatWasLeftScrolledIsReadFromItsFirstWholeRow()
+    {
+        using var panel = Fixture("openable_holiday_scrolled.png");
+        using var native = new Mat(1369, 3440, MatType.CV_8UC3, new Scalar(30, 20, 20));
+        using (var place = new Mat(native, new Rect(1389, 932, panel.Width, panel.Height))) panel.CopyTo(place);
+        foreach (int height in new[] { 1369, 1080, 1009 })
+        {
+            using var frame = new Mat();
+            double unit = height / 1369.0;
+            Cv2.Resize(native, frame, new Size((int)Math.Round(3440 * unit), height), 0, 0, InterpolationFlags.Area);
+            using var text = new OpenableText("holiday present", (_, _) => Words("holiday present"));
+            using var vision = Vision(text);
+            var cells = Enumerable.Range(0, 20).Select(n => vision.Crate(frame, n)).ToArray();
+            Assert.Null(cells[19]); // Two whole rows and one stack.
+            for (int cell = 0; cell < 19; cell++)
+                Assert.InRange(cells[cell]!.Value.Y, (932 + 134 + cell / 9 * 69 - 4) * unit - 1, (932 + 134 + cell / 9 * 69 + 4) * unit + 1);
+        }
+    }
+
     private static CrateVision Vision(IOpenableText text) => new(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Workflows"), search: text);
 
     private static AppraisalTextReader.Word[][] Words(string text) => [[new(text, new Rect(0, 0, 10, 10))]];

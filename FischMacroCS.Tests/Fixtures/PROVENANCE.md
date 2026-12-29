@@ -521,3 +521,5 @@ keeps being read in the last marker's rows while the marker is hidden.
 Garret took on December 28, 2026, with 36 stacks found by "workshop present".
 The hotbar, side menus and scenery around it are left out. No player names or chat.
 Tests place it in the middle of a window and derive the other sizes from it.
+`openable_holiday_scrolled.png` is the same part of a screenshot from December 29,
+2026: "holiday present" found 28 stacks, and the list was scrolled down.
