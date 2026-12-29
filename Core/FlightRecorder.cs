@@ -36,7 +36,7 @@ public sealed class FlightRecorder : IDisposable
     public FlightRecorder(string? customDir = null, int maxRecordings = 25) : this(customDir, maxRecordings, null) { }
     public FlightRecorder(string? customDir, int maxRecordings, IncidentArchiveLimits? incidentLimits)
     {
-        _baseDir = customDir ?? AppDataPaths.FilePath("recordings");
+        _baseDir = customDir ?? AppDataPaths.StoragePath("recordings");
         _incidentLimits = incidentLimits;
         MaxRecordingsToKeep = maxRecordings;
     }

@@ -20,7 +20,7 @@ public partial class SubmitRecordingDialog : Window
         InitializeComponent();
         _settings = settings ?? engine?.Config ?? Settings.Load();
         TxtRepository.Text = _settings.DiagnosticsRepository;
-        string root = recordingsRoot ?? engine?.Recorder.RecordingsDirectory ?? AppDataPaths.FilePath("recordings");
+        string root = recordingsRoot ?? engine?.Recorder.RecordingsDirectory ?? AppDataPaths.StoragePath("recordings");
         LstSessions.ItemsSource = AppDataPaths.RecordingRoots(root)
             .Where(Directory.Exists).SelectMany(Directory.GetDirectories)
             .Where(d => File.Exists(Path.Combine(d, "summary.txt")))

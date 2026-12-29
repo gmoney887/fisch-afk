@@ -828,8 +828,8 @@ public class FishingEngine : IDisposable
             _operationCancellation, limit, progress);
         if (!outcome.Contains("Found ", StringComparison.Ordinal) && !outcome.Contains("Roll limit reached", StringComparison.Ordinal))
         {
-            StorageCleanup.TrimAppraisalProblems(Path.Combine(AppDataPaths.Root, "appraisal-debug"), StorageCleanup.AppraisalProblems - 1);
-            string? saved = vision.SaveProblem(AppDataPaths.FilePath(Path.Combine("appraisal-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss"))));
+            StorageCleanup.TrimAppraisalProblems(Path.Combine(AppDataPaths.Storage, "appraisal-debug"), StorageCleanup.AppraisalProblems - 1);
+            string? saved = vision.SaveProblem(AppDataPaths.StoragePath(Path.Combine("appraisal-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss"))));
             if (vision.LastProblem.Length > 0) outcome += $" Last look: {vision.LastProblem}.";
             if (saved != null) outcome += $" Saved what it saw to {saved}.";
         }
@@ -3629,7 +3629,7 @@ public class FishingEngine : IDisposable
                 SessionLogger.Instance.LogError("WorkerLoop Error", ex);
                 try
                 {
-                    string errPath = AppDataPaths.FilePath("engine_error.log");
+                    string errPath = AppDataPaths.StoragePath("engine_error.log");
                     System.IO.File.AppendAllText(errPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [WorkerLoop Error] {ex}\n");
                 }
                 catch { }

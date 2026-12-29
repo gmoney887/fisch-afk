@@ -750,6 +750,12 @@
                                         </StackPanel>
 
                                     </WrapPanel>
+                                    <TextBlock Text="Recordings, clips, missed fish and logs are stored in:" TextWrapping="Wrap" Foreground="#CBD5E1" FontSize="11" Margin="0,2,0,2"/>
+                                    <TextBlock x:Name="TxtStorageFolder" TextWrapping="Wrap" Foreground="#94A3B8" FontSize="11" Margin="0,0,0,6"/>
+                                    <WrapPanel>
+                                        <Button x:Name="BtnChangeStorage" Click="BtnChangeStorage_Click" Content="Change folder" Margin="0,0,6,6" ToolTip="Store them on another drive, for example D:"/>
+                                        <Button x:Name="BtnDefaultStorage" Click="BtnDefaultStorage_Click" Content="Use default" Margin="0,0,0,6" ToolTip="Store them in the app's own folder in AppData"/>
+                                    </WrapPanel>
                                 </StackPanel>
                             </Expander>
                         </StackPanel>

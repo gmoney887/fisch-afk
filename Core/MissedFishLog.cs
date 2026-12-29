@@ -23,7 +23,7 @@ internal sealed class MissedFishLog(string? directory = null, Func<Mat, double, 
     public sealed record Fight(string? Session, long Timestamp, string Reel, double Seconds, int Reels, string Build);
 
     private const int PicturesToKeep = 200;
-    private readonly string _directory = directory ?? Path.Combine(AppDataPaths.Root, "missed-fish");
+    private readonly string _directory = directory ?? Path.Combine(AppDataPaths.Storage, "missed-fish");
     private readonly object _gate = new();
     private readonly Lazy<Func<Mat, double, AppraisalTextReader.Word[][]>> _read = new(() => read ?? Recognition());
     private Task _work = Task.CompletedTask;

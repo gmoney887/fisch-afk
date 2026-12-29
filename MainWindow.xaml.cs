@@ -151,6 +151,7 @@ public partial class MainWindow : Window
         SelectComboItem(CmbReEquipKey, _settings.ReEquipHotkey);
         ChkEnableRecording.IsChecked = _settings.EnableRecording;
         TxtMaxRecordings.Text = _settings.MaxRecordingsToKeep.ToString();
+        ShowStorageFolder();
         if (!string.IsNullOrEmpty(_settings.ShakeMode))
         {
             if (_settings.ShakeMode.Equals("Navigation", StringComparison.OrdinalIgnoreCase))
@@ -939,6 +940,34 @@ public partial class MainWindow : Window
         if (!IsLoaded || CmbMinigameTheme?.SelectedValue is not MinigameTheme theme || _settings == null || _engine == null) return;
         _settings.SelectedTheme = theme;
         _engine.Config.SelectedTheme = _settings.SelectedTheme;
+    }
+
+    private void ShowStorageFolder()
+    {
+        string next = _settings.StorageFolder.Length > 0 ? _settings.StorageFolder : AppDataPaths.Root;
+        TxtStorageFolder.Text = AppDataPaths.StorageProblem is { } problem ? $"{AppDataPaths.Storage}\n{problem}"
+            : string.Equals(next, AppDataPaths.Storage, StringComparison.OrdinalIgnoreCase) ? next
+            : $"{AppDataPaths.Storage}\nAfter a restart: {next}";
+    }
+
+    private void BtnChangeStorage_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Where should recordings, clips and logs go?", InitialDirectory = AppDataPaths.Storage };
+        if (dialog.ShowDialog(this) != true) return;
+        string folder = AppDataPaths.StorageFolderIn(dialog.FolderName);
+        try { AppDataPaths.CheckWritable(folder); }
+        catch (Exception ex) { MessageBox.Show(this, "That folder can't be used: " + ex.Message, "Storage folder"); return; }
+        ChangeStorage(folder);
+    }
+
+    private void BtnDefaultStorage_Click(object sender, RoutedEventArgs e) => ChangeStorage("");
+
+    private void ChangeStorage(string folder)
+    {
+        _settings.StorageFolder = folder;
+        _settings.Save();
+        ShowStorageFolder();
+        MessageBox.Show(this, "The new folder is used after you restart the app. Files that are already saved stay where they are.", "Storage folder");
     }
 
     private void BtnMissedFish_Click(object sender, RoutedEventArgs e)
