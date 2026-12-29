@@ -13,7 +13,14 @@ namespace FischMacroCS.Core;
 internal sealed class MissedFishLog(string? directory = null, Func<Mat, double, AppraisalTextReader.Word[][]>? read = null)
 {
     /// <param name="Confirmed">The game itself said that the fish was lost. Otherwise the app saw no result.</param>
-    public sealed record Entry(DateTime Time, bool Confirmed, string? Fish, bool Sure, int? Streak, string? Player, string? Picture);
+    public sealed record Entry(DateTime Time, bool Confirmed, string? Fish, bool Sure, int? Streak, string? Player, string? Picture,
+        Fight? Fight = null);
+
+    /// <summary>What the clip of the fight is found by, and how the fight went.</summary>
+    /// <param name="Session">The recording that the clip names as its source, or null when recording was off.</param>
+    /// <param name="Timestamp">The recording's clock at the end of the fight.</param>
+    /// <param name="Seconds">Time spent reeling, over all reels of one long fight.</param>
+    public sealed record Fight(string? Session, long Timestamp, string Reel, double Seconds, int Reels, string Build);
 
     private const int PicturesToKeep = 200;
     private readonly string _directory = directory ?? Path.Combine(AppDataPaths.Root, "missed-fish");
@@ -30,20 +37,20 @@ internal sealed class MissedFishLog(string? directory = null, Func<Mat, double, 
     private string FilePath => Path.Combine(_directory, "missed-fish.jsonl");
 
     /// <summary>Takes over both pictures. Reading takes a while, so it happens beside the fishing.</summary>
-    public Task Add(DateTime time, bool confirmed, Mat? banner, int viewportHeight, Mat? chat, double displayScale)
+    public Task Add(DateTime time, bool confirmed, Mat? banner, int viewportHeight, Mat? chat, double displayScale, Fight? fight = null)
     {
         lock (_gate)
             return _work = _work.ContinueWith(_ =>
             {
                 using (banner) using (chat)
                 {
-                    try { Record(time, confirmed, banner, viewportHeight, chat, displayScale); }
+                    try { Record(time, confirmed, banner, viewportHeight, chat, displayScale, fight); }
                     catch (Exception ex) { SessionLogger.Instance.Log("MISSED", "Could not record a missed fish: " + ex.Message); }
                 }
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
-    private void Record(DateTime time, bool confirmed, Mat? banner, int viewportHeight, Mat? chat, double displayScale)
+    private void Record(DateTime time, bool confirmed, Mat? banner, int viewportHeight, Mat? chat, double displayScale, Fight? fight)
     {
         var earlier = Load();
         MissedFishReader.Loss? own = null;
@@ -73,7 +80,7 @@ internal sealed class MissedFishLog(string? directory = null, Func<Mat, double, 
             File.WriteAllBytes(Path.Combine(_directory, picture), bytes);
             foreach (string old in Directory.GetFiles(_directory, "missed_*.png").OrderDescending().Skip(PicturesToKeep)) File.Delete(old);
         }
-        var entry = new Entry(time, confirmed || own != null, own?.Fish is { Length: > 0 } fish ? fish : null, own?.Sure == true, own?.Streak, own?.Player, picture);
+        var entry = new Entry(time, confirmed || own != null, own?.Fish is { Length: > 0 } fish ? fish : null, own?.Sure == true, own?.Streak, own?.Player, picture, fight);
         Directory.CreateDirectory(_directory);
         lock (_gate) File.AppendAllText(FilePath, JsonSerializer.Serialize(entry) + "\n");
         SessionLogger.Instance.Log("MISSED", $"{Describe(entry)}{(problem == null ? "" : " (" + problem + ")")}");

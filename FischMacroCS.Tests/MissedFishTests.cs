@@ -75,7 +75,8 @@ public sealed class MissedFishTests : IDisposable
         Mat Banner() => new(80, 600, MatType.CV_8UC3, Scalar.Black);
         Mat Chat() => new(480, 560, MatType.CV_8UC3, Scalar.Black);
         var time = new DateTime(2026, 12, 28, 16, 28, 0);
-        await log.Add(time, true, Banner(), 1369, Chat(), 1);
+        var fight = new MissedFishLog.Fight("session_x", 123, "Wishkeeper", 21.4, 3, "test-build");
+        await log.Add(time, true, Banner(), 1369, Chat(), 1, fight);
         await log.Add(time.AddSeconds(20), false, null, 1369, Chat(), 1); // Still the same message.
         await log.Add(time.AddSeconds(40), true, null, 1369, null, 1);
         var entries = new MissedFishLog(_directory).Load();
@@ -83,6 +84,7 @@ public sealed class MissedFishTests : IDisposable
         Assert.Equal([true, false, true], entries.Select(e => e.Confirmed));
         Assert.True(entries[0].Sure);
         Assert.Equal(25, entries[0].Streak);
+        Assert.Equal(fight, entries[0].Fight);
         // Only the message itself is kept when it was found.
         using var picture = Cv2.ImRead(Path.Combine(_directory, entries[0].Picture!));
         Assert.InRange(picture.Height, 20, 60);
