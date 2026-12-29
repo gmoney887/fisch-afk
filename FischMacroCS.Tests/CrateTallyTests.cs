@@ -68,6 +68,8 @@ public class CrateTallyTests
     [InlineData("+92 C", "C$", 92)]
     [InlineData("+52 Peppermints", "Peppermints", 52)]
     [InlineData("+1,208 Pepperrnints", "Peppermints", 1208)]
+    [InlineData("+33 'Pepper mints", "Peppermints", 33)]
+    [InlineData("+84 Peppernufits", "Peppermints", 84)]
     [InlineData("x2 Peppermint Mocha", "Peppermint Mocha", 2)]
     [InlineData("Snowball Pufferflsh", "Snowball Pufferfish", 1)]
     [InlineData("Christmas Lights", "Christmas Lights", 1)]
