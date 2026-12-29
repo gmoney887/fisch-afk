@@ -15,6 +15,8 @@ public interface ICrateObserver
     void Reward(Mat frame);
     /// <summary>The inventory showed that the last stack was not opened after all.</summary>
     void NotOpened();
+    /// <summary>The inventory cells that were left because they could not be opened, at the end of the run.</summary>
+    void Skipped(IReadOnlyList<Mat> cells);
 }
 
 /// <summary>
@@ -34,6 +36,7 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
     private readonly object _gate = new();
     private readonly List<Stack> _stacks = [];
     private (Mat Image, int ViewportHeight)? _prompt;
+    private readonly List<string> _skipped = [];
     private Task _reading = Task.CompletedTask;
 
     public void Confirming(Mat frame)
@@ -79,18 +82,25 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
             foreach (var (image, viewportHeight) in looks)
                 using (image)
                 {
-                    if (stack.Items?.All(i => i.Certain) == true) continue;
+                    if (stack.Items is { Count: > 0 } && stack.Items.All(i => i.Certain)) continue;
                     if (CrateRewardReader.ReadNewest(image, viewportHeight, read) is not { } items) continue;
                     if (image != looks[0].Image && items.Count > 0 && Shows(items, previous?.Items)) continue;
-                    stack.Items = stack.Items == null ? items : CrateRewardReader.Complete(stack.Items, items);
+                    stack.Items = stack.Items == null ? items : CrateRewardReader.Merge(stack.Items, items);
                 }
         });
     }
 
     // An early look can still show the reward of the stack before.
-    private static bool Shows(List<CrateRewardReader.Item> look, List<CrateRewardReader.Item>? reward) =>
-        reward?.Count == look.Count && look.Zip(reward).All(p => p.First == p.Second
-            || !(p.First.Certain && p.Second.Certain) && (p.First.Name == p.Second.Name || p.First.Name.StartsWith("Unread", StringComparison.Ordinal) || p.Second.Name.StartsWith("Unread", StringComparison.Ordinal)));
+    private static bool Shows(List<CrateRewardReader.Item> look, List<CrateRewardReader.Item>? reward)
+    {
+        static bool Unread(CrateRewardReader.Item item) => item.Name.StartsWith("Unread", StringComparison.Ordinal);
+        static bool Same(CrateRewardReader.Item a, CrateRewardReader.Item b) => a.Name == b.Name && (a.Count == b.Count || !(a.Certain && b.Certain));
+        if (reward == null) return false;
+        if (reward.Count == look.Count && look.Zip(reward).All(p => Same(p.First, p.Second) || Unread(p.First) || Unread(p.Second))) return true;
+        // Some rows can be missing in one of them.
+        var read = look.Where(i => !Unread(i)).ToArray();
+        return read.Length > 0 && read.All(i => reward.Any(r => Same(i, r)));
+    }
 
     public void NotOpened()
     {
@@ -100,6 +110,17 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
             foreach (var (image, _) in _stacks[^1].Rewards) image.Dispose();
             _stacks.RemoveAt(_stacks.Count - 1);
         }
+    }
+
+    public void Skipped(IReadOnlyList<Mat> cells)
+    {
+        foreach (var image in cells.Select(c => c.Clone()).ToArray())
+            Queue(() =>
+            {
+                string? crate = null;
+                try { using (image) crate = CrateRewardReader.ReadCell(image, read); }
+                finally { lock (_gate) _skipped.Add(crate ?? "Unread crate type"); }
+            });
     }
 
     private void Queue(Action work) => _reading = _reading.ContinueWith(_ =>
@@ -114,8 +135,9 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
         ReadLastReward();
         bool complete = _reading.Wait(timeoutMs);
         Stack[] stacks;
-        lock (_gate) stacks = _stacks.ToArray();
-        if (stacks.Length == 0) return null;
+        string[] skipped;
+        lock (_gate) (stacks, skipped) = (_stacks.ToArray(), _skipped.ToArray());
+        if (stacks.Length + skipped.Length == 0) return null;
         static string Plural(int count, string noun) => $"{count:N0} {noun}{(count == 1 ? "" : "s")}";
         static void Section(StringBuilder text, string title, IEnumerable<(string Name, int Count)> entries)
         {
@@ -124,16 +146,17 @@ internal sealed class CrateTally(Func<Mat, double, AppraisalTextReader.Word[][]>
                 .OrderByDescending(e => e.Count).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToArray();
             if (totals.Length == 0) return;
             text.AppendLine().AppendLine(title);
-            foreach (var (name, count) in totals) text.AppendLine(name == "C$" ? $"  {count:N0} C$" : $"  {count:N0} × {name}");
+            foreach (var (name, count) in totals) text.AppendLine(name is "C$" or "S$" ? $"  {count:N0} {name}" : $"  {count:N0} × {name}");
         }
         var summary = new StringBuilder();
         summary.AppendLine($"Opened {Plural(stacks.Sum(s => s.Crates), "crate")} from {Plural(stacks.Length, "stack")}.");
         Section(summary, "Crates opened", stacks.Select(s => (s.Crate ?? "Unread crate type", s.Crates)));
         Section(summary, "Items obtained", stacks.SelectMany(s => s.Items ?? []).Select(i => (i.Name, i.Count)));
+        Section(summary, "Stacks that could not be opened", skipped.Select(s => (s, 1)));
         int unread = stacks.Count(s => s.Items == null);
         if (unread > 0) summary.AppendLine().AppendLine($"The items from {Plural(unread, "stack")} could not be read, so the item totals are short.");
         int uncertain = stacks.SelectMany(s => s.Items ?? []).Count(i => !i.Certain);
-        if (uncertain > 0) summary.AppendLine().AppendLine($"Other text covered {Plural(uncertain, "item line")}, so those amounts are estimates (1 if unreadable).");
+        if (uncertain > 0) summary.AppendLine().AppendLine($"{Plural(uncertain, "item line")} could not be read for sure, so {(uncertain == 1 ? "its amount is an estimate" : "those amounts are estimates")} (1 if unreadable).");
         int unlisted = stacks.Count(s => s.Items is { Count: 0 });
         if (unlisted > 0) summary.AppendLine().AppendLine($"The game did not list an item for {Plural(unlisted, "stack")}.");
         if (!complete) summary.AppendLine().AppendLine("Reading was still going, so these totals are not final.");
