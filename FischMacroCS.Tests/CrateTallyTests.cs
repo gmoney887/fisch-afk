@@ -333,6 +333,58 @@ public class CrateTallyTests
     }
 
     [Fact]
+    public void ASummaryOfOtherItemsNamesThem()
+    {
+        var prompts = new List<string>(["Open x22 [Workshop Present]?", "Open x1 [Holiday Present]?", "nothing readable"]);
+        var rewards = new Dictionary<int, AppraisalTextReader.Word[][]>
+        {
+            // "Opened" is lost in the first heading. Only the name of what was opened tells that it is one.
+            [10] = [Line("Big Mastered Workshop Present", 448), Line("x6 Worm (Bait)", 474)],
+            [20] = [Line("Opened Holiday Present", 448), Line("+377 C$", 474)],
+            [30] = [Line("Giant Workshop Present", 448), Line("x4 Worm (Bait)", 474)],
+        };
+        using var tally = new CrateTally((image, _) => image.Rows < 100 ? [Line(prompts[Look(image) - 1], 20)] : rewards.GetValueOrDefault(Look(image), []), "present");
+        for (int stack = 1; stack <= 3; stack++)
+        {
+            using var dialog = new Mat(1369, 2400, MatType.CV_8UC3, Scalar.Black);
+            Cv2.Rectangle(dialog, new Rect(1200, 600, stack, 1), Scalar.White, -1);
+            tally.Confirming(dialog);
+            tally.Opened();
+            using var frame = new Mat(1369, 2400, MatType.CV_8UC3, Scalar.Black);
+            Cv2.Rectangle(frame, new Rect(2000, 800, stack * 10, 1), Scalar.White, -1);
+            tally.Reward(frame);
+        }
+        using var cell = new Mat(69, 69, MatType.CV_8UC3, Scalar.Black);
+        tally.Skipped([cell]);
+        string summary = tally.Summary()!.ReplaceLineEndings("\n");
+        Assert.StartsWith("Opened 24 items from 3 stacks.", summary);
+        Assert.Contains("Items opened\n  22 × Workshop Present\n  1 × Holiday Present\n  1 × Unread item type", summary);
+        Assert.Contains("Items obtained\n  377 C$\n  10 × Worm (Bait)\n", summary);
+        Assert.Contains("Stacks that could not be opened\n  1 × present", summary);
+        Assert.DoesNotContain("could not be read", summary);
+    }
+
+    [Theory]
+    [InlineData("Open x22 [Workshop Present]?", "Workshop Present", 22)]
+    [InlineData("Open xi fStrongbox}?", "Strongbox", 1)]
+    [InlineData("Open x1 [Santa's Gift]?", "Santa's Gift", 1)]
+    public void ThePromptNamesOtherItems(string text, string item, int count)
+    {
+        using var prompt = new Mat(68, 684, MatType.CV_8UC3, Scalar.Black);
+        Assert.Equal((item, count), CrateRewardReader.ReadPrompt(prompt, 1369, (_, _) => [Line(text, 20)]));
+        Assert.True(CrateRewardReader.AsksToOpen(prompt, 1369, (_, _) => [Line(text, 20)]));
+    }
+
+    [Theory]
+    [InlineData("Sell x22 [Workshop Present]?")]
+    [InlineData("Are you sure?")]
+    public void OnlyAPromptThatAsksToOpenCounts(string text)
+    {
+        using var prompt = new Mat(68, 684, MatType.CV_8UC3, Scalar.Black);
+        Assert.False(CrateRewardReader.AsksToOpen(prompt, 1369, (_, _) => [Line(text, 20)]));
+    }
+
+    [Fact]
     public void SkippedStacksAreListedByTheirType()
     {
         AppraisalTextReader.Word[][] Label(params string[] words) => words.Select((w, i) => new[] { new AppraisalTextReader.Word(w, new Rect(10, 10 + 13 * i, 40, 10)) }).ToArray();

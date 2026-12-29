@@ -721,7 +721,7 @@ public class FishingEngine : IDisposable
 
     private sealed class RewardReelDetectedException : Exception { }
 
-    private WorkflowResult RunRewardWorkflow(bool aquarium, Action<string>? progress = null, int crateLimit = 1, ICrateObserver? crateObserver = null)
+    private WorkflowResult RunRewardWorkflow(bool aquarium, Action<string>? progress = null, int crateLimit = 1, ICrateObserver? crateObserver = null, string search = CrateWorkflow.CrateSearch, IOpenableText? searchText = null)
     {
         ValidateGameplay();
         int w = _activeGeometry.Width, h = _activeGeometry.Height;
@@ -773,7 +773,7 @@ public class FishingEngine : IDisposable
                 CaptureWorkflow, Delay, Click, _operationCancellation,
                 message => { SessionLogger.Instance.Log("AQUARIUM", message); _recorder.RecordEvent("workflow-evidence", new { Workflow = "Aquarium", Evidence = message }); progress?.Invoke(message); });
         }
-        using var crateVision = new CrateVision(_workflowTemplateDirectory, _useBundledWorkflowTemplates);
+        using var crateVision = new CrateVision(_workflowTemplateDirectory, _useBundledWorkflowTemplates, searchText);
         void Press(byte key)
         {
             _input.keybd_event(key, 0, 0, 0);
@@ -792,7 +792,7 @@ public class FishingEngine : IDisposable
         }
         return CrateWorkflow.Run(crateVision, CaptureWorkflow, Delay, Click, _input.SendKeyPress, ReplaceText, _operationCancellation,
             message => { SessionLogger.Instance.Log("CRATE-STEP", message); _recorder.RecordEvent("workflow-evidence", new { Workflow = "Crates", Evidence = message }); progress?.Invoke(message); },
-            _clock, crateLimit, crateObserver);
+            _clock, crateLimit, crateObserver, search);
     }
 
     public string ExecuteAppraisals(string item, string mutation, int limit, Action<string> progress, CancellationToken ct)
@@ -882,26 +882,31 @@ public class FishingEngine : IDisposable
         return true;
     }
 
-    public bool ExecuteAutoOpenCrates(int maxCrateTypes = 25, Action<string>? onProgress = null, CancellationToken ct = default)
+    /// <param name="search">What the inventory is searched for. Everything that it finds is opened.</param>
+    public bool ExecuteAutoOpenCrates(int maxCrateTypes = 25, Action<string>? onProgress = null, CancellationToken ct = default, string search = CrateWorkflow.CrateSearch)
     {
         if (!_coordinator.IsOwner)
         {
             LastCrateEvidence = LastCrateSummary = null;
             LastCrateOutcome = ActionOutcome.Unknown;
-            return RunQueued(() => ExecuteAutoOpenCrates(maxCrateTypes, onProgress, ct), false, ct, demonstration: true);
+            return RunQueued(() => ExecuteAutoOpenCrates(maxCrateTypes, onProgress, ct, search), false, ct, demonstration: true);
         }
         LastCrateOutcome = ActionOutcome.Unknown;
         if (!IsRunning && Config.EnableRecording)
         {
-            _recorder.RecordEvent("crate-workflow-start", new { Mode = "Manual crate workflow" });
+            _recorder.RecordEvent("crate-workflow-start", new { Mode = "Manual crate workflow", Search = search });
         }
         // The saved setting name is retained for compatibility; each opening requests the full selected stack.
         int limit = maxCrateTypes > 0 ? Math.Min(maxCrateTypes, 999) : 999;
         LastCrateSummary = null;
         var reader = new Lazy<AppraisalTextReader>();
-        using var tally = new CrateTally((image, scale) => reader.Value.Read(image, scale, CancellationToken.None));
+        bool crates = search == CrateWorkflow.CrateSearch;
+        using var tally = new CrateTally((image, scale) => reader.Value.Read(image, scale, CancellationToken.None), crates ? null : search);
+        // The tally reads in the background at the same time, so the workflow has its own reader.
+        var workflowReader = new Lazy<AppraisalTextReader>();
+        using var searchText = crates ? null : new OpenableText(search, (image, scale) => workflowReader.Value.Read(image, scale, CancellationToken.None));
         WorkflowResult result;
-        try { result = RunRewardWorkflow(false, onProgress, limit, tally); }
+        try { result = RunRewardWorkflow(false, onProgress, limit, tally, search, searchText); }
         finally
         {
             // Also after Stop or an interruption: the crates opened until then still count.

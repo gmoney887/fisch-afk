@@ -418,6 +418,7 @@ public partial class MainWindow : Window
             BtnOpenCrates.Opacity = enabled ? 1.0 : 0.45;
             BtnOpenCrates.ToolTip = enabled ? "Requires NOT Fishing: Searches the inventory, opens and verifies one crate at a time up to the limit, then re-equips your rod" : tip;
         }
+        if (BtnOpenItems != null) BtnOpenItems.IsEnabled = enabled;
         if (BtnTestClaim != null)
         {
             BtnTestClaim.IsEnabled = enabled;
@@ -1082,7 +1083,7 @@ public partial class MainWindow : Window
         BtnClaimAquarium.Content = BtnTestClaim.Content = "⏹ Stop";
         BtnToggle.IsEnabled = false;
         BtnToggle.Opacity = 0.5;
-        BtnOpenCrates.IsEnabled = BtnTestOpenCrates.IsEnabled = BtnHarpoonAssist.IsEnabled = false;
+        BtnOpenCrates.IsEnabled = BtnOpenItems.IsEnabled = BtnTestOpenCrates.IsEnabled = BtnHarpoonAssist.IsEnabled = false;
         bool success = false;
         var previousWindowState = WindowState;
         try
@@ -1102,7 +1103,7 @@ public partial class MainWindow : Window
             BtnTestClaim.Content = testContent;
             BtnToggle.IsEnabled = true;
             BtnToggle.Opacity = 1;
-            BtnOpenCrates.IsEnabled = BtnTestOpenCrates.IsEnabled = BtnHarpoonAssist.IsEnabled = true;
+            BtnOpenCrates.IsEnabled = BtnOpenItems.IsEnabled = BtnTestOpenCrates.IsEnabled = BtnHarpoonAssist.IsEnabled = true;
         }
         if (_closing || source.IsCancellationRequested) return;
         string message = success ? _engine.LastAquariumEvidence ?? "Aquarium check completed."
@@ -1417,10 +1418,27 @@ public partial class MainWindow : Window
 
     private async void BtnOpenCrates_Click(object sender, RoutedEventArgs e)
     {
+        int maxTypes = 25;
+        if (int.TryParse(TxtCrateMaxTypes?.Text, out int m) && m >= 0 && m <= 999) maxTypes = m;
+        await OpenFromInventory(() => (CrateWorkflow.CrateSearch, maxTypes));
+    }
+
+    private async void BtnOpenItems_Click(object sender, RoutedEventArgs e) => await OpenFromInventory(() =>
+    {
+        var dialog = new OpenItemsDialog(_settings) { Owner = this };
+        if (dialog.ShowDialog() != true) return null;
+        _settings.OpenItemsSearch = dialog.Search;
+        _settings.Save();
+        return (dialog.Search, 0);
+    });
+
+    /// <param name="choose">What to search the inventory for, and how many stacks to open (0 for all). Null cancels.</param>
+    private async Task OpenFromInventory(Func<(string Search, int Limit)?> choose)
+    {
         if (_engine == null || _isDiagnosticRunning || _closing || _appraisalCts != null || _aquariumCts != null) return;
         if (_engine.IsRunning)
         {
-            MessageBox.Show("Fishing is currently running!\n\nPlease stop fishing [F6] before running standalone Crate unpack.", "Open Crates", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("Fishing is currently running!\n\nPlease stop fishing [F6] before opening items from the inventory.", "Open items", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -1430,6 +1448,7 @@ public partial class MainWindow : Window
             _crateCts.Cancel();
             if (BtnOpenCrates != null) BtnOpenCrates.Content = "Stopping...";
             if (BtnTestOpenCrates != null) BtnTestOpenCrates.Content = "Stopping...";
+            BtnOpenItems.Content = "Stopping...";
             return;
         }
 
@@ -1440,10 +1459,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        int maxTypes = 25;
-        if (int.TryParse(TxtCrateMaxTypes?.Text, out int m) && m >= 0 && m <= 999) maxTypes = m;
+        if (choose() is not var (search, limit)) return;
+        // The dialog lets hotkeys through, so look again.
+        if (_engine.IsRunning || _closing || _crateCts != null || _aquariumCts != null || _appraisalCts != null || _isDiagnosticRunning) return;
+        bool crates = search == CrateWorkflow.CrateSearch;
 
         _crateCts = new CancellationTokenSource();
+        BtnOpenItems.Content = "⏹ Stop";
         BtnHarpoonAssist.IsEnabled = false;
         var ct = _crateCts.Token;
 
@@ -1474,7 +1496,7 @@ public partial class MainWindow : Window
             await Dispatcher.InvokeAsync(() => Win32.ForceSetForegroundWindow(roblox), System.Windows.Threading.DispatcherPriority.Background);
             await Task.Run(() =>
             {
-                success = _engine.ExecuteAutoOpenCrates(maxTypes, (progress) =>
+                success = _engine.ExecuteAutoOpenCrates(limit, (progress) =>
                 {
                     Dispatcher.Invoke(() =>
                     {
@@ -1493,6 +1515,7 @@ public partial class MainWindow : Window
             _crateCts?.Dispose();
             _crateCts = null;
             BtnHarpoonAssist.IsEnabled = true;
+            BtnOpenItems.Content = "Open items…";
 
             if (BtnOpenCrates != null)
             {
@@ -1514,16 +1537,18 @@ public partial class MainWindow : Window
         }
 
         bool stopped = ct.IsCancellationRequested;
-        string outcome = success ? "Finished opening crates."
+        string outcome = success ? crates ? "Finished opening crates." : $"Finished opening \"{search}\"."
             : stopped ? "Stopped."
             : _engine.PauseReason ?? _engine.LastCrateEvidence
-                ?? "Crate opening was not confirmed. Review the local recording for details.";
+                ?? "Opening was not confirmed. Review the local recording for details.";
         if (!success && !stopped) TxtAction.Text = outcome;
         if (_closing) return;
         if (_engine.LastCrateSummary is { } summary)
-            new CrateSummaryDialog(outcome, summary) { Owner = this }.ShowDialog();
+            new CrateSummaryDialog(outcome, summary) { Owner = this, Title = crates ? "Crate summary" : "Open items summary" }.ShowDialog();
         else if (!success && !stopped)
-            MessageBox.Show(outcome, "Auto Crate Opener", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(outcome, crates ? "Auto Crate Opener" : "Open items", MessageBoxButton.OK, MessageBoxImage.Warning);
+        else if (success && !crates)
+            MessageBox.Show($"Nothing in the inventory matches \"{search}\".", "Open items", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
 

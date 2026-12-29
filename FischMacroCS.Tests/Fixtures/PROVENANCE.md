@@ -516,3 +516,8 @@ marker and one where fire covers its upper half.
 `a_00000491` (a gold burst hides the marker) and `b_00000166` (fire covers the
 marker's upper half) come from the same two sessions. They test that the bar
 keeps being read in the last marker's rows while the marker is hidden.
+
+`openable_workshop_presents.png`: the inventory panel (662 x 374) of a screenshot
+Garret took on December 28, 2026, with 36 stacks found by "workshop present".
+The hotbar, side menus and scenery around it are left out. No player names or chat.
+Tests place it in the middle of a window and derive the other sizes from it.
