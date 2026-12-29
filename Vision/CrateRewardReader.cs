@@ -589,7 +589,7 @@ internal static partial class CrateRewardReader
             if (plus.Success && Number(plus.Groups[2].Value) is { } gained)
             {
                 string kind = Tidy(plus.Groups[3].Value);
-                bool peppermints = Core.AppraisalWorkflow.Distance(NotLetters().Replace(kind, "").ToLowerInvariant(), "peppermints") <= 2;
+                bool peppermints = Core.AppraisalWorkflow.Distance(NotLetters().Replace(kind, "").ToLowerInvariant(), "peppermints") <= 3;
                 // Without the sign this can be any text that starts with a number.
                 if (peppermints || plus.Groups[1].Length > 0) return new(peppermints ? Peppermints : kind, gained, false, bounds, Bare: plus.Groups[1].Length == 0);
             }
@@ -709,7 +709,7 @@ internal static partial class CrateRewardReader
     [GeneratedRegex(@"^\W*([\d.,]+)\s*[Ss]\s*[$Ss5]\W*$")] private static partial Regex ShadyMoneyText();
     [GeneratedRegex(@"^\W*\+\s*([\d.,]+)\s*(?:(?:\s[^Cc\s])?\s*\$|\sS)\W*$")] private static partial Regex SomeMoneyText();
     // The holiday currency is listed like money, but with its name.
-    [GeneratedRegex(@"^\W*?(\+)?\s*(\d[\d.,]*)\s*([A-Za-z][A-Za-z' ]{3,})\W*$")] private static partial Regex PlusText();
+    [GeneratedRegex(@"^\W*?(\+)?\s*(\d[\d.,]*)[\s'.,]*([A-Za-z][A-Za-z' ]{3,})\W*$")] private static partial Regex PlusText();
     [GeneratedRegex(@"(Crate|Crae|Crat)$|^Opened|^ate$", RegexOptions.IgnoreCase)] private static partial Regex HeadingText();
     [GeneratedRegex(@"^(\d{1,3})\s*([A-Z].* \(Bait\))$")] private static partial Regex BareCountText();
     [GeneratedRegex(@"[^A-Za-z]")] private static partial Regex NotLetters();
