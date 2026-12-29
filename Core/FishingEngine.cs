@@ -882,14 +882,18 @@ public class FishingEngine : IDisposable
         return true;
     }
 
+    public bool ExecuteAutoOpenCrates(int maxCrateTypes = 25, Action<string>? onProgress = null, CancellationToken ct = default) =>
+        ExecuteOpenItems(CrateWorkflow.CrateSearch, maxCrateTypes, onProgress, ct);
+
     /// <param name="search">What the inventory is searched for. Everything that it finds is opened.</param>
-    public bool ExecuteAutoOpenCrates(int maxCrateTypes = 25, Action<string>? onProgress = null, CancellationToken ct = default, string search = CrateWorkflow.CrateSearch)
+    /// <param name="maxCrateTypes">How many stacks to open at most, or 0 for all.</param>
+    public bool ExecuteOpenItems(string search, int maxCrateTypes, Action<string>? onProgress, CancellationToken ct)
     {
         if (!_coordinator.IsOwner)
         {
             LastCrateEvidence = LastCrateSummary = null;
             LastCrateOutcome = ActionOutcome.Unknown;
-            return RunQueued(() => ExecuteAutoOpenCrates(maxCrateTypes, onProgress, ct, search), false, ct, demonstration: true);
+            return RunQueued(() => ExecuteOpenItems(search, maxCrateTypes, onProgress, ct), false, ct, demonstration: true);
         }
         LastCrateOutcome = ActionOutcome.Unknown;
         if (!IsRunning && Config.EnableRecording)

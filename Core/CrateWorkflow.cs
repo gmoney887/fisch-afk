@@ -537,7 +537,22 @@ public static class CrateWorkflow
             for (int i = 0; i < tries; i++) { act(); if (Await(predicate, timeout)) return true; }
             return false;
         }
-        bool CloseBag() => See(f => !Shows(f, "bag")) || Until(f => !Shows(f, "bag"), () => key('g'), 2, 2000);
+        bool CloseBag()
+        {
+            bool again = false;
+            return See(f => !Shows(f, "bag")) || Until(f => !Shows(f, "bag"), () =>
+            {
+                // While the search field has the focus, the key is typed into it. A click beside the field ends that.
+                if (again)
+                {
+                    using var frame = Frame();
+                    if (vision.Find(frame, "bag") is not { } header) return;
+                    click(new Point(frame.Width / 2 - (int)(60 * frame.Height / 1369.0), CrateVision.SearchField(frame, header).Y));
+                }
+                again = true;
+                key('g');
+            }, 3, 2000);
+        }
 
         // Returns null once the filtered inventory is open and has stopped moving.
         string? OpenBag()
@@ -564,6 +579,7 @@ public static class CrateWorkflow
             click(field);
             delay(250); // Field focus has no visible sign to wait for.
             replaceText(search, true);
+            key('\r'); // Leaves the field, so that G closes the inventory again instead of being typed.
             return Await(f => Shows(f, "bag") && Shows(f, "search"), 3000) ? null : searchUnconfirmed;
         }
 

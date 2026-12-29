@@ -1496,7 +1496,7 @@ public partial class MainWindow : Window
             await Dispatcher.InvokeAsync(() => Win32.ForceSetForegroundWindow(roblox), System.Windows.Threading.DispatcherPriority.Background);
             await Task.Run(() =>
             {
-                success = _engine.ExecuteAutoOpenCrates(limit, (progress) =>
+                success = _engine.ExecuteOpenItems(search, limit, (progress) =>
                 {
                     Dispatcher.Invoke(() =>
                     {
