@@ -259,7 +259,7 @@ internal static partial class CrateRewardReader
     private static readonly (Func<Mat, double, Mat> Prepare, double Scale)[] Views =
         [(Outlined, 4), (Raw, 4), (Dark, 2), (Outlined, 2), (Raw, 3), (Soft, 2), (Dark, 3)];
 
-    internal static Mat Raw(Mat image, double unit) => image.Clone();
+    private static Mat Raw(Mat image, double unit) => image.Clone();
 
     private static Mat Brightest(Mat image)
     {
@@ -270,14 +270,14 @@ internal static partial class CrateRewardReader
     }
 
     // Lettering of any color as black on white, for the usual dark surroundings.
-    internal static Mat Dark(Mat image, double unit)
+    private static Mat Dark(Mat image, double unit)
     {
         using var brightest = Brightest(image);
         return Page(brightest, 110);
     }
 
     // Only strokes brighter than their surroundings, for bright scenery behind the text.
-    internal static Mat Thin(Mat image, double unit)
+    private static Mat Thin(Mat image, double unit)
     {
         using var brightest = Brightest(image);
         return Page(Strokes(brightest, unit), 45);
@@ -285,7 +285,7 @@ internal static partial class CrateRewardReader
 
     // Every letter has a dark outline. Measured against that outline instead of the scenery behind it,
     // the lettering stands out equally over sand, sky and night.
-    internal static Mat Outlined(Mat image, double unit)
+    private static Mat Outlined(Mat image, double unit)
     {
         using var strokes = Brightest(image);
         int size = 2 * Math.Max(1, (int)Math.Round(2 * unit)) + 1; // Wider than a stroke, narrower than a stroke with its outline.
@@ -308,7 +308,7 @@ internal static partial class CrateRewardReader
     }
 
     // Like Dark, but keeps the soft edges that thin lettering needs.
-    internal static Mat Soft(Mat image, double unit)
+    private static Mat Soft(Mat image, double unit)
     {
         using var brightest = Brightest(image);
         return Stretch(brightest, 70, 180);
