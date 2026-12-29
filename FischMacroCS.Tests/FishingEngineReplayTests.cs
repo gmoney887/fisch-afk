@@ -1287,7 +1287,9 @@ public partial class FishingEngineReplayTests
                 Assert.Equal(1, workflowAttempts); // Unavailable optional actions are skipped for the rest of this session.
                 Assert.Equal(ActionOutcome.Unknown, aquariumScenario ? engine.LastAquariumOutcome : engine.LastCrateOutcome);
                 Assert.Equal(aquariumCleanupScenario ? (scenario == "aquarium-focus-after-open" ? 2 : scenario == "aquarium-claim-fails" || aquariumSceneScenario ? 4 : 3) :
-                    overlayScenario && aquariumScenario ? 3 : unconfirmedWorkflow && !workflowInputError ? 1 : 0, postCatchPresses);
+                    overlayScenario && aquariumScenario ? 3 :
+                    // The search field, and once beside it when the inventory does not close.
+                    scenario is "crates-unconfirmed" or "crates-overlay" ? 2 : unconfirmedWorkflow && !workflowInputError ? 1 : 0, postCatchPresses);
                 if (scenario == "aquarium-close-rejected") Assert.Equal(1, input.Rejections);
                 if (aquariumCleanupScenario)
                 {
