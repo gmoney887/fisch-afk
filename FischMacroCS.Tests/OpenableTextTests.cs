@@ -72,16 +72,42 @@ public class OpenableTextTests
         using var vision = Vision(text);
         using var frame = Presents(3440, 1369);
         for (int i = 0; i < 5; i++) Assert.NotNull(vision.Find(frame, "search"));
-        Assert.Equal(1, reads);
+        int first = reads;
+        Assert.InRange(first, 1, 6); // One look at the field.
         var header = vision.Find(frame, "bag")!.Value;
         Cv2.Rectangle(frame, new Rect(1760, header.Y + 36, 60, 24), Scalar.Black, -1);
         vision.Find(frame, "search");
-        Assert.True(reads > 1);
+        Assert.True(reads > first);
         // An empty field needs no reading at all.
         int before = reads;
         Cv2.Rectangle(frame, new Rect(1716, header.Y + 30, 300, 36), Scalar.Black, -1);
         Assert.Null(vision.Find(frame, "search"));
         Assert.Equal(before, reads);
+    }
+
+    [Fact]
+    public void ABlinkingCursorDoesNotChangeTheField()
+    {
+        int reads = 0;
+        using var text = new OpenableText("crates", (_, _) => { reads++; return Words("crates"); });
+        using var frame = Fixture("crate_wrong-filter.png");
+        using var vision = Vision(text);
+        Assert.NotNull(vision.Find(frame, "search"));
+        int first = reads;
+        var header = vision.Find(frame, "bag")!.Value;
+        Cv2.Rectangle(frame, new Rect(1768, header.Y + 30, 5, 34), Scalar.Black, -1);
+        Assert.NotNull(vision.Find(frame, "search"));
+        Assert.Equal(first, reads);
+    }
+
+    [Fact]
+    public void ReadingsThatLoseTheLastLetterDoNotCount()
+    {
+        int reads = 0;
+        using var text = new OpenableText("crate", (_, _) => Words(reads++ % 2 == 0 ? "crate" : "crates"));
+        using var vision = Vision(text);
+        using var frame = Fixture("crate_wrong-filter.png");
+        Assert.Null(vision.Find(frame, "search"));
     }
 
     [Fact]

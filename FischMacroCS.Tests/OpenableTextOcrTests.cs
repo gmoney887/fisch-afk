@@ -49,7 +49,13 @@ public class OpenableTextOcrTests
         using var frame = new Mat();
         Cv2.Resize(source, frame, new Size((int)Math.Round(source.Width * height / 1369.0), height), 0, 0, InterpolationFlags.Area);
         var reader = new AppraisalTextReader();
-        using var text = new OpenableText("present", (image, scale) => reader.Read(image, scale, default));
-        Assert.True(text.AsksToOpen(frame));
+        var seen = new List<string>();
+        using var text = new OpenableText("present", (image, scale) =>
+        {
+            var lines = reader.Read(image, scale, default);
+            seen.Add(string.Join(" / ", lines.Select(l => string.Join(' ', l.Select(w => w.Text)))));
+            return lines;
+        });
+        Assert.True(text.AsksToOpen(frame), string.Join(" | ", seen));
     }
 }

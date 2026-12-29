@@ -39,8 +39,10 @@ internal sealed class OpenableText(string search, Func<Mat, double, AppraisalTex
         // From the middle of the panel up to the question mark.
         var bounds = Rect.FromLTRB((int)(frame.Width / 2.0 - 4 * unit), (int)(header.Y + 30 * unit), (int)(frame.Width / 2.0 + 294 * unit), (int)(header.Y + 64 * unit));
         if ((bounds & new Rect(0, 0, frame.Width, frame.Height)) != bounds) return false;
-        using var region = new Mat(frame, bounds);
+        using var field = new Mat(frame, bounds);
+        using var region = field.Clone();
         var ink = Ink(region);
+        RemoveCursor(region, ink, unit);
         if (_field != null && _field.Size() == ink.Size())
         {
             using var difference = new Mat();
@@ -58,19 +60,36 @@ internal sealed class OpenableText(string search, Func<Mat, double, AppraisalTex
         if (Cv2.CountNonZero(ink) == 0) return false;
         using var page = new Mat();
         using (var inverted = new Mat()) { Cv2.BitwiseNot(ink, inverted); Cv2.CvtColor(inverted, page, ColorConversionCodes.GRAY2BGR); }
+        // One reading can lose the last letter, and then another text looks like the wanted one. The other readings show it.
+        int right = 0, longer = 0;
         var seen = new List<string>();
         foreach (double scale in new[] { 2.0, 3, 4 })
             foreach (var view in new[] { region, page })
             {
                 string text = string.Join(' ', read(view, scale / unit).SelectMany(l => l).OrderBy(w => w.Bounds.X).Select(w => w.Text));
-                if (Matches(text)) return true;
+                if (Matches(text)) right++;
+                else if (Shape(text).StartsWith(_wanted, StringComparison.Ordinal)) longer++;
                 seen.Add(text);
             }
+        if (right > 2 * longer) return true;
         SessionLogger.Instance.Log("CRATE-SEARCH", $"Search field reads as: {string.Join(" | ", seen.Distinct())}");
         return false;
     }
 
-    // The cursor behind the text can look like one more thin letter.
+    // The cursor is a thin line that is much higher than any letter. It blinks and spoils the letter in front of it.
+    private static void RemoveCursor(Mat region, Mat ink, double unit)
+    {
+        using var line = new Mat();
+        using (var high = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(1, (int)Math.Round(19 * unit)))) Cv2.MorphologyEx(ink, line, MorphTypes.Open, high);
+        if (Cv2.CountNonZero(line) == 0) return;
+        using (var around = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(3, 5))) Cv2.Dilate(line, line, around);
+        using var background = new Mat();
+        Cv2.BitwiseNot(ink, background);
+        region.SetTo(Cv2.Mean(region, background), line);
+        ink.SetTo(Scalar.Black, line);
+    }
+
+    // What is left of a cursor can look like one more thin letter.
     internal bool Matches(string text) => Shape(text) is var shape && (shape == _wanted || shape == _wanted + "l");
 
     // Letters that look the same count as the same.

@@ -55,6 +55,14 @@ internal static partial class CrateRewardReader
     /// <summary>Whether the prompt asks to open something, whatever that is.</summary>
     public static bool AsksToOpen(Mat prompt, int viewportHeight, Func<Mat, double, AppraisalTextReader.Word[][]> read)
     {
+        if (viewportHeight < 1300)
+        {
+            // Strokes of small text are thinner than a pixel, as in a small notification.
+            using var enlarged = new Mat();
+            double larger = 1369.0 / viewportHeight;
+            Cv2.Resize(prompt, enlarged, default, larger, larger, InterpolationFlags.Cubic);
+            return AsksToOpen(enlarged, 1369, read);
+        }
         double unit = viewportHeight / 1369.0;
         foreach (var (prepare, scale) in PromptViews)
         {
