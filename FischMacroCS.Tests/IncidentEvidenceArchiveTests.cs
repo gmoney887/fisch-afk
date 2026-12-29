@@ -49,6 +49,14 @@ public sealed class IncidentEvidenceArchiveTests : IDisposable
         Assert.True(File.Exists(Path.Combine(Clip(), "incident.json")));
     }
 
+    [Theory] [InlineData(4, 512)] [InlineData(14, 2048)]
+    public void ClipsTakeLessRoomOnANearlyFullDisk(long freeGigabytes, long megabytes)
+    {
+        var limits = IncidentEvidenceArchive.RollingLimits(freeGigabytes * 1024 * 1024 * 1024);
+        Assert.Equal(megabytes * 1024 * 1024, limits.ArchiveBytes);
+        Assert.True(limits.ReplaceOldest);
+    }
+
     [Fact]
     public void MissedFishClipsKeepTheNewestAndLeaveTheIncidentArchiveAlone()
     {
@@ -63,7 +71,7 @@ public sealed class IncidentEvidenceArchiveTests : IDisposable
         File.WriteAllText(Path.Combine(crashed, "reservation.json"), "{\"Bytes\":0}");
         Directory.SetLastWriteTimeUtc(crashed, DateTime.UtcNow.AddDays(-2));
         using (var archive = new IncidentEvidenceArchive(Session, JsonSerializer.SerializeToElement(new { BuildVersion = "test-build" }), 1000,
-            IncidentEvidenceArchive.MissedFishLimits with { Incidents = 3 }, folder: IncidentEvidenceArchive.MissedFishFolder,
+            IncidentEvidenceArchive.RollingLimits(long.MaxValue) with { BeforeSeconds = 20, Incidents = 3 }, folder: IncidentEvidenceArchive.MissedFishFolder,
             isIncident: IncidentEvidenceArchive.IsMissedFish))
         {
             for (int i = 1; i <= 4; i++)

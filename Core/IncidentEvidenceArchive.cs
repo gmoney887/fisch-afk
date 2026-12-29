@@ -14,7 +14,15 @@ public sealed class IncidentEvidenceArchive : IDisposable
 {
     /// <summary>Whole fights of the fish that got away. New ones push out the oldest, so the last ones are always here.</summary>
     public const string MissedFishFolder = "missed-fish-clips";
-    public static readonly IncidentArchiveLimits MissedFishLimits = new(BeforeSeconds: 20, ReplaceOldest: true);
+
+    /// <summary>One clip takes 20 to 30 MB, so this is room for the last 80 or so.</summary>
+    public static IncidentArchiveLimits RollingLimits(long freeDiskBytes) => new(
+        ArchiveBytes: (freeDiskBytes < 5L * 1024 * 1024 * 1024 ? 512L : 2048L) * 1024 * 1024, Incidents: 128, ReplaceOldest: true);
+    public static IncidentArchiveLimits RollingLimits(string directory)
+    {
+        try { return RollingLimits(new DriveInfo(Path.GetPathRoot(Path.GetFullPath(directory))!).AvailableFreeSpace); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return RollingLimits(0); }
+    }
     private readonly Func<string, JsonElement, bool> _isIncident;
     private const long MetadataReserve = 512 * 1024;
     private sealed record Row(long Timestamp, string Kind, JsonElement Data, string Line, string? File, long DroppedBefore);

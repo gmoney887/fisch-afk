@@ -37,7 +37,7 @@ public sealed class FlightRecorder : IDisposable
     public FlightRecorder(string? customDir, int maxRecordings, IncidentArchiveLimits? incidentLimits)
     {
         _baseDir = customDir ?? AppDataPaths.FilePath("recordings");
-        _incidentLimits = incidentLimits ?? new IncidentArchiveLimits(ReplaceOldest: true);
+        _incidentLimits = incidentLimits;
         MaxRecordingsToKeep = maxRecordings;
     }
     public void StartSession(int frameWidth, int frameHeight, object? metadata = null, bool demonstration = false)
@@ -143,10 +143,11 @@ public sealed class FlightRecorder : IDisposable
             Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, "manifest.json"), JsonSerializer.Serialize(manifest, Json));
             using var journal = new SessionEventJournal(directory);
+            var clipLimits = IncidentEvidenceArchive.RollingLimits(directory);
             using var archive = new IncidentEvidenceArchive(directory, JsonSerializer.SerializeToElement(manifest, Json),
-                Stopwatch.Frequency, _incidentLimits, error: message => IncidentArchiveWarning = message);
+                Stopwatch.Frequency, _incidentLimits ?? clipLimits, error: message => IncidentArchiveWarning = message);
             using var missedFish = new IncidentEvidenceArchive(directory, JsonSerializer.SerializeToElement(manifest, Json),
-                Stopwatch.Frequency, IncidentEvidenceArchive.MissedFishLimits, folder: IncidentEvidenceArchive.MissedFishFolder,
+                Stopwatch.Frequency, clipLimits with { BeforeSeconds = 20 }, folder: IncidentEvidenceArchive.MissedFishFolder,
                 isIncident: IncidentEvidenceArchive.IsMissedFish);
             var frameIndex = new Dictionary<string, object>(StringComparer.Ordinal);
             int frames = 0;
