@@ -18,7 +18,8 @@ public interface ICrateVision
 }
 
 /// <summary>Text and panel geometry from the September 18 manual crate demonstration.</summary>
-public sealed class CrateVision(string directory, bool useBundledTemplates = false) : ICrateVision, IDisposable
+/// <param name="search">Reads the search field and the prompt when the inventory is searched for something other than crates.</param>
+public sealed class CrateVision(string directory, bool useBundledTemplates = false, IOpenableText? search = null) : ICrateVision, IDisposable
 {
     public static readonly string[] Names = ["bag", "search", "item", "dialog", "one", "yes", "opened", "reward-word"];
     private readonly Dictionary<string, Mat> _templates = new();
@@ -45,7 +46,29 @@ public sealed class CrateVision(string directory, bool useBundledTemplates = fal
         return Cv2.ImDecode(bytes.ToArray(), ImreadModes.Color);
     }
 
-    public Point? Find(Mat frame, string name)
+    public Point? Find(Mat frame, string name) => (search, name) switch
+    {
+        (null, _) => FindTemplate(frame, name),
+        (_, "item") => null, // Its template is the word "Crate". Cells are picked by their place instead.
+        (_, "search") => FindTemplate(frame, "bag") is { } header && search.Filtered(frame, header) ? SearchField(frame, header) : null,
+        (_, "dialog") => FindTemplate(frame, "dialog") ?? FindOtherDialog(frame),
+        _ => FindTemplate(frame, name)
+    };
+
+    public static Point SearchField(Mat frame, Point header) =>
+        new(frame.Width / 2 + (int)(frame.Height * .08), header.Y + (int)(43 * frame.Height / 1369.0));
+
+    // The title can name something other than crates. Then the prompt has to ask whether to open something.
+    private bool _askedToOpen;
+    private Point? FindOtherDialog(Mat frame)
+    {
+        if (FindTemplate(frame, "yes") is not { } yes) { _askedToOpen = false; return null; }
+        // Moving scenery can make the prompt unreadable for a moment, but the dialog stays the same while its button is there.
+        _askedToOpen = _askedToOpen || search!.AsksToOpen(frame);
+        return _askedToOpen ? new Point(frame.Width / 2, yes.Y) : null;
+    }
+
+    private Point? FindTemplate(Mat frame, string name)
     {
         if (frame.Height <= 1369) return FindAtCaptureScale(frame, name);
         if (!ReferenceEquals(frame, _normalizationSource))
@@ -119,17 +142,27 @@ public sealed class CrateVision(string directory, bool useBundledTemplates = fal
         }
         return (name is "bag" or "search" or "opened" or "reward-word" ? Match(frame, name, name + "-current") : null)
            ?? (name is "opened" or "reward-word" ? Match(frame, name, name + "-compact") : null)
-           ?? Match(frame, name, name);
+           ?? Match(frame, name, name)
+           // The button is translucent. Snow behind it changes the background, but not the strokes of its text.
+           ?? (name == "bag" ? MatchTemplate(frame, name, "bag-current", strokes: true) : null);
     }
 
-    private Point? MatchTemplate(Mat frame, string name, string templateName, bool whiteText = false, Rect? searchRegion = null)
+    // What is brighter than its surroundings and as narrow as a letter's stroke.
+    private static void KeepStrokes(Mat gray, double unit)
+    {
+        int size = 2 * Math.Max(2, (int)Math.Round(4 * unit)) + 1;
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(size, size));
+        Cv2.MorphologyEx(gray, gray, MorphTypes.TopHat, kernel);
+    }
+
+    private Point? MatchTemplate(Mat frame, string name, string templateName, bool whiteText = false, Rect? searchRegion = null, bool strokes = false)
     {
         if (_viewportHeight != frame.Height)
         {
             foreach (var image in _prepared.Values) image.Dispose();
             _prepared.Clear(); _lastSize.Clear(); _viewportHeight = frame.Height;
         }
-        string cacheKey = templateName + (whiteText ? ":white" : "");
+        string cacheKey = templateName + (whiteText ? ":white" : strokes ? ":strokes" : "");
         if (!_templates.TryGetValue(cacheKey, out var template))
         {
             using var color = LoadColor(templateName);
@@ -173,12 +206,13 @@ public sealed class CrateVision(string directory, bool useBundledTemplates = fal
             ink.CopyTo(gray);
         }
         else Cv2.CvtColor(roi, gray, ColorConversionCodes.BGR2GRAY);
+        if (strokes) KeepStrokes(gray, frame.Height / 1369.0);
         using var smoothed = Smooth(gray);
         double threshold = name is "one" or "search" ? .94 : .90;
         IEnumerable<(int W, int H)> Sizes()
         {
             if (_lastSize.TryGetValue(cacheKey, out var last)) yield return last;
-            foreach (double textScale in name is "bag" or "search" or "item" or "opened" or "reward-word" ? new[] { 1.0, .7, .8, .9 } : new[] { 1.0 })
+            foreach (double textScale in name is "bag" or "search" or "item" or "opened" or "reward-word" && !strokes ? new[] { 1.0, .7, .8, .9 } : new[] { 1.0 })
             {
             double referenceHeight = templateName.EndsWith("-dense", StringComparison.Ordinal) ? 1353.0 : 1369.0;
             int width = Math.Max(1, (int)Math.Round(template.Width * frame.Height / referenceHeight * textScale));
@@ -198,6 +232,7 @@ public sealed class CrateVision(string directory, bool useBundledTemplates = fal
                     using var textMask = new Mat();
                     if (whiteText) { using var ink = ObservedGlyphMatcher.Mask(resized,ObservedGlyphMatcher.Ink.White); ink.CopyTo(textMask); }
                     else resized.CopyTo(textMask);
+                    if (strokes) KeepStrokes(textMask, frame.Height / 1369.0);
                     Cv2.MeanStdDev(textMask, out _, out var maskDeviation);
                     if (maskDeviation.Val0 < 1) continue;
                     _prepared[dimensions] = scaled = Smooth(textMask);
@@ -226,26 +261,27 @@ public sealed class CrateVision(string directory, bool useBundledTemplates = fal
     public bool Selected(Mat frame, Point item)
     {
         if (Find(frame, "bag") is not { } header) return false;
-        if (FilledCorners(frame, header, item)) return true;
+        double firstRow = FirstRowCenter(frame, header);
+        if (FilledCorners(frame, firstRow, item)) return true;
         // The white outline can stay on a cell that was clicked earlier. The filled corners then show which one is selected.
-        return Outlined(frame, item) && !Enumerable.Range(0, Columns * FullRows).Any(cell => FilledCorners(frame, header, new Point(
-            (int)(frame.Width / 2.0 + (FirstColumn + cell % Columns * CellPitch) * frame.Height), (int)(header.Y + (FirstRow + cell / Columns * CellPitch) * frame.Height))));
+        return Outlined(frame, item) && !Enumerable.Range(0, Columns * FullRows).Any(cell => FilledCorners(frame, firstRow, new Point(
+            (int)(frame.Width / 2.0 + (FirstColumn + cell % Columns * CellPitch) * frame.Height), (int)((firstRow + cell / Columns * CellPitch) * frame.Height))));
     }
 
     // The game fills the corners of a selected cell with triangles in the color of its rarity, whatever that color is.
     // An unselected cell can have an outline, lettering and a gradient, but nothing that is brighter in its corners only.
-    private bool FilledCorners(Mat frame, Point header, Point item)
+    private bool FilledCorners(Mat frame, double firstRow, Point item)
     {
         // A label can be anywhere in its cell, so go to the middle of that cell first.
-        double unit = frame.Height / 1369.0, top = header.Y / (double)frame.Height;
+        double unit = frame.Height / 1369.0;
         int column = (int)Math.Round(((item.X - frame.Width / 2.0) / frame.Height - FirstColumn) / CellPitch);
-        int row = (int)Math.Round((item.Y / (double)frame.Height - top - FirstRow) / CellPitch);
+        int row = (int)Math.Round((item.Y / (double)frame.Height - firstRow) / CellPitch);
         if (column is < 0 or >= Columns || row < 0) return false;
         int half = (int)Math.Round(34 * unit), side = (int)Math.Round(16 * unit);
-        // The rows start a little higher or lower in some layouts. This never reaches the corners of the next cell.
+        // The place of the rows is measured, but not to the pixel. This never reaches the corners of the next cell.
         int slackX = (int)Math.Ceiling(5 * unit), slackY = (int)Math.Ceiling(9 * unit);
         var area = new Rect((int)Math.Round(frame.Width / 2.0 + (FirstColumn + column * CellPitch) * frame.Height) - half - slackX,
-            (int)Math.Round((top + FirstRow + row * CellPitch) * frame.Height) - half - slackY, 2 * (half + slackX), 2 * (half + slackY));
+            (int)Math.Round((firstRow + row * CellPitch) * frame.Height) - half - slackY, 2 * (half + slackX), 2 * (half + slackY));
         if ((area & new Rect(0, 0, frame.Width, frame.Height)) != area) return false;
         using var cell = new Mat(frame, area);
         using var brightest = new Mat();
@@ -347,6 +383,71 @@ public sealed class CrateVision(string directory, bool useBundledTemplates = fal
     private const int Columns = 9, FullRows = 3;
     private const double CellPitch = 69 / 1369.0, FirstColumn = -276 / 1369.0, FirstRow = 102 / 1369.0;
 
+    /// <summary>
+    /// The middle of the first row that is completely visible, in viewport heights. The list keeps its scroll position
+    /// from the search before, so its rows can be anywhere. Every cell gets brighter towards its lower edge and the
+    /// next one starts dark, which shows the rows whatever is written in them.
+    /// </summary>
+    private static double FirstRowCenter(Mat frame, Point header)
+    {
+        double unit = frame.Height / 1369.0, pitch = CellPitch * frame.Height;
+        int left = (int)Math.Round(frame.Width / 2.0 + (FirstColumn - CellPitch / 2) * frame.Height), width = (int)Math.Round(Columns * pitch);
+        int top = header.Y + (int)Math.Round(50 * unit), bottom = Math.Min(frame.Height, header.Y + (int)Math.Round(357 * unit));
+        double usual = header.Y / (double)frame.Height + FirstRow;
+        if (left < 0 || left + width > frame.Width || bottom - top < 3 * pitch) return usual;
+        using var brightness = new Mat();
+        using (var panel = new Mat(frame, new Rect(left, top, width, bottom - top)))
+        using (var hsv = new Mat()) { Cv2.CvtColor(panel, hsv, ColorConversionCodes.BGR2HSV); Cv2.ExtractChannel(hsv, brightness, 2); }
+        brightness.ConvertTo(brightness, MatType.CV_32F);
+
+        // The list starts right below a thin line under the search field.
+        double line = 13 * unit;
+        using (var profile = new Mat())
+        {
+            using var search = brightness.RowRange(0, (int)Math.Round(32 * unit));
+            // Unlike the text around it, the line has no gaps, so it is the brightest row by its darkest part.
+            using var parts = new Mat();
+            Cv2.Resize(search, parts, new Size(24, search.Rows), 0, 0, InterpolationFlags.Area);
+            Cv2.Reduce(parts, profile, ReduceDimension.Column, ReduceTypes.Min, MatType.CV_32F);
+            using var thin = new Mat();
+            using var ridge = Mat.FromPixelData(7, 1, MatType.CV_32F, new float[] { -.25f, -.25f, 0, 1, 0, -.25f, -.25f }).Clone();
+            Cv2.Filter2D(profile, thin, -1, ridge);
+            Cv2.MinMaxLoc(thin, out _, out double strength, out _, out var at);
+            if (strength > 10) line = at.Y;
+        }
+
+        // How much darker it gets at each height, in each column of cells.
+        // Only along the left side of each cell, where neither the name nor the weight is.
+        using var sides = new Mat();
+        var strips = Enumerable.Range(0, Columns).Select(c => (int)Math.Round(c * pitch + 3 * unit)).Select(x => brightness.ColRange(x, x + Math.Max(3, (int)Math.Round(7 * unit)))).ToArray();
+        Cv2.HConcat(strips, sides);
+        foreach (var strip in strips) strip.Dispose();
+        using var columns = new Mat();
+        Cv2.Resize(sides, columns, new Size(Columns, brightness.Rows), 0, 0, InterpolationFlags.Area);
+        int above = Math.Max(2, (int)Math.Round(5 * unit)), below = Math.Max(3, (int)Math.Round(8 * unit)), gap = Math.Max(1, (int)Math.Round(3 * unit));
+        using var step = new Mat(2 * (gap + below) + 1, 1, MatType.CV_32F, Scalar.All(0));
+        int middle = gap + below;
+        using (var part = step.RowRange(middle - gap - above, middle - gap)) part.SetTo(Scalar.All(1.0 / above));
+        using (var part = step.RowRange(middle + gap + 1, middle + gap + 1 + below)) part.SetTo(Scalar.All(-1.0 / below));
+        using var drops = new Mat();
+        Cv2.Filter2D(columns, drops, -1, step, null, 0, BorderTypes.Replicate);
+        Cv2.Max(drops, new Scalar(0), drops);
+        using var total = new Mat();
+        Cv2.Reduce(drops, total, ReduceDimension.Column, ReduceTypes.Sum, MatType.CV_32F);
+        if (!total.GetArray(out float[] edges)) return usual;
+
+        // Letters have edges too, but only the rows repeat with the distance of the cells.
+        double unscrolled = line + 40.5 * unit, best = 0, center = unscrolled;
+        for (double first = line + 37 * unit; first < line + 37 * unit + pitch; first++)
+        {
+            double sum = 0;
+            for (double edge = first + pitch / 2; edge < edges.Length - middle; edge += pitch) sum += edges[(int)Math.Round(edge)];
+            if (sum > best) (best, center) = (sum, first);
+        }
+        // One cell alone already gives more than this. Without any cell there is nothing to measure.
+        return (top + (best > 25 ? center : unscrolled)) / frame.Height;
+    }
+
     private static Mat Lettering(Mat region)
     {
         using var hsv = new Mat();
@@ -363,10 +464,10 @@ public sealed class CrateVision(string directory, bool useBundledTemplates = fal
         // vary by mutation. Partly scrolled rows are left out: they have no full outline.
         var header = Find(frame, "bag");
         if (header == null || Find(frame, "search") == null) return null;
-        double top = header.Value.Y / (double)frame.Height;
+        double firstRow = FirstRowCenter(frame, header.Value);
         for (int cell = 0; cell < Columns * FullRows; cell++)
         {
-            double x = FirstColumn + cell % Columns * CellPitch, y = top + FirstRow + cell / Columns * CellPitch;
+            double x = FirstColumn + cell % Columns * CellPitch, y = firstRow + cell / Columns * CellPitch;
             using var inside = new Mat(frame, Region(frame, x - CellPitch * .36, y - CellPitch * .36, x + CellPitch * .36, y + CellPitch * .36));
             using var ink = Lettering(inside);
             if (Cv2.CountNonZero(ink) < inside.Width * inside.Height * .02) continue;
@@ -450,7 +551,9 @@ public static class CrateWorkflow
     /// <summary>Consecutive failed tries, or openings that changed nothing, before giving up.</summary>
     private const int MaximumFailures = 3;
     private const int PollMs = 30;
-    private const string SearchUnconfirmed = "The crate search text was not confirmed.";
+    public const string CrateSearch = "crate";
+    /// <summary>Stacks in a row that may fail to show the dialog before a run that has not opened anything ends.</summary>
+    private const int MaximumWrongItems = 2;
 
     /// <summary>
     /// Opens up to <paramref name="limit"/> stacks. Every step waits for what it should see and no longer.
@@ -461,8 +564,10 @@ public static class CrateWorkflow
     /// </summary>
     public static WorkflowResult Run(ICrateVision vision, Func<Mat?> capture, Action<int> delay,
         Action<Point> click, Action<char> key, Action<string, bool> replaceText, CancellationToken cancellation,
-        Action<string>? progress = null, IClock? clock = null, int limit = 1, ICrateObserver? observer = null)
+        Action<string>? progress = null, IClock? clock = null, int limit = 1, ICrateObserver? observer = null, string search = CrateSearch)
     {
+        bool crates = search == CrateSearch;
+        string noun = crates ? "crate stack" : "stack", searchUnconfirmed = $"The {(crates ? "crate " : "")}search text was not confirmed.";
         cancellation.ThrowIfCancellationRequested();
         var missing = vision.MissingTemplates();
         if (missing.Length > 0) return new(ActionOutcome.Unknown, "Crate automation templates missing: " + string.Join(", ", missing));
@@ -498,7 +603,22 @@ public static class CrateWorkflow
             for (int i = 0; i < tries; i++) { act(); if (Await(predicate, timeout)) return true; }
             return false;
         }
-        bool CloseBag() => See(f => !Shows(f, "bag")) || Until(f => !Shows(f, "bag"), () => key('g'), 2, 2000);
+        bool CloseBag()
+        {
+            bool again = false;
+            return See(f => !Shows(f, "bag")) || Until(f => !Shows(f, "bag"), () =>
+            {
+                // While the search field has the focus, the key is typed into it. A click beside the field ends that.
+                if (again)
+                {
+                    using var frame = Frame();
+                    if (vision.Find(frame, "bag") is not { } header) return;
+                    click(new Point(frame.Width / 2 - (int)(60 * frame.Height / 1369.0), CrateVision.SearchField(frame, header).Y));
+                }
+                again = true;
+                key('g');
+            }, 2, 2000);
+        }
 
         // Returns null once the filtered inventory is open and has stopped moving.
         string? OpenBag()
@@ -520,12 +640,13 @@ public static class CrateWorkflow
             {
                 var header = vision.Find(frame, "bag");
                 if (header == null) return "Inventory disappeared before focusing search.";
-                field = new Point(frame.Width / 2 + (int)(frame.Height * .08), header.Value.Y + (int)(43 * frame.Height / 1369.0));
+                field = CrateVision.SearchField(frame, header.Value);
             }
             click(field);
             delay(250); // Field focus has no visible sign to wait for.
-            replaceText("crate", true);
-            return Await(f => Shows(f, "bag") && Shows(f, "search"), 3000) ? null : SearchUnconfirmed;
+            replaceText(search, true);
+            key('\r'); // Leaves the field, so that G closes the inventory again instead of being typed.
+            return Await(f => Shows(f, "bag") && Shows(f, "search"), 3000) ? null : searchUnconfirmed;
         }
 
         // Returns null once the verified Yes button has closed the dialog.
@@ -538,7 +659,7 @@ public static class CrateWorkflow
             using (var frame = Frame()) click(new Point(frame.Width / 2, (int)(frame.Height * .40)));
             Point? yes = null;
             if (!Await(f => Shows(f, "dialog") && vision.QuantityPresent(f) && (yes = vision.Find(f, "yes")) != null, 2000))
-                return "The crate quantity field is blank or unreadable after requesting the full stack.";
+                return $"The {(crates ? "crate " : "")}quantity field is blank or unreadable after requesting the full stack.";
             return Until(f => !Shows(f, "dialog"), () =>
             {
                 // Never click where the button used to be.
@@ -566,7 +687,7 @@ public static class CrateWorkflow
         if (See(f => Shows(f, "dialog")) && !Until(f => !Shows(f, "dialog"), CloseDialog))
             return new(ActionOutcome.Unknown, "Close the existing crate dialog before starting.");
         // A stack that cannot be opened stays in the inventory, so the next one is looked for after it.
-        int opened = 0, failures = 0, unchanged = 0, skip = 0, openedThisPass = 0;
+        int opened = 0, failures = 0, unchanged = 0, skip = 0, openedThisPass = 0, wrongItems = 0;
         var skipped = new List<Mat>();
         Mat? cell = null; // The stack that is being opened.
         void Skip() { skip++; if (cell != null) skipped.Add(cell); cell = null; }
@@ -583,10 +704,10 @@ public static class CrateWorkflow
                 if (See(f => Shows(f, "dialog"))) problem = Confirm(thorough: true); // Left open by the previous try.
                 else
                 {
-                    progress?.Invoke("Looking for crates in the inventory...");
+                    progress?.Invoke(crates ? "Looking for crates in the inventory..." : $"Looking for \"{search}\" in the inventory...");
                     problem = OpenBag();
                     // Do not keep typing into a field that cannot be read back.
-                    if (problem == SearchUnconfirmed) return GiveUp(problem);
+                    if (problem == searchUnconfirmed) return GiveUp(problem);
                     if (problem == null && verify)
                     {
                         // The server takes a moment to remove the opened stack.
@@ -607,8 +728,8 @@ public static class CrateWorkflow
                     }
                     if (problem == null && opened > 0) Look();
                     if (problem == null && opened >= limit)
-                        return CloseBag() ? new(ActionOutcome.ConfirmedSuccess, $"Opened {opened} crate stack(s); inventory change confirmed", RewardClaimed: true)
-                            : new(ActionOutcome.Unknown, $"Opened {opened} crate stack(s), but the inventory did not close.");
+                        return CloseBag() ? new(ActionOutcome.ConfirmedSuccess, $"Opened {opened} {noun}(s); inventory change confirmed", RewardClaimed: true)
+                            : new(ActionOutcome.Unknown, $"Opened {opened} {noun}(s), but the inventory did not close.");
                     Point? target = null;
                     if (problem == null)
                     {
@@ -620,7 +741,7 @@ public static class CrateWorkflow
                             if (Await(vision.Empty, 2000, 600))
                             {
                                 if (opened > 0) Look();
-                                return CloseBag() ? new(ActionOutcome.ConfirmedSuccess, $"Empty inventory and inventory closure visually confirmed; opened {opened} crate stack(s)", RewardClaimed: opened > 0)
+                                return CloseBag() ? new(ActionOutcome.ConfirmedSuccess, $"Empty inventory and inventory closure visually confirmed; opened {opened} {noun}(s)", RewardClaimed: opened > 0)
                                     : new(ActionOutcome.Unknown, "Empty inventory detected, but inventory closure was not confirmed.");
                             }
                             // The game can sort the inventory again after an opening, and a slow moment can look like a
@@ -632,8 +753,8 @@ public static class CrateWorkflow
                                 skipped.Clear();
                                 continue;
                             }
-                            if (skip > 0) return GiveUp($"Opened {opened} crate stack(s). {skip} could not be opened.");
-                            problem = "No recognizable crate or verified empty result grid was found.";
+                            if (skip > 0) return GiveUp($"Opened {opened} {noun}(s). {skip} could not be opened.");
+                            problem = $"No recognizable {(crates ? "crate" : "item")} or verified empty result grid was found.";
                         }
                     }
                     if (problem == null)
@@ -643,15 +764,15 @@ public static class CrateWorkflow
                         using (var frame = Frame()) { contents = vision.Contents(frame); cell = CrateVision.Cell(frame, target!.Value); }
                         // Clicking a selected cell would deselect it.
                         if (!Until(f => vision.Selected(f, target!.Value), () => { if (See(f => !vision.Selected(f, target!.Value))) click(target!.Value); }, 2, 1000))
-                        { problem = "Crate selection was not confirmed."; skips = true; }
+                        { problem = $"{(crates ? "Crate" : "Item")} selection was not confirmed."; skips = true; }
                     }
                     if (problem == null && !CloseBag()) problem = "Inventory did not close.";
                     if (problem == null)
                     {
-                        progress?.Invoke("Opening the selected crate stack...");
+                        progress?.Invoke($"Opening the selected {noun}...");
                         if (opened > 0) Look(); // Opening the dialog hides the last notification.
-                        if (!Until(f => Shows(f, "dialog"), () => { using var frame = Frame(); click(new Point(frame.Width / 2, (int)(frame.Height * .65))); }))
-                        { problem = "The selected crate did not open a confirmation dialog."; skips = true; }
+                        if (!Until(f => Shows(f, "dialog"), () => { using var frame = Frame(); click(new Point(frame.Width / 2, (int)(frame.Height * .65))); }, crates ? 3 : 2))
+                        { problem = $"The selected {(crates ? "crate" : "item")} did not open a confirmation dialog."; skips = true; wrongItems++; }
                     }
                     problem ??= Confirm(thorough: false);
                 }
@@ -660,12 +781,15 @@ public static class CrateWorkflow
                     // One kind of crate must not keep the others from being opened. Only the visible cells are tried, so this ends.
                     Skip();
                     failures = 0;
-                    progress?.Invoke($"{problem} Going on with the next crate stack...");
+                    // A click with some items uses them up, so do not go through everything that the search happened to find.
+                    if (!crates && opened == 0 && wrongItems >= MaximumWrongItems)
+                        return GiveUp($"{problem} \"{search}\" does not seem to find items that can be opened, so the run ended before trying more of them.");
+                    progress?.Invoke($"{problem} Going on with the next {noun}...");
                     continue;
                 }
                 if (problem != null)
                 {
-                    if (++failures >= MaximumFailures) return GiveUp(opened > 0 ? $"{problem} Opened {opened} crate stack(s) before that." : problem);
+                    if (++failures >= MaximumFailures) return GiveUp(opened > 0 ? $"{problem} Opened {opened} {noun}(s) before that." : problem);
                     progress?.Invoke($"{problem} Trying again ({failures}/{MaximumFailures - 1})...");
                     continue;
                 }
@@ -674,7 +798,7 @@ public static class CrateWorkflow
                 openedThisPass++;
                 observer?.Opened();
                 verify = true;
-                progress?.Invoke($"Opened crate stack {opened} in {clock.ElapsedMilliseconds(stackStarted) / 1000:F1}s");
+                progress?.Invoke($"Opened {noun} {opened} in {clock.ElapsedMilliseconds(stackStarted) / 1000:F1}s");
                 stackStarted = clock.Timestamp;
             }
         }
