@@ -74,6 +74,8 @@ public class Settings
     public bool EnableRecording { get; set; } = true;
     public bool AlwaysOnTop { get; set; } = true;
     public MinigameTheme SelectedTheme { get; set; } = MinigameTheme.Default;
+    /// <summary>Where recordings, clips and logs go. Empty means the app's own folder in AppData.</summary>
+    public string StorageFolder { get; set; } = "";
     public int MaxRecordingsToKeep { get; set; } = 25;
     public bool AutoRunPreFlightOnStart { get; set; } = true;
 

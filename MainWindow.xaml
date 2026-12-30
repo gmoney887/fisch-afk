@@ -478,6 +478,7 @@
 
                         <!-- Header with Reset Button -->
                         <DockPanel Grid.Row="0" Margin="0,0,0,8" LastChildFill="True">
+                            <Button x:Name="BtnMissedFish" Click="BtnMissedFish_Click" Content="Missed fish" DockPanel.Dock="Right" MinHeight="26" Padding="8,3" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="List the fish that got away, by name"/>
                             <Button x:Name="BtnResetStats" Click="BtnResetStats_Click" Content="↺ Reset" DockPanel.Dock="Right" MinHeight="26" Padding="8,3" Margin="10,0,0,0" VerticalAlignment="Center" ToolTip="Reset session counters without stopping fishing"/>
                             <WrapPanel VerticalAlignment="Center">
                                 <TextBlock Text="THIS SESSION" FontSize="9" FontWeight="Black" Foreground="#64748B"/>
@@ -749,6 +750,12 @@
                                             <TextBox x:Name="TxtMaxRecordings" Text="25" Width="44" Height="30" TextAlignment="Center" ToolTip="Maximum number of saved recording sessions"/>
                                         </StackPanel>
 
+                                    </WrapPanel>
+                                    <TextBlock Text="Recordings, clips, missed fish and logs are stored in:" TextWrapping="Wrap" Foreground="#CBD5E1" FontSize="11" Margin="0,2,0,2"/>
+                                    <TextBlock x:Name="TxtStorageFolder" TextWrapping="Wrap" Foreground="#94A3B8" FontSize="11" Margin="0,0,0,6"/>
+                                    <WrapPanel>
+                                        <Button x:Name="BtnChangeStorage" Click="BtnChangeStorage_Click" Content="Change folder" Margin="0,0,6,6" ToolTip="Store them on another drive, for example D:"/>
+                                        <Button x:Name="BtnDefaultStorage" Click="BtnDefaultStorage_Click" Content="Use default" Margin="0,0,0,6" ToolTip="Store them in the app's own folder in AppData"/>
                                     </WrapPanel>
                                 </StackPanel>
                             </Expander>

@@ -7,11 +7,23 @@ namespace FischMacroCS.Core;
 
 public sealed record IncidentArchiveLimits(long ArchiveBytes = 512L * 1024 * 1024,
     long IncidentBytes = 32L * 1024 * 1024, int Incidents = 64,
-    int BeforeSeconds = 5, int AfterSeconds = 3, int EventBytes = 1024 * 1024);
+    int BeforeSeconds = 5, int AfterSeconds = 3, int EventBytes = 1024 * 1024, bool ReplaceOldest = false);
 
 /// <summary>Freezes short failure clips on the recorder writer, outside routine session retention.</summary>
 public sealed class IncidentEvidenceArchive : IDisposable
 {
+    /// <summary>Whole fights of the fish that got away. New ones push out the oldest, so the last ones are always here.</summary>
+    public const string MissedFishFolder = "missed-fish-clips";
+
+    /// <summary>One clip takes 20 to 30 MB, so this is room for the last 80 or so.</summary>
+    public static IncidentArchiveLimits RollingLimits(long freeDiskBytes) => new(
+        ArchiveBytes: (freeDiskBytes < 5L * 1024 * 1024 * 1024 ? 512L : 2048L) * 1024 * 1024, Incidents: 128, ReplaceOldest: true);
+    public static IncidentArchiveLimits RollingLimits(string directory)
+    {
+        try { return RollingLimits(new DriveInfo(Path.GetPathRoot(Path.GetFullPath(directory))!).AvailableFreeSpace); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return RollingLimits(0); }
+    }
+    private readonly Func<string, JsonElement, bool> _isIncident;
     private const long MetadataReserve = 512 * 1024;
     private sealed record Row(long Timestamp, string Kind, JsonElement Data, string Line, string? File, long DroppedBefore);
     private static readonly object StorageGate = new();
@@ -28,10 +40,12 @@ public sealed class IncidentEvidenceArchive : IDisposable
     public string DirectoryPath => _root;
 
     public IncidentEvidenceArchive(string session, JsonElement source, long frequency,
-        IncidentArchiveLimits? limits = null, Action<string>? error = null)
+        IncidentArchiveLimits? limits = null, Action<string>? error = null,
+        string folder = "incident-archive", Func<string, JsonElement, bool>? isIncident = null)
     {
         _session = Path.GetFullPath(session);
-        _root = Path.Combine(Path.GetDirectoryName(_session)!, "incident-archive");
+        _root = Path.Combine(Path.GetDirectoryName(_session)!, folder);
+        _isIncident = isIncident ?? IsIncident;
         _source = source.Clone(); _frequency = frequency; _limits = limits ?? new(); _error = error;
         if (frequency <= 0 || _limits.IncidentBytes < 1024 * 1024 || _limits.ArchiveBytes < _limits.IncidentBytes
             || _limits.Incidents < 1 || _limits.Incidents > 128 || _limits.BeforeSeconds is < 0 or > 30 || _limits.AfterSeconds is < 0 or > 15
@@ -45,12 +59,13 @@ public sealed class IncidentEvidenceArchive : IDisposable
             if (_clip != null && timestamp > _clip.Until) Finish("Complete");
             TrimBefore(timestamp);
             var row = new Row(timestamp, kind, data.Clone(), line, file, droppedBefore);
-            bool incident = IsIncident(kind, data);
+            bool incident = _isIncident(kind, data);
             if (_clip == null && incident)
             {
                 lock (StorageGate)
                 {
                     Directory.CreateDirectory(_root);
+                    if (_limits.ReplaceOldest) MakeRoom();
                     var directories = Directory.GetDirectories(_root, "incident_*");
                     long reserved = 0;
                     foreach (string directory in directories)
@@ -93,6 +108,17 @@ public sealed class IncidentEvidenceArchive : IDisposable
         }
     }
 
+    private void MakeRoom()
+    {
+        // A reservation marks a clip that is still being written. After a day it is one that a crash cut off.
+        var finished = new Queue<string>(Directory.GetDirectories(_root, "incident_*").Order(StringComparer.Ordinal)
+            .Where(d => !File.Exists(Path.Combine(d, "reservation.json")) || DateTime.UtcNow - Directory.GetLastWriteTimeUtc(d) > TimeSpan.FromDays(1)));
+        while (finished.TryDequeue(out string? oldest) &&
+            (Directory.GetDirectories(_root, "incident_*").Length >= _limits.Incidents ||
+            RecordingStorageBudget.IncidentBytes(_root) + _limits.IncidentBytes + 256 * 1024 > _limits.ArchiveBytes))
+            Directory.Delete(oldest, true);
+    }
+
     private void TrimBefore(long timestamp)
     {
         while (_before.First is { } first && (timestamp - first.Value.Timestamp > _limits.BeforeSeconds * _frequency
@@ -114,6 +140,13 @@ public sealed class IncidentEvidenceArchive : IDisposable
             && state.GetString() == "Reeling") return true;
         if (kind is "catch-failure-evidence" or "recovery-attempt" or "death-detected"
             or "missing-needle-recovery" or "reel-input-retry" or "pause-outcome" or "diagnostics-requested") return true;
+        return IsNotCaught(kind, data);
+    }
+
+    public static bool IsMissedFish(string kind, JsonElement data) => kind == "catch-failure-evidence" || IsNotCaught(kind, data);
+
+    private static bool IsNotCaught(string kind, JsonElement data)
+    {
         return kind == "outcome" && data.ValueKind == JsonValueKind.Object
             && data.TryGetProperty("Outcome", out var outcome) && outcome.ValueKind == JsonValueKind.String
             && outcome.GetString() is "ConfirmedFailure" or "Unknown";
