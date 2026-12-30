@@ -19,8 +19,10 @@ public sealed class AriaPlanner
     private const double ReactSeconds = .12, ReadyLead = .5;
     // Landing times are good to a few hundredths of a second.
     private const double NoteWindowMs = 40;
-    // Costs of 20 ms without the fish, of a missed note, and of 20 ms half a bar out of reach of the next note.
-    private const double FishCost = 1, MissCost = 200, ReadyCost = 4;
+    // Costs of 20 ms without the fish, of a missed note, and of 20 ms half an ordinary bar out of reach of the next note.
+    private const double FishCost = 1, MissCost = 200, ReadyCost = 6;
+    // A note that seems out of reach still gets the whole effort, since the bar catches a little beyond its ends.
+    private const double ShortfallCost = 800;
     private static readonly int[] Lengths = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 33, 36, 39, 42, 46];
 
     private readonly List<(double At, bool Held)> _inputs = new();
@@ -82,7 +84,7 @@ public sealed class AriaPlanner
 
     private void WatchWidth(double nowMs, double width, double track)
     {
-        _widths.RemoveAll(w => w.At < nowMs - 800 || w.At > nowMs);
+        _widths.RemoveAll(w => w.At < nowMs - 1400 || w.At > nowMs);
         _widths.Add((nowMs, width));
         double? Typical(double from, double to)
         {
@@ -92,8 +94,12 @@ public sealed class AriaPlanner
         if (Typical(110, -1) is not { } now) return;
         if (FishFollows)
         {
-            // A missed note ends it, and the bar gets its first width back.
-            if (Typical(450, 250) is { } before && (now > before * 1.1 || now < before * .85)) { FishFollows = false; _shrinksSince = double.NaN; }
+            // A missed note ends it, and the bar gets its first width back: a jump, mostly to a wider
+            // bar, or at least the end of the shrinking. A bar that is already narrow stops shrinking too,
+            double? before = Typical(450, 250);
+            bool jump = now - before > track * .035 || before - now > track * .08;
+            bool still = now > track * .2 && Typical(1350, 1100) is { } old && old - now < track * .0145;
+            if (jump || still) { FishFollows = false; _shrinksSince = double.NaN; }
             return;
         }
         // Measured: .054 of the track per second.
@@ -145,6 +151,8 @@ public sealed class AriaPlanner
         for (int i = 0; i <= steps; i++)
             fishAt[i] = Math.Clamp(fish + fishVelocity * Math.Min(.2, (i * StepMs + LagMs) / 1000), _left, _right);
         // From here the farthest unseen note can still be reached.
+        // Half of a bar of ordinary width; the bar itself can be much narrower.
+        double unit = track * .16;
         double reach = noticeMs / 1000 - ReactSeconds;
         double ready = Math.Max(0, .5 * fall * reach * reach + half - slack - track * NoteReach);
         Span<double> miss = stackalloc double[Math.Max(1, notes.Count)];
@@ -177,12 +185,12 @@ public sealed class AriaPlanner
                             {
                                 double by = Math.Abs(bar - notes[n].X) - (half - slack);
                                 // Well inside is best, but one that can only just be reached is still worth it.
-                                if (by > miss[n]) { cost += (miss[n] <= slack && by > slack ? MissCost : 0) + (by - miss[n]) / half * MissCost; miss[n] = by; }
+                                if (by > miss[n]) { cost += (miss[n] <= slack && by > slack ? MissCost : 0) + (by - miss[n]) / unit * ShortfallCost; miss[n] = by; }
                             }
                         if (at > lastNote && start + at >= nextNoteMs)
                         {
                             double outside = Math.Abs(bar + velocity * ReadyLead - middle) - ready;
-                            if (outside > 0) cost += outside / half * ReadyCost;
+                            if (outside > 0) cost += (Math.Min(1, outside / unit) + Math.Max(0, outside / unit - 1) * .3) * ReadyCost;
                         }
                     }
                     if (cost < best) { best = cost; press = first; }

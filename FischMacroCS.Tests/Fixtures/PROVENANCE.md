@@ -542,3 +542,5 @@ around a falling note, at (1784, 356) and (1899, 710). No player names or chat.
 `live-reel-megalodon.txt` and `live-reel-long.txt` hold the same for the last reel of `session_20261230_195845_783_b6f9e7dd867640499ad2358dce50059c` and an 11-note reel of `session_20261230_183841_473_9735e5356f294e7b83cb336febbc4c4b`.
 
 `pinions-aria/caught-550.png`: the reel region of frame 550 of `session_20261230_205157_096_41344a86bdec412a9530033f18b5d0b5`, after the catch. A corner with the edge of another window element is painted over. No player names or chat.
+
+`pinions-aria/live-reel-resonance.txt`: numbers only, like `live-reel.txt`, from the 29-note reel of `session_20261230_205921_217_18d5964796c74b2fa16630c50866806c`.

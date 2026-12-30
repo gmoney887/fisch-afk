@@ -61,7 +61,7 @@ This has a price: the fish is outside the bar for longer, 36 to 50% of the time 
 it stays near one end while the notes land at the other. That costs progress against a slow fish.
 ## The third live try
 
-Sources: `session_20261230_205157_096`, `_205410_185` and `_205921_217` (UTC), 31 reels with 137 notes. One note was clearly
+Sources: `session_20261230_205157_096`, `_205410_185` and `_205921_217` (UTC), the first 31 reels with 137 notes. One note was clearly
 missed, and one caught fish was reported as missed.
 
 - **Resonance.** After seven notes in a row the fish follows the bar by itself and the bar shrinks by about 5% of the rail per
@@ -75,8 +75,15 @@ missed, and one caught fish was reported as missed.
 - After a catch, the violet name in "You just caught a ..." was taken for the bar for 4 s, so the catch was not counted. A bar
   without its marker now needs the rail beside it. In 440 saved frames with the marker the rail is always seen.
 
-In the simulation of all reels, with Resonance, every note is caught with the measured values, and 96.5% with an input delay that
-is 20 ms longer.
+The rest of `_205921_217` holds two more long reels, one of them with 29 notes. Three notes were missed there with the same
+build, again in Resonance, when the bar was down to about 160 to 270 px.
+
+- The shrinking can pause for 0.7 s, so only a jump in width or a longer standstill ends the state.
+- With such a narrow bar the plan gave up on a note at the edge of its reach, to be ready for the next one. Now that costs more.
+
+In a simulation of the 48 earlier reels every note is caught with the measured values. In the 29-note reel it is about 99%, and
+97% with an input delay that is 10 ms longer: there the notes land up to 640 px and less than a second apart. In the whole
+engine one of its notes is missed at 3440x1369 and none at 1366x768.
 ## Checks and limits
 - Every saved frame of both reels is read, except one in which the reel slides in and one in which it tilts away.
 - The same frames were resized to 2560x1440, 2254x1353, 1920x1080, 1920x1009 and 1366x768. At 1366x768 one more frame, in the
