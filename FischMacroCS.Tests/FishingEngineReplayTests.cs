@@ -129,8 +129,10 @@ public partial class FishingEngineReplayTests
         Assert.False(input.Held);
     }
 
-    [Fact]
-    public void ManualCrateFailureCreatesOneRecordingWithSettingsAndOutcome()
+    [Theory]
+    [InlineData("crate")]
+    [InlineData("workshop present")]
+    public void ManualCrateFailureCreatesOneRecordingWithSettingsAndOutcome(string search)
     {
         string root = Path.Combine(Path.GetTempPath(), "fisch-crate-recording-" + Guid.NewGuid().ToString("N"));
         string recordings = Path.Combine(root, "recordings");
@@ -143,7 +145,7 @@ public partial class FishingEngineReplayTests
                 frames, frames, clock: clock, desktop: new Desktop(), hardware: input,
                 workflowTemplateDirectory: Path.Combine(root, "missing-templates"), recordingDirectory: recordings))
             {
-                Assert.False(engine.ExecuteAutoOpenCrates(1));
+                Assert.False(engine.ExecuteOpenItems(search, 1, null, default));
                 Assert.Contains("missing", engine.LastCrateEvidence!);
             }
             string session = Assert.Single(Directory.GetDirectories(recordings, "session_*"));
@@ -151,7 +153,9 @@ public partial class FishingEngineReplayTests
             Assert.True(manifest.RootElement.GetProperty("Demonstration").GetBoolean());
             Assert.True(manifest.RootElement.GetProperty("Metadata").TryGetProperty("Settings", out _));
             Assert.True(File.Exists(Path.Combine(session, "completed.json")));
-            Assert.Contains("crate-outcome", File.ReadAllText(Path.Combine(session, "events.jsonl")));
+            string events = File.ReadAllText(Path.Combine(session, "events.jsonl"));
+            Assert.Contains("crate-outcome", events);
+            Assert.Contains($"\"{search}\"", events);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
@@ -1284,7 +1288,9 @@ public partial class FishingEngineReplayTests
                 Assert.Equal(1, workflowAttempts); // Unavailable optional actions are skipped for the rest of this session.
                 Assert.Equal(ActionOutcome.Unknown, aquariumScenario ? engine.LastAquariumOutcome : engine.LastCrateOutcome);
                 Assert.Equal(aquariumCleanupScenario ? (scenario == "aquarium-focus-after-open" ? 2 : scenario == "aquarium-claim-fails" || aquariumSceneScenario ? 4 : 3) :
-                    overlayScenario && aquariumScenario ? 3 : unconfirmedWorkflow && !workflowInputError ? 1 : 0, postCatchPresses);
+                    overlayScenario && aquariumScenario ? 3 :
+                    // The search field, and once beside it when the inventory does not close.
+                    scenario is "crates-unconfirmed" or "crates-overlay" ? 2 : unconfirmedWorkflow && !workflowInputError ? 1 : 0, postCatchPresses);
                 if (scenario == "aquarium-close-rejected") Assert.Equal(1, input.Rejections);
                 if (aquariumCleanupScenario)
                 {

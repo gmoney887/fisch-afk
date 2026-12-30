@@ -95,6 +95,7 @@ public class Settings
     // Auto Crate Opener ('G' Equipment Menu)
     public bool EnableAutoOpenCrates { get; set; } = false;
     public int CrateIntervalCatches { get; set; } = 15;
+    public string OpenItemsSearch { get; set; } = "present"; // Last search of "Open items"
     public int CrateMaxTypes { get; set; } = 0; // Maximum stack-opening batches; 0 = until empty (safety limit 999 batches)
 
     // Dynamic Perfect Cast Vision & Auto-Tuning
