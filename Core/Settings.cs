@@ -25,7 +25,7 @@ public enum MinigameTheme
     Fabulous = 16,
     LemonadeSerenade = 17,
     FallenDivinity = 18,
-    Fairylight = 19
+    Fairylight = 20 // 19 is the Pinion's Aria.
 }
 
 public class Settings
