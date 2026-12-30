@@ -1942,7 +1942,7 @@ public class FishingEngine : IDisposable
         var notes = _ariaNotes.Falling(nowMs);
         noteInSight = notes.Length > 0;
         double fish = _ariaFish.X + _ariaFish.Velocity * Math.Clamp((nowMs - _ariaFish.At) / 1000, 0, .1);
-        return _ariaPlanner.Decide(nowMs, fish, _ariaFish.Velocity, notes, _ariaNotes.NextNoteMs);
+        return _ariaPlanner.Decide(nowMs, fish, _ariaFish.Velocity, notes, _ariaNotes.NextNoteMs, _ariaNotes.NoticeMs);
     }
 
     private void PulseCentering()

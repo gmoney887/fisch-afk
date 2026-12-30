@@ -59,6 +59,24 @@ time of the first sight each changed on its own, 95 to 100% are caught.
 
 This has a price: the fish is outside the bar for longer, 36 to 50% of the time in the megalodon reel and the longest one, where
 it stays near one end while the notes land at the other. That costs progress against a slow fish.
+## The third live try
+
+Sources: `session_20261230_205157_096`, `_205410_185` and `_205921_217` (UTC), 31 reels with 137 notes. One note was clearly
+missed, and one caught fish was reported as missed.
+
+- **Resonance.** After seven notes in a row the fish follows the bar by itself and the bar shrinks by about 5% of the rail per
+  second, until a note is missed. The guides describe it, and the recordings show it to the note. The bar still chased the fish
+  then, and at 235 px it missed a note at the far end. `AriaPlanner.FishFollows` now recognizes the even shrinking, and only the
+  notes count while it lasts. It was found in the one long reel that had it on record, twice, and in none of the other reels.
+- Notes fall up to a fifth faster late in a reel, which left only 0.57 s for that note. They are now found while they are still
+  coming into view at the top, about 0.09 s earlier, and the place to wait depends on the current speed.
+- The steering held back when a note could only just be reached. Now it goes for it.
+- A fish's stab shrinks the bar as well. That is not a missed note and does not end the row.
+- After a catch, the violet name in "You just caught a ..." was taken for the bar for 4 s, so the catch was not counted. A bar
+  without its marker now needs the rail beside it. In 440 saved frames with the marker the rail is always seen.
+
+In the simulation of all reels, with Resonance, every note is caught with the measured values, and 96.5% with an input delay that
+is 20 ms longer.
 ## Checks and limits
 - Every saved frame of both reels is read, except one in which the reel slides in and one in which it tilts away.
 - The same frames were resized to 2560x1440, 2254x1353, 1920x1080, 1920x1009 and 1366x768. At 1366x768 one more frame, in the

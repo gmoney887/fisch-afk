@@ -13,7 +13,7 @@ internal static class PinionsAriaReelDetector
     internal readonly record struct Observation(Rect Body, Rect? Marker);
 
     // Measured at 3440x1369, as shares of the viewport height.
-    private const double Axis = .852, StemAbove = .0405, StemBelow = .0405, BarHalf = .028, CornerInset = .0082;
+    private const double Axis = .852, StemAbove = .0405, StemBelow = .0405, BarHalf = .028, CornerInset = .0082, RailContrast = 60, RailShareNeeded = .5;
 
     /// <param name="axisHint">Crop row of the rail's middle at the last marker, for frames that hide it.</param>
     internal static Observation? Find(Mat crop, int offsetY, double height, double? axisHint = null)
@@ -102,6 +102,7 @@ internal static class PinionsAriaReelDetector
         from = Math.Max(0, from);
         to = Math.Min(crop.Width, to);
         if (to - from < height * .07 || to - from > height * 1.05) return null;
+        if (marker is null && RailShare(above, middle, from, to, crop.Width / 2.0, height) < RailShareNeeded) return null;
         return new Rect(from, Row(-BarHalf), to - from, Row(BarHalf) - Row(-BarHalf));
 
         Mat Average(double start, double end) => Reduce(start, end, ReduceTypes.Avg);
@@ -116,6 +117,23 @@ internal static class PinionsAriaReelDetector
             Cv2.Reduce(rows, result, ReduceDimension.Row, how, -1);
             return result;
         }
+    }
+
+    // Share of the rail beside the bar that stands out from what is above it. The name
+    // of a caught fish has the bar's colors at the same place, but no rail beside it.
+    internal static double RailShare(Mat above, Mat middle, int from, int to, double center, double height)
+    {
+        using var same = Same(above, middle, RailContrast);
+        int margin = (int)(height * .02), start = Math.Max(0, (int)(center - height * .49)), end = Math.Min(same.Width, (int)(center + height * .49));
+        int seen = 0, all = 0;
+        foreach (var (a, b) in new[] { (start, from - margin), (to + margin, end) })
+        {
+            if (b - a < 2) continue;
+            using var part = same.ColRange(a, b);
+            all += b - a;
+            seen += b - a - Cv2.CountNonZero(part);
+        }
+        return all < height * .05 ? 1 : seen / (double)all;
     }
 
     private static Mat Same(Mat first, Mat second, double limit)
@@ -166,7 +184,8 @@ internal static class PinionsAriaReelDetector
 
     /// <summary>
     /// Shapes with the size and the color of a note, as boxes in the region. Scenery
-    /// can look the same, so only one that falls is a note.
+    /// can look the same, so only one that falls is a note. A note that is still coming
+    /// into view at the top gets its full height, so its box starts above the region.
     /// </summary>
     internal static List<Rect> FindNotes(Mat region, double height)
     {
@@ -180,14 +199,25 @@ internal static class PinionsAriaReelDetector
         Cv2.CvtColor(picture, hsv, ColorConversionCodes.BGR2HSV);
         Cv2.InRange(hsv, new Scalar(100, 42, 205), new Scalar(131, 92, 255), pale);
         Cv2.FindContours(pale, out Point[][] shapes, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        Rect? entering = null;
         foreach (var shape in shapes)
         {
             var r = Cv2.BoundingRect(shape);
-            if (r.Y == 0) continue; // Still coming into view.
+            if (r.Y == 0)
+            {
+                // The round heads come first, one or two of them.
+                if (r.Height < height * .018 || r.Height > height * .085 || r.Width < height * .022 || r.Width > height * .1 ||
+                    Cv2.ContourArea(shape) < r.Width * (double)r.Height * .2) continue;
+                var whole = new Rect(r.X, r.Bottom - (int)Math.Round(height * .08), r.Width, (int)Math.Round(height * .08));
+                if (entering is Rect other && (other | whole).Width <= height * .1) entering = other | whole;
+                else { if (entering is Rect done) found.Add(done); entering = whole; }
+                continue;
+            }
             if (r.Height < height * .066 || r.Height > height * .1 || r.Width < height * .03 || r.Width > height * .1) continue;
             double solid = Cv2.ContourArea(shape) / (r.Width * (double)r.Height);
             if (solid is >= .18 and <= .66) found.Add(r);
         }
+        if (entering is Rect last) found.Add(last);
         return found;
     }
 }

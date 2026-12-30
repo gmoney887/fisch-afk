@@ -15,8 +15,8 @@ public sealed class AriaPlanner
     // Notes land up to this far from the middle of the rail.
     private const double NoteReach = .39;
     private const double StepMs = 20;
-    // Time that is left to reach a note once it is seen, and how long the bar's speed counts until then.
-    private const double ReachSeconds = .7, ReadyLead = .5;
+    // Part of a note's fall that passes before the bar moves, and how long the bar's speed counts until then.
+    private const double ReactSeconds = .12, ReadyLead = .5;
     // Landing times are good to a few hundredths of a second.
     private const double NoteWindowMs = 40;
     // Costs of 20 ms without the fish, of a missed note, and of 20 ms half a bar out of reach of the next note.
@@ -25,11 +25,25 @@ public sealed class AriaPlanner
 
     private readonly List<(double At, bool Held)> _inputs = new();
     private double _at = double.NaN, _bar, _velocity, _width, _left, _right;
+    private readonly List<(double At, double Width)> _widths = new();
+    private double _shrinksSince = double.NaN;
+
+    /// <summary>
+    /// After seven notes in a row the fish follows the bar by itself, until a note is
+    /// missed. The bar shrinks slowly and evenly all that time, which nothing else does.
+    /// </summary>
+    public bool FishFollows { get; private set; }
 
     public bool Ready(double nowMs) => nowMs - _at <= 250;
     public double Velocity => _velocity;
 
-    public void Reset() { _at = double.NaN; _velocity = 0; }
+    public void Reset()
+    {
+        _at = _shrinksSince = double.NaN;
+        _velocity = 0;
+        _widths.Clear();
+        FishFollows = false;
+    }
 
     /// <summary>An actual press or release.</summary>
     public void Input(double nowMs, bool held)
@@ -54,6 +68,7 @@ public sealed class AriaPlanner
             else if (Math.Abs(left - marker) <= near) { center = right - _width / 2; width = _width; }
         }
         double dt = atMs - _at;
+        if (dt != 0) WatchWidth(atMs, width, railRight - railLeft);
         _width = width; _left = railLeft; _right = railRight;
         if (!(dt >= 0 && dt <= 250)) { _at = atMs; _bar = center; _velocity = 0; return; }
         if (dt == 0) return;
@@ -63,6 +78,30 @@ public sealed class AriaPlanner
         if (Math.Abs(off) > width * .4) { _bar = center; return; }
         _bar += off * .6;
         _velocity += off * 5;
+    }
+
+    private void WatchWidth(double nowMs, double width, double track)
+    {
+        _widths.RemoveAll(w => w.At < nowMs - 800 || w.At > nowMs);
+        _widths.Add((nowMs, width));
+        double? Typical(double from, double to)
+        {
+            var some = _widths.Where(w => w.At > nowMs - from && w.At <= nowMs - to).Select(w => w.Width).Order().ToArray();
+            return some.Length < 3 ? null : some[some.Length / 2];
+        }
+        if (Typical(110, -1) is not { } now) return;
+        if (FishFollows)
+        {
+            // A missed note ends it, and the bar gets its first width back.
+            if (Typical(450, 250) is { } before && (now > before * 1.1 || now < before * .85)) { FishFollows = false; _shrinksSince = double.NaN; }
+            return;
+        }
+        // Measured: .054 of the track per second.
+        bool Slowly(double? first, double? second) => (first - second) / track is > .25 * .054 * .4 and < .25 * .054 * 1.7;
+        double? early = Typical(750, 500), middle = Typical(500, 250), late = Typical(250, -1);
+        if (!Slowly(early, middle) || !Slowly(middle, late)) { _shrinksSince = double.NaN; return; }
+        if (double.IsNaN(_shrinksSince)) _shrinksSince = nowMs;
+        FishFollows = nowMs - _shrinksSince >= 100;
     }
 
     private (double Bar, double Velocity) Predict(double untilMs)
@@ -91,12 +130,14 @@ public sealed class AriaPlanner
     /// <summary>Whether to press now.</summary>
     /// <param name="nextNoteMs">From when a new note may come into view.</param>
     /// <param name="notes">Landing spot and time of every note in sight.</param>
-    public bool Decide(double nowMs, double fish, double fishVelocity, IReadOnlyList<(double X, double LandsMs)> notes, double nextNoteMs)
+    /// <param name="noticeMs">How long a note is in view before it lands.</param>
+    public bool Decide(double nowMs, double fish, double fishVelocity, IReadOnlyList<(double X, double LandsMs)> notes, double nextNoteMs, double noticeMs = 900)
     {
         double start = nowMs + LagMs, half = _width / 2, track = _right - _left, middle = (_left + _right) / 2;
         var (bar0, velocity0) = Predict(start);
         double pull = track * PullPerTrack, fall = track * FallPerTrack, low = _left + half, high = _right - half, step = StepMs / 1000;
-        double slack = Math.Max(_width * .07, track * .008), lastNote = 0;
+        // Without the fish to think of, the bar can go well over the note.
+        double slack = FishFollows ? half * .6 : Math.Max(_width * .07, track * .008), lastNote = 0;
         int steps = 45;
         foreach (var note in notes) { lastNote = Math.Max(lastNote, note.LandsMs - start); }
         steps = Math.Max(steps, (int)Math.Min(75, Math.Ceiling(lastNote / StepMs) + 5));
@@ -104,7 +145,8 @@ public sealed class AriaPlanner
         for (int i = 0; i <= steps; i++)
             fishAt[i] = Math.Clamp(fish + fishVelocity * Math.Min(.2, (i * StepMs + LagMs) / 1000), _left, _right);
         // From here the farthest unseen note can still be reached.
-        double ready = Math.Max(0, .5 * fall * ReachSeconds * ReachSeconds + half - slack - track * NoteReach);
+        double reach = noticeMs / 1000 - ReactSeconds;
+        double ready = Math.Max(0, .5 * fall * reach * reach + half - slack - track * NoteReach);
         Span<double> miss = stackalloc double[Math.Max(1, notes.Count)];
 
         double best = double.PositiveInfinity;
@@ -128,12 +170,14 @@ public sealed class AriaPlanner
                             Move(ref bar, ref velocity, a, step, low, high);
                         }
                         double at = i * StepMs, away = Math.Abs(bar - fishAt[i]) / half;
-                        cost += (away > 1 ? FishCost + away : away > .75 ? (away - .75) * 2 : 0) + away * away * .06;
+                        if (FishFollows) cost += Math.Abs(bar - middle) / track * .1;
+                        else cost += (away > 1 ? FishCost + away : away > .75 ? (away - .75) * 2 : 0) + away * away * .06;
                         for (int n = 0; n < notes.Count; n++)
                             if (Math.Abs(start + at - notes[n].LandsMs) <= NoteWindowMs)
                             {
                                 double by = Math.Abs(bar - notes[n].X) - (half - slack);
-                                if (by > miss[n]) { cost += (miss[n] == 0 ? MissCost : 0) + (by - miss[n]) / half * MissCost; miss[n] = by; }
+                                // Well inside is best, but one that can only just be reached is still worth it.
+                                if (by > miss[n]) { cost += (miss[n] <= slack && by > slack ? MissCost : 0) + (by - miss[n]) / half * MissCost; miss[n] = by; }
                             }
                         if (at > lastNote && start + at >= nextNoteMs)
                         {

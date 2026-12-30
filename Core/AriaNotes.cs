@@ -11,8 +11,8 @@ public sealed class AriaNotes
 {
     // Notes speed up while they fall. In reel heights: speed at the rail, and acceleration.
     private const double RailSpeed = 1.126, Gravity = .475;
-    // A note is in view about this long before it lands, and two land at least this far apart.
-    private const double InViewMs = 820, ShortestGapMs = 800;
+    // A note is in view about this long before it lands at first, and two land at least this far apart.
+    private const double InViewMs = 900, ShortestGapMs = 800;
     private const double LandedMs = 40, ForgetMs = 300, UnconfirmedMs = 170;
 
     private sealed class Track
@@ -38,8 +38,11 @@ public sealed class AriaNotes
     /// <summary>Something has just appeared that may be a note; the next look tells.</summary>
     public bool Undecided { get; private set; }
 
+    /// <summary>How long a note is in view before it lands. They fall faster later in a reel.</summary>
+    public double NoticeMs => InViewMs * Math.Clamp(_pace, .6, 1.1);
+
     /// <summary>From when another note may come into view.</summary>
-    public double NextNoteMs => double.IsNaN(_lastLanding) ? 0 : _lastLanding + Math.Max(ShortestGapMs, _gapMs * .7) - InViewMs;
+    public double NextNoteMs => double.IsNaN(_lastLanding) ? 0 : _lastLanding + Math.Max(ShortestGapMs, _gapMs * .7) - NoticeMs;
 
     /// <summary>Whether a look can tell anything new.</summary>
     public bool ShouldLook(double nowMs) =>
