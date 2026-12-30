@@ -22,7 +22,9 @@ internal static partial class MissedFishReader
     private static readonly (Func<Mat, Mat> Prepare, double Scale)[] Search = [(Orange, 2), (Red, 3), (Brightest, 3)];
     private static readonly (Func<Mat, Mat> Prepare, double Scale)[] Close =
         [(Brightest, 2), (Brightest, 4), (Brightest, 5), (Blue, 3), (Blue, 4), (Red, 3), (Red, 4), (Warm, 2),
-         (Warm, 3), (Warm, 5), (Orange, 3), (Orange, 5), (Violet, 2), (Violet, 3), (Violet, 4)];
+         (Warm, 3), (Warm, 5), (Orange, 3), (Orange, 5), (Violet, 2), (Violet, 3), (Violet, 4),
+         // Over bright snow and ice: letters against their own surroundings, dark names, and pale scenery.
+         (Local, 2), (Local, 3), (Local, 5), (Colorful, 2), (Colorful, 3), (Colorful, 4), (Green, 3), (Green, 4), (Plain, 3), (Plain, 4)];
 
     private const double RowPitch = 14, TextWidth = 425;
 
@@ -75,7 +77,9 @@ internal static partial class MissedFishReader
         return new(starts.GroupBy(s => s.Player).MaxBy(g => g.Count())!.Key, streak, fish, sure, bounds);
     }
 
-    private sealed record Piece(string Text, int From, int To, int Votes, bool Known, int Stops);
+    /// <param name="Whole">How many looks read the word in one piece. The other votes saw only its two ends.</param>
+    /// <param name="Exact">At least one look read the word just like this. Else it is only the nearest known word.</param>
+    private sealed record Piece(string Text, int From, int To, int Votes, int Whole, bool Known, bool Exact, int Stops);
 
     /// <summary>Puts the name together word by word, each as most views read it at its place.</summary>
     private static (string Fish, bool Sure, int LastRow) Fish(List<(string Text, Rect Bounds)[][]> looks, double displayScale)
@@ -110,13 +114,13 @@ internal static partial class MissedFishReader
             int at = row == first ? from : (int)(16 * displayScale);
             foreach (var piece in best)
             {
-                int rivals = pieces.Where(p => p != piece && p.From < piece.To && piece.From < p.To).Select(p => p.Votes).DefaultIfEmpty().Max();
-                sure &= piece.Votes >= (piece.Known ? 2 : 3) && piece.Votes > rivals && piece.From - at < 9 * displayScale;
+                int rivals = pieces.Where(p => p != piece && p.From < piece.To && piece.From < p.To).Select(p => p.Whole).DefaultIfEmpty().Max();
+                sure &= piece.Exact && piece.Whole >= (piece.Known ? 2 : 3) && piece.Whole > rivals && piece.From - at < 9 * displayScale;
                 at = piece.To;
             }
             end = at;
             words.AddRange(best.Select(p => p.Text));
-            if (stop >= 0) return (Name(string.Join(' ', words)), sure && words.Count > 0, row);
+            if (stop >= 0) return sure && words.Count > 0 ? (string.Join(' ', words), true, row) : (Name(string.Join(' ', words)), false, row);
             if (row == 1) return (Name(string.Join(' ', words)), false, row);
         }
         return ("", false, 1);
@@ -124,28 +128,48 @@ internal static partial class MissedFishReader
 
     private static List<Piece> Pieces(IEnumerable<(string Text, Rect Bounds)[]> looks, int from, double displayScale)
     {
+        var each = looks.Select(l => l.SelectMany(Apart).Where(w => w.Bounds.X > from - 3 * displayScale).ToArray()).ToArray();
+        var read = each.SelectMany(l => l).ToArray();
+        var stops = read.Where(w => w.Text.EndsWith('.')).Select(w => w.Bounds.Right).ToArray();
+        var seen = read.Select(w => (Text: WithoutAccents(w.Text.Trim(Marks)), w.Bounds)).Where(w => w.Text.Count(char.IsLetter) >= 2).ToArray();
+        int Votes(string text, Rect at) => seen.Count(w => string.Equals(w.Text, text, StringComparison.OrdinalIgnoreCase) && Math.Abs(w.Bounds.X - at.X) < 6 * displayScale);
         var groups = new List<(string Text, bool Known, List<Rect> Seen)>();
-        var stops = new List<int>();
-        foreach (var look in looks)
-            foreach (var word in look.SelectMany(Apart).Where(w => w.Bounds.X > from - 3 * displayScale))
+        foreach (var word in seen)
+        {
+            string? known = KnownWords.Where(k => Distance(k, word.Text) <= k.Length / 5).MinBy(k => Distance(k, word.Text));
+            // Many looks agree on "Coal" and none on "Coral": then it is another word, not a misread one.
+            if (known != null && !Alike(known, word.Text) && Votes(word.Text, word.Bounds) is >= 3 and var votes && votes > Votes(known, word.Bounds)) known = null;
+            string text = known ?? word.Text;
+            int same = groups.FindIndex(g => string.Equals(g.Text, text, StringComparison.OrdinalIgnoreCase) && Math.Abs(g.Seen[0].X - word.Bounds.X) < 6 * displayScale);
+            if (same < 0) groups.Add((text, known != null, [word.Bounds]));
+            else
             {
-                if (word.Text.EndsWith('.')) stops.Add(word.Bounds.Right);
-                string text = word.Text.Trim(Marks);
-                if (text.Count(char.IsLetter) < 2) continue;
-                string? known = KnownWords.Where(k => Distance(k, text) <= k.Length / 5).MinBy(k => Distance(k, text));
-                text = known ?? text;
-                int same = groups.FindIndex(g => g.Text == text && Math.Abs(g.Seen[0].X - word.Bounds.X) < 6 * displayScale);
-                if (same < 0) groups.Add((text, known != null, [word.Bounds])); else groups[same].Seen.Add(word.Bounds);
+                groups[same].Seen.Add(word.Bounds);
+                // Every word of a name begins with a capital, so "cod" is a misread "Cod".
+                if (char.IsUpper(text[0]) && char.IsLower(groups[same].Text[0])) groups[same] = groups[same] with { Text = text };
             }
+        }
+        // Letters in the middle can fade into the scenery, and "Pufferfish" is read as "Pu erfish".
+        // Such a look also supports the whole word, if another one saw that.
+        int Ends(string text, int left, int right)
+        {
+            if (text.Length < 5) return 0;
+            bool First((string Text, Rect Bounds) w) => Math.Abs(w.Bounds.X - left) < 4 * displayScale && text.StartsWith(w.Text.Trim(Marks), StringComparison.OrdinalIgnoreCase);
+            bool Last((string Text, Rect Bounds) w) => Math.Abs(w.Bounds.Right - right) < 5 * displayScale && text.EndsWith(w.Text.Trim(Marks), StringComparison.OrdinalIgnoreCase);
+            return each.Count(look => Enumerable.Range(0, Math.Max(0, look.Length - 1)).Any(i => First(look[i]) && Last(look[i + 1]) &&
+                look[i + 1].Bounds.X - look[i].Bounds.Right > 7 * displayScale && // Wider than a space.
+                look[i].Text.Trim(Marks).Length is > 0 and var a && look[i + 1].Text.Trim(Marks).Length is > 0 and var b && a + b < text.Length));
+        }
         var pieces = groups.Select(g =>
         {
-            int right = g.Seen.Select(b => b.Right).Order().ElementAt(g.Seen.Count / 2);
-            return new Piece(g.Text, g.Seen.Select(b => b.X).Order().ElementAt(g.Seen.Count / 2), right, g.Seen.Count, g.Known,
+            int right = g.Seen.Select(b => b.Right).Order().ElementAt(g.Seen.Count / 2), left = g.Seen.Select(b => b.X).Order().ElementAt(g.Seen.Count / 2);
+            return new Piece(g.Text, left, right, g.Seen.Count + Ends(g.Text, left, right), g.Seen.Count, g.Known,
+                !g.Known || seen.Any(w => Alike(w.Text, g.Text) && Math.Abs(w.Bounds.X - g.Seen[0].X) < 6 * displayScale),
                 stops.Count(s => Math.Abs(s - right) < 5 * displayScale));
         }).ToList();
         // A letter that fades into the scenery is often missed, and one that is not there is rarely read.
         return pieces.Where(p => p.Known || !pieces.Any(q => q.Text.Length > p.Text.Length && q.Text.Contains(p.Text) &&
-            q.From < p.To && p.From < q.To && q.Votes > 1 && q.Votes * 2 >= p.Votes)).ToList();
+            q.From < p.To && p.From < q.To && q.Votes > 1 && (q.Votes * 2 >= p.Votes || q.Votes > 3))).ToList();
     }
 
     /// <summary>Two words that were read as one, such as "Garland•Glowfish" or "BlueiDragon", with the place of each.</summary>
@@ -177,6 +201,17 @@ internal static partial class MissedFishReader
         return chain;
     }
 
+    /// <summary>No name in the game has accents. Recognition adds them where scenery touches a letter.</summary>
+    private static string WithoutAccents(string text) => string.Concat(text.Normalize(System.Text.NormalizationForm.FormD)
+        .Where(c => char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark));
+
+    /// <summary>The same word, apart from letters that look the same this small.</summary>
+    private static bool Alike(string a, string b)
+    {
+        static string Plain(string text) => text.ToLowerInvariant().Replace("rn", "m").Replace('1', 'l').Replace('i', 'l').Replace('|', 'l').Replace('0', 'o');
+        return Plain(a) == Plain(b);
+    }
+
     private static int Distance(string a, string b) => Core.AppraisalWorkflow.Distance(a.ToLowerInvariant(), b.ToLowerInvariant());
 
     private static Mat Page(Mat light)
@@ -188,11 +223,33 @@ internal static partial class MissedFishReader
     private static Mat Blue(Mat image) => Page(Channel(image, 0));
     private static Mat Red(Mat image) => Page(Channel(image, 2));
 
-    private static Mat Brightest(Mat image)
+    private static Mat Green(Mat image) => Page(Channel(image, 1));
+    private static Mat Plain(Mat image) => image.Clone();
+
+    // Dark names over pale scenery: the letters have more color than what is behind them.
+    private static Mat Colorful(Mat image)
+    {
+        using var hsv = new Mat();
+        Cv2.CvtColor(image, hsv, ColorConversionCodes.BGR2HSV);
+        return Page(Channel(hsv, 1));
+    }
+
+    private static Mat Local(Mat image)
+    {
+        using var brightest = Brightness(image);
+        using var contrast = Cv2.CreateCLAHE(4, new Size(16, 2));
+        var local = new Mat();
+        contrast.Apply(brightest, local);
+        return Page(local);
+    }
+
+    private static Mat Brightest(Mat image) => Page(Brightness(image));
+
+    private static Mat Brightness(Mat image)
     {
         var brightest = Channel(image, 0);
         for (int i = 1; i < 3; i++) { using var channel = Channel(image, i); Cv2.Max(brightest, channel, brightest); }
-        return Page(brightest);
+        return brightest;
     }
 
     // How much more red than blue: the message is orange, and the sea, the sky and snow are not.
@@ -309,7 +366,7 @@ internal static partial class MissedFishReader
     // Words of names, of which a slightly misread one is corrected as well.
     private static readonly string[] KnownWords = KnownFish.SelectMany(f => f.Split(' ')).Concat(Core.AppraisalWorkflow.Modifiers)
         .Concat(("Merry Colossal Solarblaze Holiday Snowman Frosty Wonderstruck Idol Purgatorial Harmonized Studded Suppression Despotism " +
-            "Lovestruck Aurora Bathyal Prismatic").Split(' ')).Distinct().ToArray();
+            "Lovestruck Aurora Bathyal Prismatic Merrylit").Split(' ')).Distinct().ToArray();
 
     private static readonly char[] Marks = [' ', '.', ',', ':', ';', '|', '\'', '!', '•', '-', '"', '´', '`', '*', '·', '_', '(', ')', '[', ']', '{', '}'];
 

@@ -117,4 +117,64 @@ public sealed class MissedFishTests : IDisposable
         Assert.Null(entry.Fish);
         Assert.True(File.Exists(Path.Combine(_directory, entry.Picture!)));
     }
+
+    /// <summary>A chat whose close looks read the second row as given, one after the other.</summary>
+    private static MissedFishReader.Loss Closely(params string[] looks)
+    {
+        const string first = "[System] Angler's catch streak of 25 has ended while";
+        int look = 0;
+        using var chat = new Mat(480, 560, MatType.CV_8UC3, Scalar.Black);
+        // "_" stands for a letter that no look saw, so what follows keeps its place.
+        return Assert.Single(MissedFishReader.Read(chat, 1, (image, _) => image.Rows > 90
+            ? Lines(first, "catching a Big Fish.")
+            : Words(first, "catching a " + looks[look++ % looks.Length])
+                .Select(row => row.SelectMany(Seen).ToArray()).ToArray()));
+
+        static IEnumerable<AppraisalTextReader.Word> Seen(AppraisalTextReader.Word word)
+        {
+            for (int from = 0; from < word.Text.Length;)
+            {
+                int to = word.Text.IndexOf('_', from);
+                if (to < 0) to = word.Text.Length;
+                if (to > from) yield return new(word.Text[from..to], new Rect(word.Bounds.X + 16 * from, word.Bounds.Y, 16 * (to - from), 24));
+                from = to + 1;
+            }
+        }
+    }
+
+    [Fact]
+    public void AnUnknownWordIsNotTurnedIntoAKnownOne()
+    {
+        var loss = Closely("Big Holiday Coal Cod.");
+        Assert.Equal(("Big Holiday Coal Cod", true), (loss.Fish, loss.Sure));
+    }
+
+    [Fact]
+    public void ANameThatNoLookReadExactlyIsNotCertain()
+    {
+        // Every look misreads it in its own way. The nearest known word is a guess.
+        var loss = Closely("Big Holidey Cod.", "Big Heliday Cod.", "Big Holidax Cod.", "Big Hotiday Cod.", "Big Halidau Cod.");
+        Assert.False(loss.Sure);
+    }
+
+    [Fact]
+    public void LettersLostInTheMiddleAreFilledInByAnotherLook()
+    {
+        var loss = Closely("Big Pu__erfish.", "Big Pu__erfish.", "Big Pu__erfish.", "Big Pu__erfish.", "Big Pu__erfish.",
+            "Big Pu__erfish.", "Big Pu__erfish.", "Big Pu__erfish.", "Big Pu__erfish.", "Big Pufferfish.");
+        Assert.Equal(("Big Pufferfish", false), (loss.Fish, loss.Sure));
+    }
+
+    [Fact]
+    public void AccentsFromTheSceneryAreIgnored() => Assert.Equal("Merry Blue Dragon", Closely("Mérry Blue Dragon.").Fish);
+
+    [Theory] [InlineData(true)] [InlineData(false)]
+    public async Task TheFirstLossIsListedWithoutItsBannerButNotAsCertain(bool confirmed)
+    {
+        string[] chat = ["[System] Angler's catch streak of 25 has ended while", "catching a Shiny Garland Glowfish."];
+        var log = new MissedFishLog(_directory, (image, _) => image.Rows > 90 ? Lines(chat) : Words(chat));
+        await log.Add(DateTime.Now, confirmed, null, 1369, new Mat(480, 560, MatType.CV_8UC3, Scalar.Black), 1);
+        var entry = Assert.Single(log.Load());
+        Assert.Equal((confirmed ? "Shiny Garland Glowfish" : null, false, null), (entry.Fish, entry.Sure, entry.Player));
+    }
 }
