@@ -1248,6 +1248,7 @@ public partial class FishingEngineReplayTests
             if (scenario == "lost-fish")
             {
                 Assert.Equal(0, engine.CurrentStreak);
+                Assert.True(SpinWait.SpinUntil(() => engine.MissedFish.Load().Any(m => m.Confirmed), 20000), "The lost fish must be in the missed fish log.");
                 Assert.Equal(0, engine.WinRate);
                 Assert.DoesNotContain("100", engine.WinRateDisplay);
             }

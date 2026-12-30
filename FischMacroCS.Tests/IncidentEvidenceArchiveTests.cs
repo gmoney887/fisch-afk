@@ -49,6 +49,49 @@ public sealed class IncidentEvidenceArchiveTests : IDisposable
         Assert.True(File.Exists(Path.Combine(Clip(), "incident.json")));
     }
 
+    [Theory] [InlineData(4, 512)] [InlineData(14, 2048)]
+    public void ClipsTakeLessRoomOnANearlyFullDisk(long freeGigabytes, long megabytes)
+    {
+        var limits = IncidentEvidenceArchive.RollingLimits(freeGigabytes * 1024 * 1024 * 1024);
+        Assert.Equal(megabytes * 1024 * 1024, limits.ArchiveBytes);
+        Assert.True(limits.ReplaceOldest);
+    }
+
+    [Fact]
+    public void MissedFishClipsKeepTheNewestAndLeaveTheIncidentArchiveAlone()
+    {
+        string incident = Path.Combine(Archive, "incident_20260101_000000_000_old");
+        Directory.CreateDirectory(incident);
+        string clips = Path.Combine(_root, IncidentEvidenceArchive.MissedFishFolder);
+        string broken = Path.Combine(clips, "incident_20260101_000000_000_broken");
+        Directory.CreateDirectory(broken);
+        File.WriteAllText(Path.Combine(broken, "reservation.json"), "{\"Bytes\":0}"); // Still being written.
+        string crashed = Path.Combine(clips, "incident_20250101_000000_000_crashed");
+        Directory.CreateDirectory(crashed);
+        File.WriteAllText(Path.Combine(crashed, "reservation.json"), "{\"Bytes\":0}");
+        Directory.SetLastWriteTimeUtc(crashed, DateTime.UtcNow.AddDays(-2));
+        using (var archive = new IncidentEvidenceArchive(Session, JsonSerializer.SerializeToElement(new { BuildVersion = "test-build" }), 1000,
+            IncidentEvidenceArchive.RollingLimits(long.MaxValue) with { BeforeSeconds = 20, Incidents = 3 }, folder: IncidentEvidenceArchive.MissedFishFolder,
+            isIncident: IncidentEvidenceArchive.IsMissedFish))
+        {
+            for (int i = 1; i <= 4; i++)
+            {
+                Frame(archive, i * 60_000 - 15_000, $"start{i}.png"); // The start of a long fight belongs to it.
+                Event(archive, i * 60_000 - 100, "reel-input-retry");
+                Event(archive, i * 60_000, "outcome", i % 2 == 0 ? "ConfirmedFailure" : "Unknown");
+                Event(archive, i * 60_000 + 10_000, "outcome", "ConfirmedSuccess");
+            }
+            Assert.Null(archive.LastError);
+        }
+        Assert.True(Directory.Exists(incident));
+        Assert.True(Directory.Exists(broken));
+        Assert.False(Directory.Exists(crashed));
+        var kept = Directory.GetDirectories(clips, "incident_*").Where(d => d != broken).Order().ToArray();
+        Assert.Equal(2, kept.Length);
+        Assert.True(File.Exists(Path.Combine(kept[0], "start3.png")));
+        Assert.True(File.Exists(Path.Combine(kept[1], "start4.png")));
+    }
+
     [Fact]
     public void FreezesBoundedBeforeAndAfterWithIdentityCoordinatesInputsAndHashes()
     {
