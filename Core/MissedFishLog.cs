@@ -61,7 +61,11 @@ internal sealed class MissedFishLog(string? directory = null, Func<Mat, double, 
             {
                 string? name = earlier.LastOrDefault(e => e.Player != null)?.Player;
                 int? streak = banner == null ? null : MissedFishReader.BannerStreak(banner, viewportHeight, _read.Value);
-                own = MissedFishReader.Own(MissedFishReader.Read(chat, displayScale, _read.Value), streak, name, confirmed);
+                var losses = MissedFishReader.Read(chat, displayScale, _read.Value);
+                own = MissedFishReader.Own(losses, streak, name, confirmed);
+                // The first loss of all, and its banner could not be read: nothing says whose message this is.
+                // The only one in the chat is most likely it, but neither it nor its player is certain.
+                if (own == null && confirmed && streak == null && name == null && losses.Count == 1) own = losses[0] with { Sure = false, Player = "" };
             }
             catch (Exception ex) { problem = ex.Message; } // Without text recognition the picture still shows the name.
         }
@@ -80,7 +84,7 @@ internal sealed class MissedFishLog(string? directory = null, Func<Mat, double, 
             File.WriteAllBytes(Path.Combine(_directory, picture), bytes);
             foreach (string old in Directory.GetFiles(_directory, "missed_*.png").OrderDescending().Skip(PicturesToKeep)) File.Delete(old);
         }
-        var entry = new Entry(time, confirmed || own != null, own?.Fish is { Length: > 0 } fish ? fish : null, own?.Sure == true, own?.Streak, own?.Player, picture, fight);
+        var entry = new Entry(time, confirmed || own != null, own?.Fish is { Length: > 0 } fish ? fish : null, own?.Sure == true, own?.Streak, own?.Player is { Length: > 0 } player ? player : null, picture, fight);
         Directory.CreateDirectory(_directory);
         lock (_gate) File.AppendAllText(FilePath, JsonSerializer.Serialize(entry) + "\n");
         SessionLogger.Instance.Log("MISSED", $"{Describe(entry)}{(problem == null ? "" : " (" + problem + ")")}");
