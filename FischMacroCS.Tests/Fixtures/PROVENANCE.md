@@ -524,6 +524,16 @@ Tests place it in the middle of a window and derive the other sizes from it.
 `openable_holiday_scrolled.png` is the same part of a screenshot from December 29,
 2026: "holiday present" found 28 stacks, and the list was scrolled down.
 
+`reel-effects`: 1504x273 crops at (968, 1013) of frames from Garret's clips of fights that ended as "No result seen" on
+December 29 and 30, 2026, on a 3440x1369 viewport, recorded by build 1.0.37-TEST-open-items-missed-fish-f046ab2.
+Each clip is named after its local time (`incident_20261229_162716_...`):
+`fairylight-clear` frame 27028 and `fairylight-gold` 27041 of 162716, `fairylight-dim-gold` 27169 of 162735,
+`fairylight-dim-green` 30390 of 163536, `fairylight-fire` 31963 of 163943, `fairylight-dim-red` 34590 of 164559,
+`blade-clear` 1989 of 170523, `blade-fire` 371 of 170136, `blade-slash` 1005 of 20261230_020552 and
+`announcement` 4856 of 173257. In `fairylight-gold`, `fairylight-dim-gold`, `fairylight-dim-green` and `blade-slash` the
+recorder kept rows 1027 and below, so the 14 rows above repeat the first one. Other window sizes are resized from these.
+Only the reel and the game's own announcement. No player names or chat.
+
 `pinions-aria`: frames of `session_20261230_153637_564_fc1c709aefe844c5b9ea3b91b6c4480b`, the Pinion's Aria in a 3440×1369 window.
 `frame_*` are reel-region crops at (968, 1013), 1504x273. `note-142` and `note-159` are 150x150 crops of frames 142 and 159
 around a falling note, at (1784, 356) and (1899, 710). No player names or chat.

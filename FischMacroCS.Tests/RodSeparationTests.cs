@@ -56,12 +56,14 @@ public class RodSeparationTests
         (MinigameTheme.Noiseform, "noiseform/frame_146.png"), (MinigameTheme.NeverAfter, "never-after/frame_00000042.png"),
         (MinigameTheme.Fabulous, "fabulous/frame_00000035.png"), (MinigameTheme.LemonadeSerenade, "lemonade-serenade/frame_00000025.png"),
         (MinigameTheme.FallenDivinity, "frame_00000058"), (MinigameTheme.FallenDivinity, "devil-20"),
+        (MinigameTheme.Fairylight, "fairylight-clear"), (MinigameTheme.Ruinous, "blade-clear"),
         (MinigameTheme.PinionsAria, "105")
     ];
 
     private static Mat Window(MinigameTheme rod, string file)
     {
         if (rod is MinigameTheme.Oppressor or MinigameTheme.HalibutHarpoon) return Frame(rod, file, 1920, 1009);
+        if (rod is MinigameTheme.Fairylight or MinigameTheme.Ruinous) return ReelEffectsTests.Window(file, 1920, 1009);
         if (rod == MinigameTheme.FallenDivinity) return FallenDivinityTests.Window(file, 1920, 1009);
         if (rod == MinigameTheme.PinionsAria) return PinionsAriaTests.Window(int.Parse(file), 1920, 1009);
         using var crop = Cv2.ImRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", file));

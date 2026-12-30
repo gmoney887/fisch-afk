@@ -96,13 +96,13 @@ public class VisionProcessor
     private Rect? _wishkeeperMarker;
     private int _wishkeeperMisses;
     private const int WishkeeperHintFrames = 40;
-    private bool _oppressorHint, _neverAfterHint, _fallenDivinityHint, _halibutHint, _pinionsAriaHint;
-    private int _fallenDivinityMissed, _halibutMissed, _pinionsAriaMissed;
+    private bool _oppressorHint, _neverAfterHint, _fallenDivinityHint, _halibutHint, _fairylightHint, _natesBladeHint, _pinionsAriaHint;
+    private int _fallenDivinityMissed, _halibutMissed, _fairylightMissed, _natesBladeMissed, _pinionsAriaMissed;
     private double _pinionsAriaAxis; // Row of its rail, with the offset added.
     private double _fallenDivinityHeight;
     // Its white rail resembles the ordinary control bar, so a hidden sword must
     // not hand the reel to the other readers at once.
-    private const int FallenDivinityMissesAllowed = 30, HalibutMissesAllowed = 30, PinionsAriaMissesAllowed = 30;
+    private const int FallenDivinityMissesAllowed = 30, HalibutMissesAllowed = 30, FairylightMissesAllowed = 15, NatesBladeMissesAllowed = 15, PinionsAriaMissesAllowed = 30;
     private int _oppressorWidth, _oppressorMissed;
     private bool _oppressorSeen;
     // While the ball hits, the reel can be unreadable for a moment. Its frets
@@ -117,7 +117,7 @@ public class VisionProcessor
     private Size _pointedViewport;
     public Rect GetReelCaptureRegion(Rect ordinary,Size viewport)
     {
-        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=_pinionsAriaHint=false;_wishkeeperMarker=null;_pointedViewport=viewport;}
+        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=_fairylightHint=_natesBladeHint=_pinionsAriaHint=false;_wishkeeperMarker=null;_pointedViewport=viewport;}
         var region=_pointedCaptureHint is Rect hint?(ordinary|hint)&new Rect(0,0,viewport.Width,viewport.Height):ordinary;
         if(_fallenDivinityHint)region.Height=Math.Max(region.Height,Math.Min(viewport.Height,(int)(_fallenDivinityHeight*FallenDivinityReelDetector.Bottom))-region.Y);
         return _duskwireHint ? new Rect(region.X,region.Y,region.Width,viewport.Height-region.Y) : region;
@@ -295,7 +295,7 @@ public class VisionProcessor
     private MinigameTheme? _lockedTheme;
     private MinigameTheme? _candidateTheme;
     private int _themeMatches;
-    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=_pinionsAriaHint=false; _wishkeeperMarker=null; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
+    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=_fairylightHint=_natesBladeHint=_pinionsAriaHint=false; _wishkeeperMarker=null; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
     private static void MaskBar(Mat hsv, Mat output, MinigameTheme theme)
     {
         switch (theme)
@@ -399,6 +399,13 @@ public class VisionProcessor
                 return reading;
             }
         }
+        // Its marker resembles a fret to the Oppressor reader, so look for it first.
+        if (theme is MinigameTheme.Fairylight or MinigameTheme.AutoCalibrate or MinigameTheme.Default
+            && ReadFairylight(crop, absOffsetX, absOffsetY, scaleFactor * 1080, theme, generateDebug) is { } fairylight)
+        {
+            fairylight.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            return fairylight;
+        }
         if (theme is MinigameTheme.Oppressor or MinigameTheme.AutoCalibrate or MinigameTheme.Default
             && ReadOppressor(crop, absOffsetX, absOffsetY, scaleFactor * 1080, theme, generateDebug) is { } oppressor)
         {
@@ -460,6 +467,14 @@ public class VisionProcessor
             divinity.FamilyProbeLatencyMs = familyMs;
             divinity.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             return divinity;
+        }
+        if ((automaticFamily || theme == MinigameTheme.Ruinous)
+            && ReadNatesBlade(crop, absOffsetX, absOffsetY, scaleFactor * 1080, generateDebug) is { } blade)
+        {
+            result?.Dispose();
+            blade.FamilyProbeLatencyMs = familyMs;
+            blade.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            return blade;
         }
         if ((automaticFamily || theme == MinigameTheme.PinionsAria)
             && ReadPinionsAria(crop, absOffsetX, absOffsetY, scaleFactor * 1080, theme, generateDebug) is { } aria)
@@ -708,6 +723,58 @@ public class VisionProcessor
         return reading;
     }
 
+    private DetectionResult? ReadFairylight(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
+    {
+        bool selected = theme == MinigameTheme.Fairylight;
+        var observed = FairylightReelDetector.Find(crop, y, height, _fairylightHint);
+        // Bar, marker and bulbs together identify the rod. After that the bar alone
+        // shows that the reel goes on while an effect hides the others.
+        if (observed is not { } reel || !_fairylightHint && (reel.Marker is null && !selected || !FairylightReelDetector.HasLights(crop, y, height)))
+        {
+            if (_fairylightHint && ++_fairylightMissed > FairylightMissesAllowed) _fairylightHint = false;
+            return selected ? new DetectionResult { DetectorPath = "Fairylight", ResolvedTheme = MinigameTheme.Fairylight } : null;
+        }
+        _fairylightHint = true;
+        _fairylightMissed = 0;
+        return Reading("Fairylight", MinigameTheme.Fairylight, crop, x, reel.Body, reel.Marker,
+            FairylightReelDetector.MeasureFill(crop, y, height).HasValue, debug);
+    }
+
+    private DetectionResult? ReadNatesBlade(Mat crop, int x, int y, double height, bool debug)
+    {
+        // The whole reel is needed once. After that fire may hide the meter or the fish.
+        if (NatesBladeReelDetector.Find(crop, y, height) is not { } reel
+            || !_natesBladeHint && (reel.Marker is null || !reel.Meter))
+        {
+            if (_natesBladeHint && ++_natesBladeMissed > NatesBladeMissesAllowed) _natesBladeHint = false;
+            return null;
+        }
+        _natesBladeHint = true;
+        _natesBladeMissed = 0;
+        return Reading("NatesBlade", MinigameTheme.Ruinous, crop, x, reel.Body, reel.Marker, reel.Meter, debug);
+    }
+
+    private DetectionResult Reading(string path, MinigameTheme rod, Mat crop, int x, Rect body, Rect? marker, bool progress, bool debug)
+    {
+        _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+        _pointedCaptureHint = _pointedMeterHint = null;
+        var reading = new DetectionResult { DetectorPath = path, ResolvedTheme = rod,
+            BarFound = true, BarLeft = x + body.Left, BarRight = x + body.Right, BarWidth = body.Width,
+            BarCenter = x + body.Left + body.Width / 2.0, ReelProgressFound = progress };
+        if (marker is Rect fish)
+        {
+            reading.FishFound = true;
+            reading.FishX = x + fish.X + fish.Width / 2;
+        }
+        if (debug)
+        {
+            reading.AnnotatedFrame = crop.Clone();
+            Cv2.Rectangle(reading.AnnotatedFrame, body, Scalar.LimeGreen, 2);
+            if (marker is Rect seen) Cv2.Rectangle(reading.AnnotatedFrame, seen, Scalar.Yellow, 2);
+        }
+        return reading;
+    }
+
     private DetectionResult? ReadFallenDivinity(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
     {
         bool selected = theme == MinigameTheme.FallenDivinity;
@@ -802,6 +869,12 @@ public class VisionProcessor
         // Bar and blade together identify the rod. After that, the bar, the
         // fretboard or the stun keeps the frets away from the other readers.
         bool acquired = observed is { Blade: not null };
+        // The gear behind the bar of Nate's Blade passes for a neck. Its whole reel shows that the rod was changed.
+        if (!acquired && !selected && (_oppressorHint || _oppressorSeen) && NatesBladeReelDetector.Find(crop, y, height) is { Marker: not null, Meter: true })
+        {
+            _oppressorHint = false;
+            return null;
+        }
         bool stunned = !acquired && (_oppressorHint || selected) && OppressorReelDetector.IsStunned(crop, y, height);
         bool neck = observed.HasValue || stunned || shaken || (_oppressorHint || selected) && OppressorReelDetector.ShowsNeck(crop, y, height);
         bool continuing = (_oppressorHint || selected) && neck;
@@ -1856,6 +1929,7 @@ public class VisionProcessor
         if(theme==MinigameTheme.Fabulous)return FabulousReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.LemonadeSerenade)return LemonadeSerenadeReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.HalibutHarpoon)return HalibutReelDetector.MeasureFill(crop,offsetY,viewportHeight);
+        if(theme==MinigameTheme.Fairylight)return FairylightReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.PinionsAria)return PinionsAriaReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme is MinigameTheme.Duskwire or MinigameTheme.RandomRod)
             return MeasureBlackReelFill(crop, offsetY, viewportHeight, theme == MinigameTheme.RandomRod ? 8 : 50);
@@ -2322,6 +2396,12 @@ public class VisionProcessor
             // a control bar. These ordinary colored themes share its UI band.
             if (theme is MinigameTheme.Feline or MinigameTheme.Trident or MinigameTheme.Golden
                 && Math.Abs(absOffsetY + rect.Y + rect.Height / 2.0 - scaleFactor * 1080 * .853) > scaleFactor * 1080 * .035)
+                continue;
+
+            // An announcement line ("Today has 1.3x luck for ...") closes into a white
+            // block too, but it is flatter than any bar and sits just above the track.
+            double middle = (absOffsetY + rect.Y + rect.Height / 2.0) / (scaleFactor * 1080);
+            if (theme == MinigameTheme.Default && rect.Height < scaleFactor * 1080 * .04 && middle is > .77 and < .833)
                 continue;
 
             RotatedRect minRect = Cv2.MinAreaRect(cnt);

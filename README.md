@@ -35,6 +35,7 @@ Each PC keeps its own settings and local recordings under `%LOCALAPPDATA%\FischA
 - Nate's Blade is also recognized with the Never After skin, which has a dark plum bar and a white fish. You can also select **Nate's Blade: Never After skin** under **Minigame Theme**.
 - Fabulous Rod and Lemonade Serenade are recognized automatically. You can also select **Fabulous Rod (Pink / cyan)** or **Lemonade Serenade (Yellow / white)** under **Minigame Theme**.
 - Fallen Divinity is recognized automatically in its angel and devil forms. You can also select **Fallen Divinity (White / gold or black)** under **Minigame Theme**.
+- Fairylight Line is recognized automatically by its string of lights, and stays tracked while a bulb lights up its marker and meter. You can also select **Fairylight Line (Blue / string lights)** under **Minigame Theme**.
 - Pinion's Aria is recognized automatically. The falling music notes are followed, and the control bar goes to each one, keeping the fish inside when both fit. You can also select **Pinion's Aria (Cyan / violet)** under **Minigame Theme**.
 - Start remains requested through supported interruptions, with guarded input and paced recovery retries.
 - Confirmed catches and Unknown outcomes are tracked separately; companion rewards do not count as the player's catch.
