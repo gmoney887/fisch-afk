@@ -24,7 +24,8 @@ public enum MinigameTheme
     NeverAfter = 15,
     Fabulous = 16,
     LemonadeSerenade = 17,
-    FallenDivinity = 18
+    FallenDivinity = 18,
+    PinionsAria = 19
 }
 
 public class Settings

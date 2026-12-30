@@ -96,12 +96,13 @@ public class VisionProcessor
     private Rect? _wishkeeperMarker;
     private int _wishkeeperMisses;
     private const int WishkeeperHintFrames = 40;
-    private bool _oppressorHint, _neverAfterHint, _fallenDivinityHint, _halibutHint;
-    private int _fallenDivinityMissed, _halibutMissed;
+    private bool _oppressorHint, _neverAfterHint, _fallenDivinityHint, _halibutHint, _pinionsAriaHint;
+    private int _fallenDivinityMissed, _halibutMissed, _pinionsAriaMissed;
+    private double _pinionsAriaAxis; // Row of its rail, with the offset added.
     private double _fallenDivinityHeight;
     // Its white rail resembles the ordinary control bar, so a hidden sword must
     // not hand the reel to the other readers at once.
-    private const int FallenDivinityMissesAllowed = 30, HalibutMissesAllowed = 30;
+    private const int FallenDivinityMissesAllowed = 30, HalibutMissesAllowed = 30, PinionsAriaMissesAllowed = 30;
     private int _oppressorWidth, _oppressorMissed;
     private bool _oppressorSeen;
     // While the ball hits, the reel can be unreadable for a moment. Its frets
@@ -116,7 +117,7 @@ public class VisionProcessor
     private Size _pointedViewport;
     public Rect GetReelCaptureRegion(Rect ordinary,Size viewport)
     {
-        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=false;_wishkeeperMarker=null;_pointedViewport=viewport;}
+        if(_pointedViewport!=viewport){_pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=_pinionsAriaHint=false;_wishkeeperMarker=null;_pointedViewport=viewport;}
         var region=_pointedCaptureHint is Rect hint?(ordinary|hint)&new Rect(0,0,viewport.Width,viewport.Height):ordinary;
         if(_fallenDivinityHint)region.Height=Math.Max(region.Height,Math.Min(viewport.Height,(int)(_fallenDivinityHeight*FallenDivinityReelDetector.Bottom))-region.Y);
         return _duskwireHint ? new Rect(region.X,region.Y,region.Width,viewport.Height-region.Y) : region;
@@ -294,7 +295,7 @@ public class VisionProcessor
     private MinigameTheme? _lockedTheme;
     private MinigameTheme? _candidateTheme;
     private int _themeMatches;
-    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=false; _wishkeeperMarker=null; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
+    public void ResetReelTheme() { _pointedCaptureHint=_pointedMeterHint=null;_webweaverHint=_ordinaryLayoutHint=_duskwireHint=_randomRodHint=_oppressorHint=_noiseformHint=_neverAfterHint=_fallenDivinityHint=_halibutHint=_pinionsAriaHint=false; _wishkeeperMarker=null; _lockedTheme = _candidateTheme = null; _themeMatches = 0; _doomBar = new(); }
     private static void MaskBar(Mat hsv, Mat output, MinigameTheme theme)
     {
         switch (theme)
@@ -459,6 +460,14 @@ public class VisionProcessor
             divinity.FamilyProbeLatencyMs = familyMs;
             divinity.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             return divinity;
+        }
+        if ((automaticFamily || theme == MinigameTheme.PinionsAria)
+            && ReadPinionsAria(crop, absOffsetX, absOffsetY, scaleFactor * 1080, theme, generateDebug) is { } aria)
+        {
+            result?.Dispose();
+            aria.FamilyProbeLatencyMs = familyMs;
+            aria.DetectionLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            return aria;
         }
         if (automaticFamily || theme is MinigameTheme.Fabulous or MinigameTheme.LemonadeSerenade)
         {
@@ -728,6 +737,47 @@ public class VisionProcessor
             reading.FishX = x + sword.X + sword.Width / 2;
         }
         reading.ReelProgressFound = FallenDivinityReelDetector.MeasureFill(crop, y, height).HasValue;
+        if (debug)
+        {
+            reading.AnnotatedFrame = crop.Clone();
+            Cv2.Rectangle(reading.AnnotatedFrame, reel.Body, Scalar.LimeGreen, 2);
+            if (reel.Marker is Rect seen) Cv2.Rectangle(reading.AnnotatedFrame, seen, Scalar.Yellow, 2);
+        }
+        return reading;
+    }
+
+    private DetectionResult? ReadPinionsAria(Mat crop, int x, int y, double height, MinigameTheme theme, bool debug)
+    {
+        bool selected = theme == MinigameTheme.PinionsAria;
+        var reading = new DetectionResult { DetectorPath = "PinionsAria", ResolvedTheme = MinigameTheme.PinionsAria };
+        // Bar and stem together identify the rod. After that the bar alone
+        // shows that the reel goes on while an effect hides the stem.
+        if (PinionsAriaReelDetector.Find(crop, y, height, _pinionsAriaHint ? _pinionsAriaAxis - y : null) is not { } reel || reel.Marker is null && !_pinionsAriaHint && !selected)
+        {
+            if (_pinionsAriaHint && ++_pinionsAriaMissed > PinionsAriaMissesAllowed) _pinionsAriaHint = false;
+            if (_pinionsAriaHint || selected) return reading;
+            reading.Dispose();
+            return null;
+        }
+        if (!_pinionsAriaHint) _pinionsAriaAxis = y + reel.Body.Y + reel.Body.Height / 2.0;
+        _pinionsAriaHint = true;
+        _pinionsAriaMissed = 0;
+        _webweaverHint = _duskwireHint = _ordinaryLayoutHint = _randomRodHint = false;
+        _pointedCaptureHint = _pointedMeterHint = null;
+        reading.BarFound = true;
+        reading.BarLeft = x + reel.Body.Left;
+        reading.BarRight = x + reel.Body.Right;
+        reading.BarWidth = reel.Body.Width;
+        reading.BarCenter = reading.BarLeft + reel.Body.Width / 2.0;
+        if (reel.Marker is Rect stem)
+        {
+            _pinionsAriaAxis = y + stem.Y + stem.Height / 2.0;
+            reading.FishFound = true;
+            reading.FishX = x + stem.X + stem.Width / 2;
+        }
+        reading.ReelProgressFound = PinionsAriaReelDetector.MeasureFill(crop, y, height).HasValue;
+        // The reel is still up, so there is no catch to look for yet. That search is slow.
+        reading.CatchNotificationFound = false;
         if (debug)
         {
             reading.AnnotatedFrame = crop.Clone();
@@ -1806,6 +1856,7 @@ public class VisionProcessor
         if(theme==MinigameTheme.Fabulous)return FabulousReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.LemonadeSerenade)return LemonadeSerenadeReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme==MinigameTheme.HalibutHarpoon)return HalibutReelDetector.MeasureFill(crop,offsetY,viewportHeight);
+        if(theme==MinigameTheme.PinionsAria)return PinionsAriaReelDetector.MeasureFill(crop,offsetY,viewportHeight);
         if(theme is MinigameTheme.Duskwire or MinigameTheme.RandomRod)
             return MeasureBlackReelFill(crop, offsetY, viewportHeight, theme == MinigameTheme.RandomRod ? 8 : 50);
         var fill=FindReelProgress(crop,offsetY,viewportHeight,false,true)

@@ -858,6 +858,7 @@
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.Fabulous}" Content="Fabulous Rod (Pink / cyan)"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.LemonadeSerenade}" Content="Lemonade Serenade (Yellow / white)"/>
                                         <ComboBoxItem Tag="{x:Static core:MinigameTheme.FallenDivinity}" Content="Fallen Divinity (White / gold or black)"/>
+                                        <ComboBoxItem Tag="{x:Static core:MinigameTheme.PinionsAria}" Content="Pinion's Aria (Cyan / violet)"/>
                                     </ComboBox>
                                 </StackPanel>
 

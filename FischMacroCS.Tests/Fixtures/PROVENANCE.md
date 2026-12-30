@@ -523,3 +523,7 @@ The hotbar, side menus and scenery around it are left out. No player names or ch
 Tests place it in the middle of a window and derive the other sizes from it.
 `openable_holiday_scrolled.png` is the same part of a screenshot from December 29,
 2026: "holiday present" found 28 stacks, and the list was scrolled down.
+
+`pinions-aria`: frames of `session_20261230_153637_564_fc1c709aefe844c5b9ea3b91b6c4480b`, the Pinion's Aria in a 3440×1369 window.
+`frame_*` are reel-region crops at (968, 1013), 1504x273. `note-142` and `note-159` are 150x150 crops of frames 142 and 159
+around a falling note, at (1784, 356) and (1899, 710). No player names or chat.

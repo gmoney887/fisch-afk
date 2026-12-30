@@ -614,6 +614,15 @@ public class FishingEngine : IDisposable
                 _deadzoneFactor = 0.025;
                 _edgeMarginFactor = 0.12;
                 break;
+            // Measured on 2026-12-30: about 1.6 times the pull and twice the fall of an
+            // ordinary rod in the same window. Scaled like the other profiles, which
+            // all sit below the real speed.
+            case "Pinion's Aria":
+                _baseRodPullAccel = 1000.0;
+                _gravityFallAccel = 1050.0;
+                _deadzoneFactor = 0.045;
+                _edgeMarginFactor = 0.16;
+                break;
             case "Standard":
             default:
                 _baseRodPullAccel = 550.0;
@@ -636,6 +645,7 @@ public class FishingEngine : IDisposable
         {
             MinigameTheme.Ruinous or MinigameTheme.NeverAfter => "Ruinous Oath",
             MinigameTheme.Doomsekkar => "Doomsekkar",
+            MinigameTheme.PinionsAria => "Pinion's Aria",
             _ => _detectedRodProfile ?? "Standard"
         };
         if (_activeRodProfile != profile) SetRodKinetics(profile);
@@ -1002,6 +1012,8 @@ public class FishingEngine : IDisposable
     private readonly OppressorParry _parry = new();
     private readonly ReelMarkFollower _markFollower = new();
     private readonly NoiseformZones _noiseformZones = new();
+    private readonly AriaNotes _ariaNotes = new();
+    private double _nextNoteScanMs;
     private double _nextWarningScanMs;
     private readonly Lazy<AutomationCoordinator> _frameWorker = new(() => new AutomationCoordinator());
     private readonly Lazy<FrameWorkWaiter> _frameWaiter = new(() => new FrameWorkWaiter());
@@ -2078,6 +2090,8 @@ public class FishingEngine : IDisposable
         _parry.Reset();
         _markFollower.Reset();
         _noiseformZones.Reset();
+        _ariaNotes.Reset();
+        _nextNoteScanMs = 0;
         _nextWarningScanMs = 0;
         _nextHazardScanMs = 0;
         _starburstUntilMs = 0;
@@ -2878,7 +2892,8 @@ public class FishingEngine : IDisposable
                 // (a real width change holds; a clipped read does not).
                 // A missed Oppressor parry really does shrink the bar to 0.85x.
                 // A wrong Noiseform zone shrinks it to 0.72x.
-                double clippedBar = detect.ResolvedTheme switch { MinigameTheme.Oppressor => .8, MinigameTheme.Noiseform => .65, _ => .85 };
+                // A missed Pinion's Aria note shrinks it to 0.85x.
+                double clippedBar = detect.ResolvedTheme switch { MinigameTheme.Oppressor => .8, MinigameTheme.Noiseform => .65, MinigameTheme.PinionsAria => .75, _ => .85 };
                 if (detect.BarFound && !detect.BarAltered && _prevBarWidth > 0 && detect.BarWidth < _prevBarWidth * clippedBar)
                 {
                     if (_narrowBarSinceMs <= 0 || Math.Abs(detect.BarWidth - _narrowBarWidth) > _narrowBarWidth * .05)
@@ -3003,7 +3018,7 @@ public class FishingEngine : IDisposable
                 else if (_prevFishX > 0 && (GetElapsedMs(_lastFishSeenTime) < 400 ||
                     (underStarburst && GetElapsedMs(_lastFishSeenTime) < StarburstMaxBlindMs) ||
                     // Slashes hide the harpoon for about half a second at a time while its bar stays in view.
-                    (detect.BarFound && detect.ResolvedTheme == MinigameTheme.HalibutHarpoon && GetElapsedMs(_lastFishSeenTime) < 1000) ||
+                    (detect.BarFound && detect.ResolvedTheme is MinigameTheme.HalibutHarpoon or MinigameTheme.PinionsAria && GetElapsedMs(_lastFishSeenTime) < 1000) ||
                     // Gold bursts and fire hide the Wishkeeper marker the same way; its bar is still read.
                     (detect.BarFound && detect.ResolvedTheme == MinigameTheme.Wishkeeper && GetElapsedMs(_lastFishSeenTime) < 1000)))
                 {
@@ -3131,8 +3146,8 @@ public class FishingEngine : IDisposable
                     {
                         hazards = OlympianHazardDetector.Find(reelCrop, reelView.X, reelView.OffsetY, reelView.Height);
                         // The Northstar burst halo has the sun block's warm colour.
-                        // So do flames over the Halibut Harpoon's gold frame.
-                        if ((underStarburst || detect.ResolvedTheme == MinigameTheme.HalibutHarpoon) && hazards.Count > 0)
+                        // So do flames over the Halibut Harpoon's gold frame and on the Pinion's Aria.
+                        if ((underStarburst || detect.ResolvedTheme is MinigameTheme.HalibutHarpoon or MinigameTheme.PinionsAria) && hazards.Count > 0)
                             hazards = hazards.Where(h => h.Kind != ReelHazardKind.SunBlock).ToList();
                         _nextHazardScanMs = decisionMs + 40;
                     }
@@ -3142,18 +3157,21 @@ public class FishingEngine : IDisposable
                             targetFishX, trackX1, trackX2, out hazardTarget);
                     if (avoidingHazard) { targetFishX = hazardTarget; safeTarget = hazardTarget; }
                     bool dodging = avoidingLaser || avoidingHazard;
-                    // The Halibut Harpoon's "!" pays out only inside the bar, so the
-                    // bar may sit off-centre from the fish while one is up.
+                    // The Halibut Harpoon's "!" and the Pinion's Aria's notes pay out only
+                    // inside the bar, so it may sit off-centre from the fish for one.
+                    bool aria = detect.ResolvedTheme == MinigameTheme.PinionsAria;
+                    var mark = aria && Config.EnableHazardDodge ? _ariaNotes.Mark(decisionMs) : detect.RailMark;
                     double aimX = targetFishX, markTarget = targetFishX;
-                    bool holdingMark = !dodging && _markFollower.TryTarget(decisionMs, detect.RailMark, barW,
-                        targetFishX, dynEdgeMargin + barW * .03, trackX1, trackX2, out markTarget)
+                    bool holdingMark = !dodging && _markFollower.TryTarget(decisionMs, mark, barW,
+                        targetFishX, dynEdgeMargin + barW * .03, trackX1, trackX2, out markTarget, aria ? 50 : 700)
                         && Math.Abs(markTarget - targetFishX) > .5;
                     if (holdingMark) aimX = markTarget;
                     double release = (Config.EnableAdaptiveRodDynamics ? _releaseEstimator?.Pull ?? _gravityFallAccel / 1188.0 : _gravityFallAccel / 1188.0) * trackW;
                     _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, aimX, dodging || coveringSpot || holdingMark ? 0 : _fishVelocity,
                         _estRodPullAccel, release, _isMouseDown, trackLeft: trackX1, trackRight: trackX2, barHalfWidth: barW / 2.0);
                     // The spot closes in about a second and a half; normal centring needs longer.
-                    if (coveringSpot) _centeringPlan.Hurry();
+                    // A note lands within half a second of being recognized.
+                    if (coveringSpot || aria && holdingMark) _centeringPlan.Hurry();
                     _centeringUntil = decisionMs + 250;
                     _nextCenteringPulse = decisionMs + 16;
 
@@ -3419,6 +3437,25 @@ public class FishingEngine : IDisposable
                     {
                         _noiseformZones.ObserveWarning(warningMs, announced);
                         _recorder.RecordEvent("noiseform-warning", new { Shape = announced.ToString() });
+                    }
+                }
+                // The notes fall from above the reel's capture. Look in the same way.
+                if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.PinionsAria && detect.HasLiveReel &&
+                    decisionMs >= _nextNoteScanMs && !_ariaNotes.Falling(decisionMs))
+                {
+                    bool pulses = _capture is ICooperativeFrameSource or RecordingFrameSource { SupportsHeartbeat: true };
+                    var area = PinionsAriaReelDetector.NoteRegion(reelLayout);
+                    double beforeMs = _clock.ElapsedMilliseconds(0);
+                    using var above = CaptureReel(area, pulses ? PulseCentering : null);
+                    double noteMs = _clock.ElapsedMilliseconds(0);
+                    _nextNoteScanMs = noteMs + 60;
+                    if (above is not null && _ariaNotes.Observe(noteMs, PinionsAriaReelDetector.FindNotes(above, reelLayout.ReelHeight)
+                        .Select(n => (area.X + n.X + n.Width / 2.0, area.Y + n.Y + n.Height / 2.0, (double)n.Width)),
+                        PinionsAriaReelDetector.RailY(reelLayout), reelLayout.ReelHeight))
+                    {
+                        var spot = _ariaNotes.Mark(noteMs);
+                        _recorder.RecordEvent("aria-note", new { spot?.Left, spot?.Right, LandsInMs = _ariaNotes.LandsMs - noteMs,
+                            CaptureMs = noteMs - beforeMs, FishX = _prevFishX, Bar = _prevBarCenter, BarWidth = _prevBarWidth });
                     }
                 }
             }
