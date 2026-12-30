@@ -1013,6 +1013,9 @@ public class FishingEngine : IDisposable
     private readonly ReelMarkFollower _markFollower = new();
     private readonly NoiseformZones _noiseformZones = new();
     private readonly AriaNotes _ariaNotes = new();
+    private readonly AriaPlanner _ariaPlanner = new();
+    private bool _ariaSteering;
+    private (double At, double X, double Velocity) _ariaFish;
     private double _nextNoteScanMs;
     private double _nextWarningScanMs;
     private readonly Lazy<AutomationCoordinator> _frameWorker = new(() => new AutomationCoordinator());
@@ -1934,6 +1937,14 @@ public class FishingEngine : IDisposable
         return new CastHold(seen, predicted, releasedAt, usedTimer);
     }
 
+    private bool SteerAria(double nowMs, out bool noteInSight)
+    {
+        var notes = _ariaNotes.Falling(nowMs);
+        noteInSight = notes.Length > 0;
+        double fish = _ariaFish.X + _ariaFish.Velocity * Math.Clamp((nowMs - _ariaFish.At) / 1000, 0, .1);
+        return _ariaPlanner.Decide(nowMs, fish, _ariaFish.Velocity, notes, _ariaNotes.NextNoteMs);
+    }
+
     private void PulseCentering()
     {
         ValidateGameplay();
@@ -1942,6 +1953,7 @@ public class FishingEngine : IDisposable
         if(now>_centeringUntil){_centeringPlan.Reset();SetMouseDown(false);return;}
         if(now<_nextCenteringPulse)return;
         _nextCenteringPulse+=(Math.Floor((now-_nextCenteringPulse)/16)+1)*16;
+        if(_ariaSteering){SetMouseDown(SteerAria(now,out _));return;}
         if(_centeringPlan.TryDuty(now,out double duty))SetMouseDown(_reelPulses.Choose(now,duty));
     }
 
@@ -2022,6 +2034,7 @@ public class FishingEngine : IDisposable
         _reelPulses.Input(_clock.ElapsedMilliseconds(0), _isMouseDown);
         _reelMotion.Input(_clock.ElapsedMilliseconds(0), _isMouseDown);
         _centeringPlan.Input(_clock.ElapsedMilliseconds(0), _isMouseDown);
+        _ariaPlanner.Input(_clock.ElapsedMilliseconds(0), _isMouseDown);
     }
 
     private void Transition(MacroState newState, string reason = "")
@@ -2091,6 +2104,8 @@ public class FishingEngine : IDisposable
         _markFollower.Reset();
         _noiseformZones.Reset();
         _ariaNotes.Reset();
+        _ariaPlanner.Reset();
+        _ariaSteering = false;
         _nextNoteScanMs = 0;
         _nextWarningScanMs = 0;
         _nextHazardScanMs = 0;
@@ -3128,20 +3143,10 @@ public class FishingEngine : IDisposable
                 double dynEdgeMargin = Math.Clamp(barW * _edgeMarginFactor, 20.0, 95.0);
                 double dynDeadzone = Math.Clamp(barW * _deadzoneFactor, 2.0, 6.0);
 
-                // A missed Pinion's Aria note costs more than leaving the fish for a
-                // moment, and every miss makes the bar smaller for the next one.
-                bool coveringNote = false;
-                double? sharedNoteX = null;
-                if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.PinionsAria && hasBarTarget)
-                {
-                    double railInset = trackW * .041;
-                    if (_ariaNotes.TryTarget(decisionMs, barW, hasFishTarget ? targetFishX : targetBarCenter, dynEdgeMargin + barW * .03,
-                        trackX1 + railInset, trackX2 - railInset, out double spotX, out bool withFish))
-                    {
-                        if (withFish && hasFishTarget) sharedNoteX = spotX;
-                        else { targetFishX = spotX; hasFishTarget = coveringNote = coveringSpot = true; }
-                    }
-                }
+                _ariaSteering = false;
+                if (detect.BarFound && detect.ResolvedTheme == MinigameTheme.PinionsAria)
+                    _ariaPlanner.Observe(observationMs, detect.BarLeft, detect.BarRight, trackX1 + trackW * .041, trackX2 - trackW * .041,
+                        detect.FishFound ? detect.FishX : null);
 
                 if (hasBarTarget && hasFishTarget)
                 {
@@ -3178,16 +3183,12 @@ public class FishingEngine : IDisposable
                     bool holdingMark = !dodging && _markFollower.TryTarget(decisionMs, detect.RailMark, barW,
                         targetFishX, dynEdgeMargin + barW * .03, trackX1, trackX2, out markTarget)
                         && Math.Abs(markTarget - targetFishX) > .5;
-                    // A Pinion's Aria note that fits in the bar beside the fish.
-                    if (!dodging && sharedNoteX is double noteX && Math.Abs(noteX - targetFishX) > .5) { holdingMark = true; markTarget = noteX; }
                     if (holdingMark) aimX = markTarget;
                     double release = (Config.EnableAdaptiveRodDynamics ? _releaseEstimator?.Pull ?? _gravityFallAccel / 1188.0 : _gravityFallAccel / 1188.0) * trackW;
                     _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, aimX, dodging || coveringSpot || holdingMark ? 0 : _fishVelocity,
                         _estRodPullAccel, release, _isMouseDown, trackLeft: trackX1, trackRight: trackX2, barHalfWidth: barW / 2.0);
                     // The spot closes in about a second and a half; normal centring needs longer.
-                    // A note lands within .7 s of being seen, so go there as fast as the bar can still stop.
-                    if (sharedNoteX.HasValue && holdingMark || coveringNote) _centeringPlan.Hurry(5, 1);
-                    else if (coveringSpot) _centeringPlan.Hurry();
+                    if (coveringSpot) _centeringPlan.Hurry();
                     _centeringUntil = decisionMs + 250;
                     _nextCenteringPulse = decisionMs + 16;
 
@@ -3217,12 +3218,21 @@ public class FishingEngine : IDisposable
                         }
                         action = avoidingLaser ? "Avoiding laser pulse" : "Dodging " + _hazardAvoidance.Describe();
                     }
+                    else if (detect.ResolvedTheme == MinigameTheme.PinionsAria && Config.EnableHazardDodge && _ariaPlanner.Ready(decisionMs))
+                    {
+                        // A missed note costs more than leaving the fish for a moment, and
+                        // makes the bar smaller for the next one, so the notes come first.
+                        _ariaFish = (decisionMs, targetFishX, detect.FishFound ? _fishVelocity : 0);
+                        _ariaSteering = true;
+                        SetMouseDown(SteerAria(decisionMs, out bool noteInSight));
+                        action = noteInSight ? "Catching note" : "Following fish";
+                    }
                     else if (coveringSpot)
                     {
                         // Stop on the spot instead of chasing the fish edge.
                         _centeringPlan.TryDuty(decisionMs, out double duty);
                         SetMouseDown(_reelPulses.Choose(_clock.ElapsedMilliseconds(0), duty));
-                        action = coveringNote ? "Catching note" : coveringZone ? $"Covering the {_noiseformZones.Announced} zone" : "Covering parry spot";
+                        action = coveringZone ? $"Covering the {_noiseformZones.Announced} zone" : "Covering parry spot";
                     }
                     else
                     {
@@ -3457,7 +3467,7 @@ public class FishingEngine : IDisposable
                 }
                 // The notes fall from above the reel's capture. Look in the same way.
                 if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.PinionsAria && detect.HasLiveReel &&
-                    decisionMs >= _nextNoteScanMs && !_ariaNotes.Falling(decisionMs))
+                    decisionMs >= _nextNoteScanMs && _ariaNotes.ShouldLook(decisionMs))
                 {
                     bool pulses = _capture is ICooperativeFrameSource or RecordingFrameSource { SupportsHeartbeat: true };
                     var area = PinionsAriaReelDetector.NoteRegion(reelLayout);
@@ -3466,10 +3476,9 @@ public class FishingEngine : IDisposable
                     double doneMs = _clock.ElapsedMilliseconds(0), noteMs = (beforeMs + doneMs) / 2;
                     if (above is not null && _ariaNotes.Observe(noteMs, PinionsAriaReelDetector.FindNotes(above, reelLayout.ReelHeight)
                         .Select(n => (area.X + n.X + n.Width / 2.0, area.Y + n.Y + n.Height / 2.0, (double)n.Width)),
-                        PinionsAriaReelDetector.LandingY(reelLayout), reelLayout.ReelHeight))
+                        PinionsAriaReelDetector.RailY(reelLayout), reelLayout.ReelHeight) is { } note)
                     {
-                        var spot = _ariaNotes.Mark(noteMs);
-                        _recorder.RecordEvent("aria-note", new { spot?.Left, spot?.Right, LandsInMs = _ariaNotes.LandsMs - noteMs,
+                        _recorder.RecordEvent("aria-note", new { Left = note.X - note.Width / 2, Right = note.X + note.Width / 2, LandsInMs = note.LandsMs - noteMs,
                             CaptureMs = doneMs - beforeMs, FishX = _prevFishX, Bar = _prevBarCenter, BarWidth = _prevBarWidth });
                     }
                     // Look again with the next frame when something new came into view.

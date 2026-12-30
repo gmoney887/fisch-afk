@@ -164,9 +164,6 @@ internal static class PinionsAriaReelDetector
     /// <summary>Window row of the middle of the rail.</summary>
     internal static double RailY(ReelLayout layout) => layout.ToWindowY((int)Math.Round(layout.ReelHeight * Axis));
 
-    /// <summary>Window row in which a note counts: its lower end is on the rail, a moment before its middle.</summary>
-    internal static double LandingY(ReelLayout layout) => RailY(layout) - layout.ReelHeight * .04;
-
     /// <summary>
     /// Shapes with the size and the color of a note, as boxes in the region. Scenery
     /// can look the same, so only one that falls is a note.

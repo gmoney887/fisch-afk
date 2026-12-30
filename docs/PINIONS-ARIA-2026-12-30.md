@@ -23,11 +23,11 @@ the bar had disappeared, so the app steered away from the fish.
 ## What was added
 
 - `PinionsAriaReelDetector` reads the stem, the capsule through its outline, the meter through its empty part, and the notes.
-- `AriaNotes` follows what falls straight down between the top of the window and the reel, which is captured about every 40 ms
-  after the frame's input was sent. Two sightings give the landing place and time. Once the speed is known, the bar starts at
-  the first sighting, and gives up if the next looks do not confirm the note.
-- **The note comes first.** The bar covers it together with the fish when both fit, and otherwise leaves the fish until the note
-  has landed.
+- `AriaNotes` follows everything that falls straight down between the top of the window and the reel, also several notes at once.
+  The area is captured about every 40 ms after the frame's input was sent. A note counts from its first sight, and is dropped if
+  the next looks do not confirm it.
+- `AriaPlanner` steers. Every 16 ms it tries about 1,250 ways to press and release over the next second with the bar's measured
+  motion, and takes the best one. **The notes come first**, then the fish, then a place from which the next note can be reached.
 - A "Pinion's Aria" motion profile, scaled like the other profiles.
 - Each recognized note is recorded as an `aria-note` event.
 
@@ -41,13 +41,27 @@ share the bar with the fish.
 - Notes appear at the top of the window, but only the lower part was searched, so they were seen about 0.2 s late.
 - So a note is worth more than its own meter gain, and the rule was turned around.
 
-`PinionsAriaCatchesTheNotesOfTheLostReel` replays the fish and the notes of that reel (`live-reel.txt`) through the whole engine
-with the measured bar motion. It catches 13 to 15 of the 20 notes at 3440x1369 (also mirrored), 1920x1080 and 1366x768, with the
-fish inside about 80% of the time. Most misses in it are notes that land far across the rail.
+## The second live try
 
+Sources: `session_20261230_183541_206`, `_183841_473` and `_195845_783` (UTC), 48 reels. Most notes were caught, but a megalodon
+was lost: two of its three notes landed about 800 px apart and were missed.
+
+- The steering learned a much too weak pull (about 700 px/s^2 instead of 2200), so it braked early and never went faster than
+  about 700 px/s.
+- Notes speed up while they fall, from about 1000 to 1500 px/s. The landing was predicted about 0.1 s too late.
+- The bar sat on the fish at the far end of the rail when the next note appeared, too far away to reach the other end in time.
+- The next note was only looked for after the last one had landed, although two can fall at once later in a reel.
+
+`PinionsAriaCatchesTheNotesOfLiveReels` replays the fish and the notes of three live reels (`live-reel*.txt`) through the whole
+engine with the measured bar motion: the first lost reel, the megalodon and the reel with the most notes. All notes are caught at
+3440x1369, 1920x1080 and 1366x768. In a faster simulation of all 49 reels, with the pull, the delay, the reading noise and the
+time of the first sight each changed on its own, 95 to 100% are caught.
+
+This has a price: the fish is outside the bar for longer, 36 to 50% of the time in the megalodon reel and the longest one, where
+it stays near one end while the notes land at the other. That costs progress against a slow fish.
 ## Checks and limits
 - Every saved frame of both reels is read, except one in which the reel slides in and one in which it tilts away.
 - The same frames were resized to 2560x1440, 2254x1353, 1920x1080, 1920x1009 and 1366x768. At 1366x768 one more frame, in the
   middle of a flash, is not read. Resized frames assume that the reel is sized by the window width like the others.
 - In the simulation the fish repeats its recorded path. In the game it may move differently when the bar does.
-- Not confirmed in live play: the note-first steering, and the notes' color over bright scenery.
+- Not confirmed in live play: the planned steering, and the notes' color over bright scenery.
