@@ -527,3 +527,5 @@ Tests place it in the middle of a window and derive the other sizes from it.
 `pinions-aria`: frames of `session_20261230_153637_564_fc1c709aefe844c5b9ea3b91b6c4480b`, the Pinion's Aria in a 3440×1369 window.
 `frame_*` are reel-region crops at (968, 1013), 1504x273. `note-142` and `note-159` are 150x150 crops of frames 142 and 159
 around a falling note, at (1784, 356) and (1899, 710). No player names or chat.
+
+`pinions-aria/live-reel.txt`: numbers only, from the lost reel of `session_20261230_175839_816_03b9f580a8d44369a5e056428d79e74c` (3440×1369). First line: the fish's position every 50 ms, in pixels from the left edge of the reel crop at (968,1013). Second line: landing time in ms and position of each note.

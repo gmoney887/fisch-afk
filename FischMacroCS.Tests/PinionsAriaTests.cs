@@ -159,60 +159,99 @@ public class PinionsAriaTests
     [Fact]
     public void OnlyAFallingNoteMarksTheRail()
     {
-        const double rail = 1166, height = 1369;
+        const double rail = 1112, height = 1369;
         var notes = new AriaNotes();
         // Scenery in the color of a note stands still, and something moving sideways is no note either.
-        Assert.False(notes.Observe(0, [(1500, 600, 100), (2000, 500, 100)], rail, height));
-        Assert.False(notes.Observe(80, [(1500, 600, 100), (2100, 600, 100)], rail, height));
+        Assert.False(notes.Observe(0, [(1500, 600, 100), (2000, 200, 100)], rail, height));
+        Assert.False(notes.Observe(80, [(1500, 600, 100), (2100, 300, 100)], rail, height));
         Assert.Null(notes.Mark(80));
-        // 116 px in 80 ms: it lands 324 ms later.
-        Assert.True(notes.Observe(160, [(1500, 600, 100), (2102, 716, 100)], rail, height));
-        Assert.InRange(notes.LandsMs, 440, 500);
+        Assert.True(notes.Undecided);
+        // 116 px in 80 ms: it lands 480 ms later.
+        Assert.True(notes.Observe(160, [(1500, 600, 100), (2102, 416, 100)], rail, height));
+        Assert.InRange(notes.LandsMs, 620, 660);
         Assert.Equal((2052, 2152), notes.Mark(300));
-        Assert.True(notes.Falling(500));
+        Assert.True(notes.Falling(600));
         Assert.False(notes.Observe(300, [(1500, 600, 100)], rail, height));
-        Assert.Null(notes.Mark(notes.LandsMs + 200));
-        // Sightings too far apart do not belong together.
-        Assert.False(notes.Observe(2000, [(1700, 400, 100)], rail, height));
-        Assert.False(notes.Observe(2500, [(1700, 900, 100)], rail, height));
+        Assert.Null(notes.Mark(notes.LandsMs + 100));
+        // From now on the speed is known: a note counts from its first sight, for as long as the next looks may confirm it.
+        Assert.False(notes.Observe(900, [(1500, 600, 100)], rail, height));
+        Assert.False(notes.Observe(960, [(1500, 600, 100), (1300, 80, 100)], rail, height));
+        Assert.Equal((1250, 1350), notes.Mark(960));
+        Assert.False(notes.Falling(960));
+        Assert.True(notes.Observe(1020, [(1500, 600, 100), (1300, 167, 100)], rail, height));
+        Assert.True(notes.Falling(1020));
+        // One that is not seen again was none.
+        Assert.False(notes.Observe(2000, [], rail, height));
+        Assert.False(notes.Observe(2060, [(1700, 80, 100)], rail, height));
+        Assert.NotNull(notes.Mark(2100));
+        Assert.False(notes.Observe(2120, [], rail, height));
+        Assert.Null(notes.Mark(2300));
+        // The next reel starts from nothing.
+        notes.Reset();
+        Assert.False(notes.Observe(3000, [], rail, height));
+        Assert.False(notes.Observe(3060, [(1700, 80, 100)], rail, height));
+        Assert.Null(notes.Mark(3060));
+    }
+
+    [Fact]
+    public void TheNoteComesFirstAndTheFishAsFarAsItFits()
+    {
+        var notes = new AriaNotes();
+        Assert.False(notes.TryTarget(0, 400, 1700, 70, 1026, 2412, out _, out _));
+        notes.Observe(0, [(1900, 200, 100)], 1112, 1369);
+        Assert.True(notes.Observe(80, [(1900, 316, 100)], 1112, 1369));
+        // Both fit already.
+        Assert.True(notes.TryTarget(100, 400, 1850, 70, 1026, 2412, out double target, out bool withFish));
+        Assert.True(withFish && target == 1850);
+        // Off center, with both inside.
+        Assert.True(notes.TryTarget(100, 400, 1650, 70, 1026, 2412, out target, out withFish));
+        Assert.True(withFish && target - 200 < 1650 - 60 && target + 200 > 1900 + 20, $"{target}");
+        // Too far apart: only the note, on the side of the fish.
+        Assert.True(notes.TryTarget(100, 400, 1300, 70, 1026, 2412, out target, out withFish));
+        Assert.True(!withFish && target + 200 > 1900 + 20 && target < 1900, $"{target}");
+        // The bar cannot leave the rail.
+        Assert.True(notes.TryTarget(100, 1300, 1300, 70, 1026, 2412, out target, out _));
+        Assert.InRange(target, 1676, 1762);
     }
 }
 
 public partial class FishingEngineReplayTests
 {
-    // Closed loop like the Halibut test: the engine's own presses move the drawn bar, with the speed measured on
-    // the recording. A note lands every 1.8 s. The third and sixth are out of reach, and shrink the bar.
+    // The reel that was lost live on 2026-12-30: its fish, its notes, and the bar's measured speed. In the simulation
+    // notes change the bar as they did there. The build of that day caught 3 of the 20 notes and lost.
     [Theory]
-    [InlineData(3440, 1369)] [InlineData(1920, 1080)]
-    public async Task PinionsAriaNotesLandInTheBarWhileTheFishStaysInIt(int windowWidth, int windowHeight)
+    [InlineData(3440, 1369, false)] [InlineData(3440, 1369, true)] [InlineData(1920, 1080, false)] [InlineData(1366, 768, false)]
+    public async Task PinionsAriaCatchesTheNotesOfTheLostReel(int windowWidth, int windowHeight, bool mirrored)
     {
-        const int end = 17000, axis = 153;
-        const double railLeft = 58, railRight = 1443, pull = 2600, fall = 2900, fallMs = 1100;
-        double[] offsets = [-210, 200, 560, -190, 180, -520, 170, -120];
+        const int axis = 153;
+        const double railLeft = 58, railRight = 1443, pull = 2400, fall = 2200, noteFallMs = 815;
+        var recorded = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "Fixtures", "pinions-aria", "live-reel.txt"));
+        double Side(double x) => mirrored ? 1504 - x : x;
+        double[] path = recorded[0].Split(' ').Select(x => Side(double.Parse(x))).ToArray();
+        (int At, double X)[] notes = recorded[1].Split(' ').Select(n => n.Split(':')).Select(n => (int.Parse(n[0]), Side(double.Parse(n[1])))).ToArray();
+        int end = notes[^1].At + 100;
         var layout = new ReelLayout(windowWidth, windowHeight);
         double scale = windowWidth / 3440.0, railY = PinionsAriaReelDetector.RailY(layout);
         // Reel positions are pixels of the recorded crop.
-        double FishAt(double ms) => 752 + 130 * Math.Sin(ms / 1500) + 30 * Math.Sin(ms / 420);
-        double LandsAt(int n) => 2000 + n * 1800;
-        double NoteX(int n) => FishAt(LandsAt(n)) + offsets[n];
+        double FishAt(double ms) => path[Math.Min(path.Length - 1, (int)(ms / 50))] is var a && path[Math.Min(path.Length - 1, (int)(ms / 50) + 1)] is var b
+            ? a + (b - a) * (ms % 50) / 50 : 0;
 
         using var band = PinionsAriaTests.Load("frame_00000105");
-        using var note = PinionsAriaTests.Load("note-142");
+        Mat[] shapes = [PinionsAriaTests.Load("note-142"), PinionsAriaTests.Load("note-159")];
         using var stem = new Mat(band, new Rect(744, 95, 17, 115)).Clone();
         // Plain rail over the recorded bar.
         using (var plain = new Mat(band, new Rect(978, 0, 448, 245)).Clone())
         using (var over = new Mat(band, new Rect(530, 0, 448, 245))) plain.CopyTo(over);
 
-        var clock = new Clock { CaptureMs = 20 };
+        var clock = new Clock { CaptureMs = 14 };
         var input = new Input(clock);
         var edges = new List<(long At, bool Held)> { (0, false) };
         input.AfterDown = (_, _) => edges.Add((clock.Timestamp, true));
         input.AfterUp = () => edges.Add((clock.Timestamp, false));
         long start = -1, simulated = 0;
-        double bar = 752, velocity = 0, width = 428;
-        int fishOutside = 0, landed = 0;
+        double bar = 752, velocity = 0, width = 430;
+        int inside = 0, landed = 0, caught = 0;
         var log = new List<string>();
-        var missed = new List<int>();
         FishingEngine? running = null;
 
         void Advance()
@@ -220,20 +259,21 @@ public partial class FishingEngineReplayTests
             while (start >= 0 && simulated < clock.Timestamp - start)
             {
                 simulated++;
-                bool held = edges.LastOrDefault(e => e.At <= start + simulated - 60).Held;
+                bool held = edges.LastOrDefault(e => e.At <= start + simulated - 45).Held;
                 velocity += (held ? pull : -fall) / 1000;
                 bar += velocity / 1000;
                 double lo = railLeft + width / 2, hi = railRight - width / 2;
                 if (bar < lo) { bar = lo; velocity = Math.Max(0, velocity); }
                 if (bar > hi) { bar = hi; velocity = Math.Min(0, velocity); }
-                if (Math.Abs(bar - FishAt(simulated)) > width / 2) fishOutside++;
-                for (int n = 0; n < offsets.Length; n++)
-                    if ((int)LandsAt(n) == simulated)
-                    {
-                        landed++;
-                        log.Add($"{n}: bar {bar - width / 2:0}..{bar + width / 2:0} fish {FishAt(simulated):0} note {NoteX(n):0}");
-                        if (Math.Abs(bar - NoteX(n)) > width / 2) { missed.Add(n); width *= .85; }
-                    }
+                if (Math.Abs(bar - FishAt(simulated)) <= width / 2) inside++;
+                if (landed < notes.Length && notes[landed].At <= simulated)
+                {
+                    double x = notes[landed++].X;
+                    bool hit = Math.Abs(bar - x) <= width / 2;
+                    log.Add($"{landed}: {(hit ? "caught" : $"missed by {Math.Abs(bar - x) - width / 2:0}")}, bar {width:0}");
+                    if (hit) caught++;
+                    width = hit ? Math.Min(560, width * 1.09) : Math.Max(150, width * .86);
+                }
             }
             if (simulated >= end) running?.Stop();
         }
@@ -242,18 +282,19 @@ public partial class FishingEngineReplayTests
         {
             Advance();
             using var reel = band.Clone();
-            int left = (int)Math.Round(bar - width / 2), fish = (int)Math.Round(FishAt(simulated));
-            var body = new Rect(left, axis - 38, (int)width, 77);
+            var body = new Rect((int)Math.Round(bar - width / 2), axis - 38, (int)width, 77);
             Cv2.Rectangle(reel, body, new Scalar(250, 185, 200), -1);
             Cv2.Rectangle(reel, body, new Scalar(255, 238, 225), 3);
-            using (var at = new Mat(reel, new Rect(fish - 8, 95, stem.Width, stem.Height))) stem.CopyTo(at);
+            using (var at = new Mat(reel, new Rect((int)Math.Round(FishAt(simulated)) - 8, 95, stem.Width, stem.Height) & new Rect(0, 0, reel.Width, reel.Height)))
+                stem.CopyTo(at);
             Cv2.Rectangle(reel, new Rect(377, 254, (int)(105 + 550 * simulated / (double)end), 11), Scalar.All(255), -1);
             var full = WindowShapeTests.Frame(reel, windowWidth, windowHeight);
             // Frame repeats the crop's first row upwards, which would leave streaks of light above the reel.
             using (var above = full.RowRange(0, (int)(railY - 154 * scale) - 1)) above.SetTo(new Scalar(48, 40, 38));
-            for (int n = 0; n < offsets.Length; n++)
-                if (LandsAt(n) - simulated is >= 0 and < fallMs and var left2)
-                    PinionsAriaTests.DrawNote(full, note, windowWidth / 2.0 + (NoteX(n) - 752) * scale, railY - left2 * 1.43 * scale, scale);
+            for (int n = 0; n < notes.Length; n++)
+                if (notes[n].At - simulated is >= 0 and < (long)noteFallMs + 60 and var left)
+                    PinionsAriaTests.DrawNote(full, shapes[n % 2], windowWidth / 2.0 + (notes[n].X - 752) * scale,
+                        PinionsAriaReelDetector.LandingY(layout) - left * railY / noteFallMs, scale);
             return full;
         }, clock);
         using var engine = new FishingEngine(new Settings { EnableRecording = false, EnableAutoClaimAquarium = false,
@@ -269,10 +310,10 @@ public partial class FishingEngineReplayTests
         };
         clock.Tick = () => { Advance(); if (clock.Timestamp > 60000) engine.Stop(); };
         engine.Start();
-        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(60)); }
-        finally { engine.Stop(); }
-        string result = $"{simulated} ms, fish outside {fishOutside} ms, left the reel {leftEarly}, missed {string.Join(",", missed)}; {string.Join(" | ", log)}";
-        Assert.True(simulated >= end * .9 && landed == offsets.Length && leftEarly == 0, result);
-        Assert.True(fishOutside == 0 && missed.All(n => n is 2 or 5), result);
+        try { await engine.Completion.WaitAsync(HostTimeout.Seconds(90)); }
+        finally { engine.Stop(); foreach (var shape in shapes) shape.Dispose(); }
+        string result = $"{simulated} ms, fish inside {inside * 100.0 / simulated:0}%, caught {caught} of {landed}, bar {width:0}, left the reel {leftEarly}; {string.Join(" | ", log)}";
+        Assert.True(simulated >= end * .9 && landed == notes.Length && leftEarly == 0, result);
+        Assert.True(caught >= 13 && inside >= simulated * .7 && width >= 300, result);
     }
 }

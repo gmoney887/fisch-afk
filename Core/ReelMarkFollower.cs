@@ -15,24 +15,23 @@ public sealed class ReelMarkFollower
     public void Reset() => _mark = null;
 
     /// <param name="fishMargin">Room the fish keeps to either end of the bar.</param>
-    /// <param name="holdMs">How long the spot is held after it was last seen.</param>
     /// <param name="target">Bar centre closest to the fish that covers both.</param>
     public bool TryTarget(double nowMs, (double Left, double Right)? seen, double width, double fish, double fishMargin,
-        double captureLeft, double captureRight, out double target, double holdMs = HoldMs)
+        double captureLeft, double captureRight, out double target)
     {
         target = fish;
         if (!double.IsFinite(nowMs + width + fish + fishMargin + captureLeft + captureRight) || width <= 0) { Reset(); return false; }
-        if (seen is { } next && next.Right > next.Left) { _mark = next; _until = nowMs + holdMs; }
+        if (seen is { } next && next.Right > next.Left) { _mark = next; _until = nowMs + HoldMs; }
         if (_mark is not { } mark || nowMs > _until) { Reset(); return false; }
 
         double half = width / 2, slack = width * .03;
         double fishLow = fish - half + fishMargin, fishHigh = fish + half - fishMargin;
-        double middle = (mark.Left + mark.Right) / 2, low = 1, high = 0;
-        // If not all of it fits beside the fish, settle for its inner half, then for its middle.
-        for (double part = 1; part >= 0 && low > high; part -= .5)
+        double low = Math.Max(fishLow, mark.Right - half + slack), high = Math.Min(fishHigh, mark.Left + half - slack);
+        if (low > high)
         {
-            double reach = (mark.Right - mark.Left) / 2 * part;
-            low = Math.Max(fishLow, middle + reach - half + slack); high = Math.Min(fishHigh, middle - reach + half - slack);
+            // Not all of it fits beside the fish: settle for its middle.
+            double middle = (mark.Left + mark.Right) / 2;
+            low = Math.Max(fishLow, middle - half + slack); high = Math.Min(fishHigh, middle + half - slack);
         }
         // The bar stops at the ends of the rail, where it covers everything beyond.
         double inset = (captureRight - captureLeft) * .041;

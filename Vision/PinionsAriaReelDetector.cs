@@ -152,17 +152,20 @@ internal static class PinionsAriaReelDetector
         return last.Left / height;
     }
 
-    /// <summary>Window area in which the falling notes can be seen, down to just above the bar.</summary>
+    /// <summary>Window area in which the falling notes can be seen, from the top of the window to just above the bar.</summary>
     internal static Rect NoteRegion(ReelLayout layout)
     {
         double height = layout.ReelHeight;
         int axis = layout.ToWindowY((int)Math.Round(height * Axis)), half = (int)Math.Round(height * .512);
-        int top = axis - (int)Math.Round(height * .62), bottom = axis - (int)Math.Round(height * .03);
-        return new Rect(layout.Width / 2 - half, top, half * 2, bottom - top) & new Rect(0, 0, layout.Width, layout.Height);
+        int bottom = axis - (int)Math.Round(height * .03);
+        return new Rect(layout.Width / 2 - half, 0, half * 2, bottom) & new Rect(0, 0, layout.Width, layout.Height);
     }
 
     /// <summary>Window row of the middle of the rail.</summary>
     internal static double RailY(ReelLayout layout) => layout.ToWindowY((int)Math.Round(layout.ReelHeight * Axis));
+
+    /// <summary>Window row in which a note counts: its lower end is on the rail, a moment before its middle.</summary>
+    internal static double LandingY(ReelLayout layout) => RailY(layout) - layout.ReelHeight * .04;
 
     /// <summary>
     /// Shapes with the size and the color of a note, as boxes in the region. Scenery
@@ -183,6 +186,7 @@ internal static class PinionsAriaReelDetector
         foreach (var shape in shapes)
         {
             var r = Cv2.BoundingRect(shape);
+            if (r.Y == 0) continue; // Still coming into view.
             if (r.Height < height * .066 || r.Height > height * .1 || r.Width < height * .03 || r.Width > height * .1) continue;
             double solid = Cv2.ContourArea(shape) / (r.Width * (double)r.Height);
             if (solid is >= .18 and <= .66) found.Add(r);

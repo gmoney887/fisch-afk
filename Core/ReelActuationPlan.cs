@@ -69,7 +69,7 @@ public sealed class ReelActuationPlan
     }
 
     /// <summary>Close the distance in a fraction of the usual second, for a spot that must be reached in time.</summary>
-    public void Hurry() { _positionGain = 3; _brakeShare = .6; }
+    public void Hurry(double gain = 3, double brakeShare = .6) { _positionGain = gain; _brakeShare = brakeShare; }
 
     public void KeepEdgeInput(bool held) => _edgeInput = held;
 

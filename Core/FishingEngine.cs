@@ -3128,6 +3128,21 @@ public class FishingEngine : IDisposable
                 double dynEdgeMargin = Math.Clamp(barW * _edgeMarginFactor, 20.0, 95.0);
                 double dynDeadzone = Math.Clamp(barW * _deadzoneFactor, 2.0, 6.0);
 
+                // A missed Pinion's Aria note costs more than leaving the fish for a
+                // moment, and every miss makes the bar smaller for the next one.
+                bool coveringNote = false;
+                double? sharedNoteX = null;
+                if (Config.EnableHazardDodge && detect.ResolvedTheme == MinigameTheme.PinionsAria && hasBarTarget)
+                {
+                    double railInset = trackW * .041;
+                    if (_ariaNotes.TryTarget(decisionMs, barW, hasFishTarget ? targetFishX : targetBarCenter, dynEdgeMargin + barW * .03,
+                        trackX1 + railInset, trackX2 - railInset, out double spotX, out bool withFish))
+                    {
+                        if (withFish && hasFishTarget) sharedNoteX = spotX;
+                        else { targetFishX = spotX; hasFishTarget = coveringNote = coveringSpot = true; }
+                    }
+                }
+
                 if (hasBarTarget && hasFishTarget)
                 {
                     var laser = detect.BarFound && detect.FishFound
@@ -3157,21 +3172,22 @@ public class FishingEngine : IDisposable
                             targetFishX, trackX1, trackX2, out hazardTarget);
                     if (avoidingHazard) { targetFishX = hazardTarget; safeTarget = hazardTarget; }
                     bool dodging = avoidingLaser || avoidingHazard;
-                    // The Halibut Harpoon's "!" and the Pinion's Aria's notes pay out only
-                    // inside the bar, so it may sit off-centre from the fish for one.
-                    bool aria = detect.ResolvedTheme == MinigameTheme.PinionsAria;
-                    var mark = aria && Config.EnableHazardDodge ? _ariaNotes.Mark(decisionMs) : detect.RailMark;
+                    // The Halibut Harpoon's "!" pays out only inside the bar, so the
+                    // bar may sit off-centre from the fish while one is up.
                     double aimX = targetFishX, markTarget = targetFishX;
-                    bool holdingMark = !dodging && _markFollower.TryTarget(decisionMs, mark, barW,
-                        targetFishX, dynEdgeMargin + barW * .03, trackX1, trackX2, out markTarget, aria ? 50 : 700)
+                    bool holdingMark = !dodging && _markFollower.TryTarget(decisionMs, detect.RailMark, barW,
+                        targetFishX, dynEdgeMargin + barW * .03, trackX1, trackX2, out markTarget)
                         && Math.Abs(markTarget - targetFishX) > .5;
+                    // A Pinion's Aria note that fits in the bar beside the fish.
+                    if (!dodging && sharedNoteX is double noteX && Math.Abs(noteX - targetFishX) > .5) { holdingMark = true; markTarget = noteX; }
                     if (holdingMark) aimX = markTarget;
                     double release = (Config.EnableAdaptiveRodDynamics ? _releaseEstimator?.Pull ?? _gravityFallAccel / 1188.0 : _gravityFallAccel / 1188.0) * trackW;
                     _centeringPlan.Configure(decisionMs, targetBarCenter, controlVelocity, aimX, dodging || coveringSpot || holdingMark ? 0 : _fishVelocity,
                         _estRodPullAccel, release, _isMouseDown, trackLeft: trackX1, trackRight: trackX2, barHalfWidth: barW / 2.0);
                     // The spot closes in about a second and a half; normal centring needs longer.
-                    // A note lands within half a second of being recognized.
-                    if (coveringSpot || aria && holdingMark) _centeringPlan.Hurry();
+                    // A note lands within .7 s of being seen, so go there as fast as the bar can still stop.
+                    if (sharedNoteX.HasValue && holdingMark || coveringNote) _centeringPlan.Hurry(5, 1);
+                    else if (coveringSpot) _centeringPlan.Hurry();
                     _centeringUntil = decisionMs + 250;
                     _nextCenteringPulse = decisionMs + 16;
 
@@ -3206,7 +3222,7 @@ public class FishingEngine : IDisposable
                         // Stop on the spot instead of chasing the fish edge.
                         _centeringPlan.TryDuty(decisionMs, out double duty);
                         SetMouseDown(_reelPulses.Choose(_clock.ElapsedMilliseconds(0), duty));
-                        action = coveringZone ? $"Covering the {_noiseformZones.Announced} zone" : "Covering parry spot";
+                        action = coveringNote ? "Catching note" : coveringZone ? $"Covering the {_noiseformZones.Announced} zone" : "Covering parry spot";
                     }
                     else
                     {
@@ -3447,16 +3463,17 @@ public class FishingEngine : IDisposable
                     var area = PinionsAriaReelDetector.NoteRegion(reelLayout);
                     double beforeMs = _clock.ElapsedMilliseconds(0);
                     using var above = CaptureReel(area, pulses ? PulseCentering : null);
-                    double noteMs = _clock.ElapsedMilliseconds(0);
-                    _nextNoteScanMs = noteMs + 60;
+                    double doneMs = _clock.ElapsedMilliseconds(0), noteMs = (beforeMs + doneMs) / 2;
                     if (above is not null && _ariaNotes.Observe(noteMs, PinionsAriaReelDetector.FindNotes(above, reelLayout.ReelHeight)
                         .Select(n => (area.X + n.X + n.Width / 2.0, area.Y + n.Y + n.Height / 2.0, (double)n.Width)),
-                        PinionsAriaReelDetector.RailY(reelLayout), reelLayout.ReelHeight))
+                        PinionsAriaReelDetector.LandingY(reelLayout), reelLayout.ReelHeight))
                     {
                         var spot = _ariaNotes.Mark(noteMs);
                         _recorder.RecordEvent("aria-note", new { spot?.Left, spot?.Right, LandsInMs = _ariaNotes.LandsMs - noteMs,
-                            CaptureMs = noteMs - beforeMs, FishX = _prevFishX, Bar = _prevBarCenter, BarWidth = _prevBarWidth });
+                            CaptureMs = doneMs - beforeMs, FishX = _prevFishX, Bar = _prevBarCenter, BarWidth = _prevBarWidth });
                     }
+                    // Look again with the next frame when something new came into view.
+                    _nextNoteScanMs = doneMs + (_ariaNotes.Undecided ? 0 : 40);
                 }
             }
             // ==============================================================
