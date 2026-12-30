@@ -36,7 +36,7 @@ public sealed class FlightRecorder : IDisposable
     public FlightRecorder(string? customDir = null, int maxRecordings = 25) : this(customDir, maxRecordings, null) { }
     public FlightRecorder(string? customDir, int maxRecordings, IncidentArchiveLimits? incidentLimits)
     {
-        _baseDir = customDir ?? AppDataPaths.FilePath("recordings");
+        _baseDir = customDir ?? AppDataPaths.StoragePath("recordings");
         _incidentLimits = incidentLimits;
         MaxRecordingsToKeep = maxRecordings;
     }
@@ -143,8 +143,12 @@ public sealed class FlightRecorder : IDisposable
             Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, "manifest.json"), JsonSerializer.Serialize(manifest, Json));
             using var journal = new SessionEventJournal(directory);
+            var clipLimits = IncidentEvidenceArchive.RollingLimits(directory);
             using var archive = new IncidentEvidenceArchive(directory, JsonSerializer.SerializeToElement(manifest, Json),
-                Stopwatch.Frequency, _incidentLimits, error: message => IncidentArchiveWarning = message);
+                Stopwatch.Frequency, _incidentLimits ?? clipLimits, error: message => IncidentArchiveWarning = message);
+            using var missedFish = new IncidentEvidenceArchive(directory, JsonSerializer.SerializeToElement(manifest, Json),
+                Stopwatch.Frequency, clipLimits with { BeforeSeconds = 20 }, folder: IncidentEvidenceArchive.MissedFishFolder,
+                isIncident: IncidentEvidenceArchive.IsMissedFish);
             var frameIndex = new Dictionary<string, object>(StringComparer.Ordinal);
             int frames = 0;
             var rolling = new Queue<(string File, long Timestamp, long Bytes)>();
@@ -237,6 +241,7 @@ public sealed class FlightRecorder : IDisposable
                     string serializedRow = JsonSerializer.Serialize(row, Json);
                     journal.WriteLine(entry.Kind, data, serializedRow);
                     archive.Observe(entry.Timestamp, entry.Kind, data, serializedRow, filename, entry.DroppedBefore);
+                    missedFish.Observe(entry.Timestamp, entry.Kind, data, serializedRow, filename, entry.DroppedBefore);
                     IncidentArchiveWarning = archive.LastError;
                 }
             }
@@ -253,6 +258,7 @@ public sealed class FlightRecorder : IDisposable
             File.WriteAllText(Path.Combine(directory, "summary.txt"), FormattableString.Invariant(
                 $"Session Outcome: {completion.Outcome}\nDuration: {Stopwatch.GetElapsedTime(start, completion.End).TotalSeconds:F2} seconds\nTotal Recorded Frames: {frames}\nDropped Entries: {completion.Dropped}\nJournal Entries Expired: {journal.ExpiredEntries}\nIncident Journal Entries Expired: {journal.IncidentExpiredEntries}\nStatistics: {JsonSerializer.Serialize(completion.Statistics, Json)}\n"));
             archive.Dispose();
+            missedFish.Dispose();
             EnforceRetentionPolicy();
         }
         catch (Exception ex)
@@ -282,6 +288,8 @@ public sealed class FlightRecorder : IDisposable
         try
         {
             if (!Directory.Exists(_baseDir)) return;
+            // Reports share the budget below, so old ones must not cost new recordings.
+            StorageCleanup.TrimReports(_baseDir);
             bool writersIdle;
             string? activeDir;
             lock (_gate)

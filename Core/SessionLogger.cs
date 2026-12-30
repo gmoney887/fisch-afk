@@ -26,7 +26,7 @@ public class SessionLogger : IDisposable
 
     public SessionLogger(string? customPath = null, long maxFileSizeBytes = 10 * 1024 * 1024)
     {
-        _logFilePath = customPath ?? AppDataPaths.FilePath("macro_events.log");
+        _logFilePath = customPath ?? AppDataPaths.StoragePath("macro_events.log");
         _maxBytes = Math.Max(256, maxFileSizeBytes);
         _worker = Task.Factory.StartNew(WriteLoop, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
