@@ -173,8 +173,10 @@ internal sealed class BillboardReader : IDisposable
 
         // The line is sized like the name, except that a long name is shrunk to fit; then the weight tells.
         bool longName = weight.Size / name.Size > .45;
-        double lineSize = longName ? weight.Size * 1.39 : name.Size * .53;
-        double lineY = longName ? weight.Y - 4.2 * weight.Size : name.Y - .965 * name.Size;
+        // Its distance from the name gives the weight's size better than its few pixels do.
+        double unit = plain ? weight.Size : gap * weight.Size / 2.55;
+        double lineSize = longName ? unit * 1.39 : name.Size * .53;
+        double lineY = longName ? weight.Y - 4.2 * unit : name.Y - .965 * name.Size;
         int slack = Math.Max(2, (int)Math.Round(.05 * name.Size));
         double[] coarse = { -.03, 0, .03 };
 

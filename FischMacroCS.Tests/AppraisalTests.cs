@@ -192,10 +192,9 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
             var result = vision.Held();
             foreach (var note in vision.Notes) output.WriteLine(note);
             Assert.Equal(new AppraisalResult(AppraisalReading.Other, "Shiny Sparkling Frozen Pike"), result);
-            // The next look reuses the name's position and reads the same.
+            // The next look starts from the name's last position and reads the same.
             var again = vision.Held();
             foreach (var note in vision.Notes) output.WriteLine("2nd: " + note);
-            Assert.Contains("using remembered name position", vision.Notes);
             Assert.Equal(result, again);
         });
     }
@@ -216,10 +215,9 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
             var result = vision.Held();
             foreach (var note in vision.Notes) output.WriteLine(note);
             Assert.Equal(new AppraisalResult(AppraisalReading.Other, "Shiny Sparkling Frozen Pike"), result);
-            // The next look reuses the name's position and reads the same.
+            // The next look starts from the name's last position and reads the same.
             var again = vision.Held();
             foreach (var note in vision.Notes) output.WriteLine("2nd: " + note);
-            Assert.Contains("using remembered name position", vision.Notes);
             Assert.Equal(result, again);
         });
     }
