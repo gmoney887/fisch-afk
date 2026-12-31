@@ -90,3 +90,10 @@ The September 26 live app run in artifacts/live-verified-crates confirmed ten co
 The live aquarium claim awarded 115,380 C$ and 15,752 XP. That trial exposed reward-animation occlusion falsely satisfying closure. After requiring an explicit close action for a known-open panel, a live empty-balance check closed the panel successfully. A regression simulates the temporary animation occlusion. AFK continuation after claim failure remains covered by worker replays, not a live fishing trial.
 
 The September 27 speed retry (artifacts/crate-speed-verified) confirmed six consecutive openings, 8.53–8.94 seconds apart, before a deliberate foreground interruption. The timeout now includes capture/recognition time; inventory position must settle before search input. Reward recognition isolates bright white lettering with the existing grayscale matcher retained for scaled displays. This avoids background-dependent misses observed for Big Abyssal and Big Silver Bait Crates. The workflow still waits for prior reward notifications to clear; this trial does not establish fast bulk opening or empty-inventory completion.
+
+## Appraisal glyphs
+
+`appraise-glyphs.png` holds printable ASCII in Source Sans Pro Bold (rows 1 to 6) and Bold Italic (rows 7 to 12), the
+typeface of the held item's billboard, at 48 px in 72x84 cells with the baseline at row 60. `BillboardReader` puts words
+together from it to match them against the screen. Drawn from the font files of `@fontsource/source-sans-pro` 6.0.3;
+Copyright 2010, 2012, 2014 Adobe Systems Incorporated, SIL Open Font License 1.1 (http://scripts.sil.org/OFL).

@@ -18,6 +18,8 @@ internal sealed class AppraisalVision : IDisposable
     // What the last unreadable look at the held item saw, kept for the failure report.
     private readonly List<string> _notes = new();
     private Mat? _lastHeld;
+    private readonly BillboardReader _billboard;
+    private bool _billboardSeen;
     internal string LastProblem { get; private set; } = "";
     internal IReadOnlyList<string> Notes => _notes;
 
@@ -25,6 +27,7 @@ internal sealed class AppraisalVision : IDisposable
     {
         _width = width; _height = height; _item = item; _mutation = mutation;
         _capture = capture; _cancellation = cancellation;
+        _billboard = new BillboardReader(item, mutation, height);
         foreach (string name in new[] { "again", "again-large", "held-driftwood", "held-driftwood-mutated", "poisoned", "weight" })
         {
             using var stream = typeof(AppraisalVision).Assembly.GetManifestResourceStream(
@@ -209,6 +212,24 @@ internal sealed class AppraisalVision : IDisposable
 
     private AppraisalResult ReadHeld()
     {
+        var result = ReadHeld(out var billboard);
+        _notes.Insert(0, $"billboard {billboard.Outcome} {billboard.Line}: {billboard.Note}");
+        bool lost = billboard.Outcome == BillboardReader.Outcome.NotFound && _billboardSeen;
+        _billboardSeen |= billboard.Outcome != BillboardReader.Outcome.NotFound;
+        if (!lost && billboard.Outcome != BillboardReader.Outcome.Unsure || result.Reading != AppraisalReading.Other ||
+            result.Name.Length > _item.Length) return result;
+        // OCR reports a line it can't read as no line. Here the smaller name shows that there is a
+        // mutation (or the name, read before, can't be made out now). It could be the wanted one, so
+        // it must not count as "no mutation" and be paid away.
+        LastProblem = lost ? $"could not make out \"{_item}\" well enough to rule out a mutation"
+            : $"\"{_item}\" seems to have a mutation whose name could not be read, so it may be \"{_mutation}\"";
+        _notes.Add("FAIL: " + LastProblem);
+        return new(AppraisalReading.Unreadable);
+    }
+
+    private AppraisalResult ReadHeld(out BillboardReader.Reading billboard)
+    {
+        billboard = default;
         var box = Clip(_width / 2 - H(.38), H(.48), H(.76), H(.30));
         using var frame = _capture(box);
         _notes.Clear();
@@ -221,6 +242,14 @@ internal sealed class AppraisalVision : IDisposable
             _notes.Add("FAIL: " + why);
             return new(AppraisalReading.Unreadable);
         }
+        billboard = _billboard.Read(frame, _width / 2.0 - box.X, _cancellation);
+        switch (billboard.Outcome)
+        {
+            case BillboardReader.Outcome.Plain: return new(AppraisalReading.Other, _item);
+            case BillboardReader.Outcome.Other: return new(AppraisalReading.Other, $"{billboard.Line} {_item}");
+            case BillboardReader.Outcome.Target: return new(AppraisalReading.Target, $"{billboard.Line} {_item}");
+        }
+        // Not settled by the drawn words: look harder with OCR below.
         Rect? baseName = null, weightLine = null;
         bool matchedCrop = false, remembered = false;
         if (_rememberedName != null)
@@ -779,6 +808,7 @@ internal sealed class AppraisalVision : IDisposable
 
     public void Dispose()
     {
+        _billboard.Dispose();
         _rememberedNamePixels?.Dispose();
         _lastHeld?.Dispose();
         _lastChoice?.Dispose();

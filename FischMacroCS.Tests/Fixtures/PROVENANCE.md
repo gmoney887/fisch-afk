@@ -533,3 +533,9 @@ Each clip is named after its local time (`incident_20261229_162716_...`):
 `announcement` 4856 of 173257. In `fairylight-gold`, `fairylight-dim-gold`, `fairylight-dim-green` and `blade-slash` the
 recorder kept rows 1027 and below, so the 14 rows above repeat the first one. Other window sizes are resized from these.
 Only the reel and the game's own announcement. No player names or chat.
+
+`appraisal-billboard`: 300x140 crops around the held Moonstone from Garret's appraisal run of December 30, 2026, on a
+3440x1369 viewport. `plain`, `fallen`, `alpha` and `electric` are single frames. For the others only the left 250 pixels
+of the frame had been kept, so the rest of the picture (the end of the item's name) comes from another frame of the
+same run with the camera in the same place. `drawn-*` are such a frame with a "Mourned" drawn in behind the dialogue:
+no capture of a real one exists. Other window sizes are resized from these. No player names or chat.
