@@ -1,13 +1,38 @@
 # Reviewed regression fixtures
 
+## Privacy masking (2027-01-01)
+
+This repository is public, so the full screenshots committed up to November 2026
+are now blacked out wherever they could show chat, player names or account details.
+This covers 121 full captures (120 at 3440x1369, one at 2240x1383), `crate_ui_14/15/16.png`
+and `server_update_wait.png`. Where a note below or a `provenance.json` calls one of them
+"unmodified", "unchanged", "original" or a full frame, that describes the capture before
+this masking.
+
+- Everything above 70% of the image height is black. The reel, catch captions and hotbar
+  below it keep their recorded pixels and position.
+- Kept above that line because tests read it: the top navigation strip in
+  `aquarium_nov04_*` and `overnight-nov05`, the aquarium panel and its close button, and
+  the Shake button in `shake_companion_*`.
+- Also black: the version and account number in the bottom left corner, player names in
+  catch captions, a friend's name on the Roblox home page, a desktop notification in
+  `reel-stall-nov05`, and the names behind the aquarium and crate panels.
+- In `crate_ui_15.png` the scenery around the "Open x1" line, which had names in it, is
+  replaced by one flat dark colour. The lettering is the recorded one, but it is easier to
+  read than it was over that scenery.
+- SHA256 values of these files are those of the masked images. The source recordings are
+  not changed.
+
+Do not commit new full screenshots. Crop to the part a test needs, and check it for chat,
+names and the account number.
+
 `reel-stall-nov05`: unchanged full frames481..1012 from session
 `session_20261106_023822_098_e79c439fed794eb68c646b9f137d040a`, viewport3440x1369,
 preserved in `artifacts/overnight-fixes/live-20261105-203945`. They show a slow
 active reel crossing the original35s timeout and its later Megalodon banner.
 Source timestamps and hashes are in `reel-stall-nov05/provenance.json`. Worker
 tests replay the first52seconds, then use a separately reviewed catch result;
-the frozen-frame case deliberately holds the first frame. Full frames may include
-player/chat content; inspect before sharing. No candidate live-acceptance claim.
+the frozen-frame case deliberately holds the first frame. No candidate live-acceptance claim.
 
 `disconnect-nov05`: unchanged full recorder frames for the November 5 error-279
 outage and subsequent Roblox Home screen. Source session, paths and SHA256 are
