@@ -1,13 +1,36 @@
 # Reviewed regression fixtures
 
+## Privacy masking (2027-01-01)
+
+This repository is public, so the full screenshots committed up to November 2026
+are now blacked out wherever they could show chat, player names or account details.
+This covers 121 full captures (120 at 3440x1369, one at 2240x1383), `crate_ui_14/15/16.png`
+and `server_update_wait.png`. Where a note below or a `provenance.json` calls one of them
+"unmodified", "unchanged", "original" or a full frame, that describes the capture before
+this masking.
+
+- Everything above 70% of the image height is black. The reel, catch captions and hotbar
+  below it keep their recorded pixels and position.
+- Kept above that line because tests read it: the top navigation strip in
+  `aquarium_nov04_*` and `overnight-nov05`, the aquarium panel and its close button, and
+  the Shake button in `shake_companion_*`.
+- Also black: the version and account number in the bottom left corner, player names in
+  catch captions, a friend's name on the Roblox home page, a desktop notification in
+  `reel-stall-nov05`, and the names behind the aquarium and crate panels.
+- In `crate_ui_15.png` the scenery around the "Open x1" line is replaced by one flat colour.
+- SHA256 values of these files are those of the masked images. The source recordings are
+  not changed.
+
+Do not commit new full screenshots. Crop to the part a test needs, and check it for chat,
+names and the account number.
+
 `reel-stall-nov05`: unchanged full frames481..1012 from session
 `session_20261106_023822_098_e79c439fed794eb68c646b9f137d040a`, viewport3440x1369,
 preserved in `artifacts/overnight-fixes/live-20261105-203945`. They show a slow
 active reel crossing the original35s timeout and its later Megalodon banner.
 Source timestamps and hashes are in `reel-stall-nov05/provenance.json`. Worker
 tests replay the first52seconds, then use a separately reviewed catch result;
-the frozen-frame case deliberately holds the first frame. Full frames may include
-player/chat content; inspect before sharing. No candidate live-acceptance claim.
+the frozen-frame case deliberately holds the first frame. No candidate live-acceptance claim.
 
 `disconnect-nov05`: unchanged full recorder frames for the November 5 error-279
 outage and subsequent Roblox Home screen. Source session, paths and SHA256 are
@@ -35,7 +58,7 @@ These two frames belong to the same development session and PC, not an independe
 - companion_bonus_only.png: raw bottom viewport strip from frame 102, session_20260919_230725_672_f654dfd13aa0447f9fe25289ac64f10a, 20-second Unknown outcome. Viewport 2254x1353, ROI (0,1015,2254,338). Shows Beak Bill bonus catch/bait notifications, not the normal player-catch prefix. Required negative catch fixture and worker replay.
 - catch_maximized.png and catch_maximized_second.png: unmodified central ROI frames 1343 and 1438 from session_20260919_232711_998_b482295d3159485a89e63651bbc6c0bf, viewport3440x1369, ROI(968,1013,1504,273). Both visibly show player Mother Nature Deep-sea Hatchetfish catches (2.3kg and2.6kg), incorrectly finalized Unknown at frames1350 and1445. Assets/catch_prefix_maximized.png is the reviewed player prefix at(249,100,246,32) from frame1343. Frame1438 is a separate catch from the same session, not an independent-PC validation set.
 - companion_maximized_only.png: raw frame1350 bottom strip (0,1027,3440,342) from that same session. Companion catch and bait notifications only; negative confirmation fixture. Scaled derivatives are generated in memory and are not independent resolution captures.
-- server_update_wait.png: unmodified 2254x1353 client capture preserved as artifacts/last-context.png during the earlier interrupted AFK run. Visually reviewed: fish logo and "Game is shutting down for an update.. -Please stand by-", with no playable hotbar/reel and no Reconnect button. SHA256 0CEAEFBC439D3188795AFA1E614412416BEAE3EAB6D92F4666D461A608FA20E9. Required actual-worker waiting/cancellation fixture; it is not a reconnect positive or proof of live rejoining.
+- server_update_wait.png: unmodified 2254x1353 client capture preserved as artifacts/last-context.png during the earlier interrupted AFK run. Visually reviewed: fish logo and "Game is shutting down for an update.. -Please stand by-", with no playable hotbar/reel and no Reconnect button. SHA256 8A0BC78EBCF9D3285A9ED7CA39BB6BBD17C05C2F3CE46948AE9148B4B0380CC6. Required actual-worker waiting/cancellation fixture; it is not a reconnect positive or proof of live rejoining.
 - disconnect_idle_278.png: reviewed 401x250 dialog crop at (927,583) from the2256x1385 native Roblox window screenshot saved as artifacts/reconnect-idle-278.png after the UI/readiness testing pause. Client viewport2254x1353. Shows Disconnected, idle20 minutes/error278, Leave and Reconnect. Crop excludes desktop/macro overlay and player details. Assets/disconnected_title.png retains dialog rectangle(128,12,146,28); Assets/reconnect_button.png retains the complete button label and white interior at(248,201,94,24). Scale variants are synthetic derivatives, not independent captures at each resolution. Negative variants remove the title/button or replace Reconnect with the captured Leave control; these are deliberate test mutations.
 - fisch_continue.png: reviewed408x320 crop at(926,498) from artifacts/reconnect-continue-screen.png, a2256x1385 native window capture during session_20260920_003418_722_307e7ddfedad4817b1b1eaf17398b9cf after automatic Reconnect. Client viewport2254x1353. Assets/fisch_loading_logo.png is crop(0,0,408,242); Assets/fisch_continue_prompt.png is crop(47,281,310,36) within this fixture. Recognition uses an HSV white mask to exclude the colored background and pointer glow, and requires both logo and complete prompt at the observed relative position. Synthetic resizes and erased-logo/prompt negatives do not establish independent live-resolution acceptance.
 
