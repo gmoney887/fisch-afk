@@ -17,7 +17,9 @@ this masking.
 - Also black: the version and account number in the bottom left corner, player names in
   catch captions, a friend's name on the Roblox home page, a desktop notification in
   `reel-stall-nov05`, and the names behind the aquarium and crate panels.
-- In `crate_ui_15.png` the scenery around the "Open x1" line is replaced by one flat colour.
+- In `crate_ui_15.png` the scenery around the "Open x1" line, which had names in it, is
+  replaced by one flat dark colour. The lettering is the recorded one, but it is easier to
+  read than it was over that scenery.
 - SHA256 values of these files are those of the masked images. The source recordings are
   not changed.
 
