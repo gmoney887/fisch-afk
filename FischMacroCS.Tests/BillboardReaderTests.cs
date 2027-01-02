@@ -48,11 +48,13 @@ public class BillboardReaderTests(Xunit.Abstractions.ITestOutputHelper output)
     [InlineData("Holiday", true)]
     public void ReadsHoliday(string wanted, bool found)
     {
-        foreach (double scale in new[] { 1, .789, .526 })
+        foreach (double scale in new[] { 1, .789 })
         {
             var reading = Read("holiday-driftwood", scale, wanted, "Driftwood");
             Assert.Equal((found ? Outcome.Target : Outcome.Other, "Holiday"), (reading.Outcome, reading.Line));
         }
+        // The weight is too faint against the glow in a 720 pixel tall window: that must not pass for no mutation.
+        Assert.NotEqual(Outcome.Plain, Read("holiday-driftwood", .526, wanted, "Driftwood").Outcome);
     }
 
     // Too dark to read in a 720 pixel tall window: that must not pass for no mutation.
