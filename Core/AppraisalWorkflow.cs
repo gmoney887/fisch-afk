@@ -26,8 +26,8 @@ internal static class AppraisalWorkflow
         "Negative Amber Albino Poisoned Decayed Bioluminescent Entrenched Gusty Honey Petrified " +
         // Seen from the Appraiser in game, though the wiki's table leaves it out.
         "Alpha " +
-        // Seasonal: Holiday and Countdown were seen at the Drowned Appraiser, the others are listed as appraisable during events.
-        "Holiday Countdown Festive Jolly Merry Gingerbread Peppermint Minty Gravy Popsicle Birthday Summer Eerie Frightful Spooky " +
+        // Seasonal: Holiday, Countdown and Merrylit were seen at the Drowned Appraiser, the others are listed as appraisable during events.
+        "Holiday Countdown Merrylit Festive Jolly Merry Gingerbread Peppermint Minty Gravy Popsicle Birthday Summer Eerie Frightful Spooky " +
         "Awesome Ghastly Sinister Beachy Beached Tanned Super-Tanned Liberty Sweet Tropical Paradise")
         .Split(' ').Append("Jingle Bell").Append("New Years").Append("Lucky Gold").ToArray();
 
