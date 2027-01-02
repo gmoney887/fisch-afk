@@ -103,6 +103,11 @@ internal sealed class AppraisalVision : IDisposable
         return match.Success && long.TryParse(match.Groups["value"].Value.Replace(",", ""), out long value) ? value : null;
     }
 
+    // OCR can lose the end of "again? [5 C$]": then the number after the question is the price.
+    private static readonly Regex PriceAfterQuestion = new(@"gain\W*(?<value>\d{1,3}(?:,\d{3})+|\d+)", RegexOptions.IgnoreCase);
+    internal static long? Price(string text) => Amount(text) ??
+        (PriceAfterQuestion.Match(text) is { Success: true } match && long.TryParse(match.Groups["value"].Value.Replace(",", ""), out long value) ? value : null);
+
     internal AppraisalBalance? Balance()
     {
         var box = Clip(_width - H(.51), H(.915), H(.51), _height - H(.915));
@@ -163,7 +168,7 @@ internal sealed class AppraisalVision : IDisposable
             if (!flat.Contains("apprais") || !(flat.Contains("again") || flat.Contains("agai") || flat.Contains("gain")) ||
                 flat.Contains("work") || flat.Contains("how"))
                 continue;
-            long cost = Amount(text) ?? 0;
+            long? cost = Price(text);
             var word = line.FirstOrDefault(w => w.Text.Contains("apprais", StringComparison.OrdinalIgnoreCase))
                 ?? line.FirstOrDefault(w => w.Text.Equals("you", StringComparison.OrdinalIgnoreCase));
             Rect? phrase = word?.Bounds ?? Match(frame, "again") ?? Match(frame, "again-large");
@@ -178,8 +183,17 @@ internal sealed class AppraisalVision : IDisposable
             var snap = new VisionProcessor().DynamicUISnapWithStatus(glyph, r.Width / 2, r.Height / 2,
                 VisionProcessor.UIColorType.WhiteText, r.Height);
             var point = snap.Found ? new Point(r.X + snap.Pt.X, r.Y + snap.Pt.Y) : new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
-            _choiceNotes.Add($"choice at {point}, cost {cost}");
-            return new AppraisalQuote(new Point(box.X + point.X, box.Y + point.Y), cost);
+            if (cost == null)
+            {
+                // Look at this line alone, twice as large.
+                var row = new Rect(r.X, r.Y - r.Height / 2, frame.Width - r.X, 2 * r.Height) & new Rect(0, 0, frame.Width, frame.Height);
+                using var closer = new Mat(frame, row);
+                string again = string.Join(" ", _reader.Read(closer, 2 * Math.Clamp(1800.0 / _height, 1, 3), _cancellation).SelectMany(l => l).Select(w => w.Text));
+                _choiceNotes.Add("price ocr: " + again);
+                cost = Price(again);
+            }
+            _choiceNotes.Add($"choice at {point}, cost {cost?.ToString() ?? "not read"}");
+            return new AppraisalQuote(new Point(box.X + point.X, box.Y + point.Y), cost ?? 0);
         }
         return null;
     }

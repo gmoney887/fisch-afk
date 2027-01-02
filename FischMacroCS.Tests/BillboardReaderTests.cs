@@ -102,9 +102,10 @@ public class BillboardReaderTests(Xunit.Abstractions.ITestOutputHelper output)
     [Theory]
     [InlineData("plain")]
     [InlineData("plain-later")]
-    public void SeesThatThereIsNoMutation(string fixture)
+    [InlineData("plain-opal", "Opal")] // A short name is large, which made its weight look too small.
+    public void SeesThatThereIsNoMutation(string fixture, string item = "Moonstone")
     {
-        foreach (double scale in new[] { 1, .789, .526 }) Assert.Equal(Outcome.Plain, Read(fixture, scale).Outcome);
+        foreach (double scale in new[] { 1, .789, .526 }) Assert.Equal(Outcome.Plain, Read(fixture, scale, item: item).Outcome);
     }
 
     [Theory]

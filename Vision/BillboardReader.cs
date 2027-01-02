@@ -163,7 +163,8 @@ internal sealed class BillboardReader : IDisposable
     private Reading ReadAround(Layers layers, Hit name, CancellationToken cancellation)
     {
         // The weight's size against the name's, and how far below it lies, are the same at any distance.
-        var weight = Best(Enumerable.Range(0, 27).Select(i => name.Size * (.3 + .01 * i)), size =>
+        // A short name is drawn the largest: .27 for "Opal", .31 for "Driftwood" and .5 for the longest.
+        var weight = Best(Enumerable.Range(0, 37).Select(i => name.Size * (.2 + .01 * i)), size =>
             Match(layers.Whole, "Kg", size, name.X + 1.6 * size, name.Y - .33 * name.Size + 2.85 * size, (int)(1.7 * size), (int)Math.Ceiling(.55 * size)));
         string note = $"name {name.Score:0.00} size {name.Size:0.0} at {name.X:0},{name.Y:0}; Kg {weight.Score:0.00} size {weight.Size:0.0}";
         if (weight.Score < NameScore) return new(Outcome.NotFound, "", note);

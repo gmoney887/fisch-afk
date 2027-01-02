@@ -539,4 +539,4 @@ Only the reel and the game's own announcement. No player names or chat.
 of the frame had been kept, so the rest of the picture (the end of the item's name) comes from another frame of the
 same run with the camera in the same place. `drawn-*` are such a frame with a "Mourned" drawn in behind the dialogue:
 no capture of a real one exists. Other window sizes are resized from these. No player names or chat.
-`holiday-driftwood` and `countdown-driftwood` are 300x120 crops from runs of January 1, 2027, cut below the player's name.
+`holiday-driftwood`, `countdown-driftwood` and `plain-opal` are 300x120 crops from runs of January 1, 2027, cut below the player's name.

@@ -166,6 +166,13 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Equal([("Lunar Driftwood", 5), ("Mythical Driftwood", 6)], rolls);
     }
 
+    [Theory]
+    [InlineData("1. [\"Can you appraise it again? [149 C$]\"]", 149L)]
+    [InlineData("appraise it again? [5", 5L)] // January 1, 2027: logged as 0 C$.
+    [InlineData("you appraise it again? [1,204 CS]", 1204L)]
+    [InlineData("1. Can you appraise it again?", null)]
+    public void ReadsThePriceOfARoll(string line, long? expected) => Assert.Equal(expected, AppraisalVision.Price(line));
+
     private sealed class Clock : IClock
     {
         public long Timestamp { get; private set; }
