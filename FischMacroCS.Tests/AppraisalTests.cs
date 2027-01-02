@@ -305,7 +305,8 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
     [InlineData("unreadable", 1)]
     [InlineData("limit", 2)]
     [InlineData("cancel", 1)]
-    [InlineData("stale", 1)]
+    [InlineData("stale", 2)] // Nothing was charged and the option is still there: one more click, then stop.
+    [InlineData("missed-click", 4)]
     [InlineData("fee", 3)]
 
     public void RequiresFreshResultBeforeSpendingAgain(string scenario, int expectedClicks)
@@ -319,10 +320,10 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
         {
             if (scenario == "unreadable" && clicks > 0) return null;
             var ink = new byte[8];
-            ink[scenario == "stale" ? 0 : clicks] = 255;
+            ink[scenario == "stale" ? 0 : scenario == "missed-click" ? Math.Max(0, clicks - 1) : clicks] = 255;
             return new(8, ink, 1);
         }
-        string Run() => AppraisalWorkflow.Run(() => scenario == "already-target" || clicks == 3 ? target : plain, Balance,
+        string Run() => AppraisalWorkflow.Run(() => scenario == "already-target" || clicks == (scenario == "missed-click" ? 4 : 3) ? target : plain, Balance,
             () => new AppraisalQuote(new Point(3, 5), scenario == "fee" ? 3 + clicks * 7 + (int)(clock.Timestamp % 5) : 3), _ =>
             {
                 clicks++;
@@ -335,7 +336,7 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
             string outcome = Run();
             Assert.Contains(scenario switch
             {
-                "target" or "already-target" or "fee" => "Found Poisoned Driftwood",
+                "target" or "already-target" or "fee" or "missed-click" => "Found Poisoned Driftwood",
                 "unreadable" => "cash counter",
                 "limit" => "Roll limit reached",
 

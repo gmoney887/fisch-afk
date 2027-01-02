@@ -10,12 +10,12 @@ public class BillboardReaderTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     private const int WindowHeight = 1369;
 
-    private Reading Read(string fixture, double scale = 1, string wanted = "Mourned")
+    private Reading Read(string fixture, double scale = 1, string wanted = "Mourned", string item = "Moonstone")
     {
         using var crop = Cv2.ImRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", "appraisal-billboard", fixture + ".png"));
         using var frame = new Mat();
         Cv2.Resize(crop, frame, default, scale, scale, InterpolationFlags.Area);
-        using var reader = new BillboardReader("Moonstone", wanted, (int)(WindowHeight * scale));
+        using var reader = new BillboardReader(item, wanted, (int)(WindowHeight * scale));
         var reading = reader.Read(frame, frame.Width / 2.0, default);
         output.WriteLine($"{fixture} x{scale}: {reading}");
         // The next look starts from the remembered place and says the same.
@@ -39,6 +39,19 @@ public class BillboardReaderTests(Xunit.Abstractions.ITestOutputHelper output)
         {
             var reading = Read(fixture, scale);
             Assert.Equal((Outcome.Other, line), (reading.Outcome, reading.Line));
+        }
+    }
+
+    // Seasonal, red to green in one word. Not being in the list stopped a run on January 1, 2027.
+    [Theory]
+    [InlineData("Mythical", false)]
+    [InlineData("Holiday", true)]
+    public void ReadsHoliday(string wanted, bool found)
+    {
+        foreach (double scale in new[] { 1, .789, .526 })
+        {
+            var reading = Read("holiday-driftwood", scale, wanted, "Driftwood");
+            Assert.Equal((found ? Outcome.Target : Outcome.Other, "Holiday"), (reading.Outcome, reading.Line));
         }
     }
 

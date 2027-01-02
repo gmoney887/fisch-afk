@@ -206,7 +206,7 @@ internal sealed class BillboardReader : IDisposable
         {
             // Most results are a single word. Try the longer lines only when no single word fits well,
             // and then with the words that fit best anywhere on the line.
-            other = Finest(_lines.Where(l => !l.Contains(' ')), 6);
+            other = Finest(_lines.Where(l => !l.Contains(' ') || AppraisalWorkflow.Modifiers.Contains(l)), 6);
             if (other.Score < .6 || AttributeWords.Contains(other.Line))
             {
                 var likely = _lines.Where(l => !l.Contains(' ') && !AttributeWords.Contains(l)).ToArray().AsParallel()

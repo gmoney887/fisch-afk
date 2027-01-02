@@ -25,7 +25,11 @@ internal static class AppraisalWorkflow
         "Greedy Boreal Vined Fossilized Scorched Hexed Midas Lunar Electric Glossy Silver Coral Mosaic Frozen Darkened Translucent " +
         "Negative Amber Albino Poisoned Decayed Bioluminescent Entrenched Gusty Honey Petrified " +
         // Seen from the Appraiser in game, though the wiki's table leaves it out.
-        "Alpha").Split(' ');
+        "Alpha " +
+        // Seasonal: Holiday was seen at the Drowned Appraiser, the others are listed as appraisable during events.
+        "Holiday Festive Jolly Merry Gingerbread Peppermint Minty Gravy Popsicle Birthday Summer Eerie Frightful Spooky " +
+        "Awesome Ghastly Sinister Beachy Beached Tanned Super-Tanned Liberty Sweet Tropical Paradise")
+        .Split(' ').Append("Jingle Bell").Append("New Years").Append("Lucky Gold").ToArray();
 
     internal static AppraisalResult Identify(string modifiers, string item, string mutation)
     {
@@ -180,16 +184,34 @@ internal static class AppraisalWorkflow
 
             // An appraisal receipt can name the old mutation. Require a visibly different
             // cash counter that settles on two captures before examining the new item.
-            AppraisalBalance? previous = null;
-            if (!Wait(() =>
+            bool Charged()
+            {
+                AppraisalBalance? previous = null;
+                return Wait(() =>
                 {
                     var after = balance();
                     bool charged = after != null && before!.Difference(after) > .012 &&
                         previous != null && previous.Difference(after) < .006;
                     previous = after;
                     return charged;
-                }))
-                return Status("The cash counter did not confirm the last click. Check your balance and equipped item.");
+                });
+            }
+            if (!Charged())
+            {
+                // The game can miss a click, such as one that only brings its window to the front. When the
+                // balance still reads the same, the option is still offered and the item is still not the
+                // wanted one, nothing was paid: click once more.
+                const string unconfirmed = "The cash counter did not confirm the last click. Check your balance and equipped item.";
+                if (balance() is not AppraisalBalance now || before!.Difference(now) >= .006) return Status(unconfirmed);
+                if (choice() is not AppraisalQuote again) return Status(unconfirmed);
+                if (!ReadEquipped()) return Status("Equipped item changed or became unreadable.");
+                if (current.Reading == AppraisalReading.Target) return Status($"Found {current.Name}.");
+                cancellation.ThrowIfCancellationRequested();
+                fee = again.Cost;
+                click(again.Button);
+                progress(Status($"The last click did nothing. Clicked again, waiting for the {fee:N0} C$ charge for roll {confirmed + 1}."));
+                if (!Charged()) return Status(unconfirmed);
+            }
             spent += fee;
             confirmed++;
             progress(Status("Checking the equipped item."));
