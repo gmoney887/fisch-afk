@@ -27,7 +27,8 @@ internal sealed class BillboardReader : IDisposable
 
     // Scores are correlations. Over the saved captures a right line scored .52 to .92, and any line on
     // an item without modifiers at most .2.
-    private const double NameScore = .55, LineScore = .42, TargetLead = .1, OtherLead = .15;
+    private const double NameScore = .55, LineScore = .42, TargetLead = .1, OtherLead = .15,
+        SpelledScore = .5, SpelledLead = .2;
 
     internal enum Outcome
     {
@@ -93,12 +94,14 @@ internal sealed class BillboardReader : IDisposable
     private const int ReferenceHeight = 1369;
     private readonly double _enlarge;
     private readonly Mat _glyphs;
-    private readonly string[] _lines, _wantedLines;
+    private readonly string[] _known, _lines, _wantedLines;
     private Hit? _lastName;
     private string _lastLine = "";
 
-    internal BillboardReader(string item, string mutation, int windowHeight)
+    /// <param name="known">The mutations to look for besides the wanted one; any other is spelled out.</param>
+    internal BillboardReader(string item, string mutation, int windowHeight, string[]? known = null)
     {
+        _known = known ?? AppraisalWorkflow.Modifiers;
         // Everything is measured at the size of the reference window. Letters in a smaller one are
         // only a few pixels tall: enlarged, they can be lined up to a fraction of a pixel.
         _enlarge = Math.Clamp(ReferenceHeight / (double)Math.Max(1, windowHeight), 1, 3);
@@ -112,7 +115,7 @@ internal sealed class BillboardReader : IDisposable
         _glyphs = Cv2.ImDecode(bytes.ToArray(), ImreadModes.Grayscale);
 
         bool Wants(string line) => _wanted.Length > 0 && (" " + line + " ").Contains(" " + _wanted + " ", StringComparison.OrdinalIgnoreCase);
-        var all = Attributes.SelectMany(a => AppraisalWorkflow.Modifiers.Except(AttributeWords).Append(_wanted).Append("")
+        var all = Attributes.SelectMany(a => _known.Except(AttributeWords).Append(_wanted).Append("")
             .Select(m => (a + m).Trim())).Where(l => l.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         _wantedLines = all.Where(Wants).ToArray();
         _lines = all.Where(l => !Wants(l)).ToArray();
@@ -206,7 +209,7 @@ internal sealed class BillboardReader : IDisposable
         {
             // Most results are a single word. Try the longer lines only when no single word fits well,
             // and then with the words that fit best anywhere on the line.
-            other = Finest(_lines.Where(l => !l.Contains(' ') || AppraisalWorkflow.Modifiers.Contains(l)), 6);
+            other = Finest(_lines.Where(l => !l.Contains(' ') || _known.Contains(l)), 6);
             if (other.Score < .6 || AttributeWords.Contains(other.Line))
             {
                 var likely = _lines.Where(l => !l.Contains(' ') && !AttributeWords.Contains(l)).ToArray().AsParallel()
@@ -228,7 +231,87 @@ internal sealed class BillboardReader : IDisposable
             _lastLine = other.Line;
             return new(Outcome.Other, other.Line, note);
         }
+        // New mutations turn up with every event. One that is not in the list still says that it is not
+        // the wanted one when its letters read clearly.
+        (double Score, string Line) spelled = (-1, "");
+        if (!plain)
+        {
+            // A part of a word fits as well as the whole: the longer one counts.
+            var spellings = new[] { -.03, 0, .03 }.AsParallel().SelectMany(d => Spell(layers, name.X, lineY, lineSize * (1 + d), slack)).Distinct().ToArray();
+            spelled = spellings.AsParallel().Select(l => Finest(new[] { l }, 1)).OrderByDescending(f => (f.Score - .35) * Words(f.Line).Sum(w => Width(w.Word)))
+                .FirstOrDefault((-1, ""));
+        }
+        cancellation.ThrowIfCancellationRequested();
+        note += $", spelled \"{spelled.Line}\" {spelled.Score:0.00}";
+        if (spelled.Score >= SpelledScore && spelled.Score >= wanted.Score + SpelledLead && !spelled.Line.Split(' ').Any(w => AppraisalWorkflow.NearMutation(w, _wanted)))
+        {
+            _lastLine = spelled.Line;
+            return new(Outcome.Other, spelled.Line, note);
+        }
         return new(Outcome.Unsure, "", note);
+    }
+
+    // The likeliest spellings of a line, one letter at a time: a capital and small letters, perhaps after
+    // the attributes, with the whole line centred on the name.
+    private string[] Spell(Layers layers, double center, double baseY, double size, int slack)
+    {
+        double scale = size / EmSize;
+        int left = (int)(center - 7 * size), width = (int)(14 * size);
+        // How well each letter fits with its middle at each pixel.
+        var letters = Enumerable.Range('A', 26).Concat(Enumerable.Range('a', 26)).Select(i => (char)i).ToArray();
+        var fits = letters.AsParallel().AsOrdered().Select(c =>
+        {
+            var fit = Enumerable.Repeat(-1.0, width).ToArray();
+            foreach (var (layer, less) in new[] { (layers.Clear, 0.0), (layers.Whole, .15) })
+            {
+                using var t = Render(c.ToString(), size);
+                using var scores = t == null ? null : Scores(layer, t, left + width / 2.0, baseY, width / 2, slack, out _);
+                if (t == null || scores == null) continue;
+                using var best = new Mat();
+                Cv2.Reduce(scores, best, ReduceDimension.Row, ReduceTypes.Max, -1);
+                int first = Math.Max(0, (int)Math.Round(left + width / 2.0 - t.CenterX) - width / 2);
+                for (int x = 0; x < best.Cols; x++)
+                {
+                    int middle = (int)Math.Round(first + x + t.CenterX) - left;
+                    if (middle >= 0 && middle < width) fit[middle] = Math.Max(fit[middle], best.At<float>(0, x) - less);
+                }
+            }
+            return fit;
+        }).ToArray();
+        var advance = letters.Select(c => Advances[0][c - ' '] * scale).ToArray();
+        var found = new List<(double Score, string Line)>();
+        foreach (string attribute in Attributes)
+        {
+            double before = attribute.Length == 0 ? 0 : (attribute.Split(' ', StringSplitOptions.RemoveEmptyEntries).Sum(w => Width(w) + Advances[0][0])) * scale;
+            for (int start = 0; start < width; start++)
+            {
+                // The line runs as far right of the middle as it starts left of it.
+                int end = (int)Math.Round(2 * (center - left) - (start - before));
+                if (end - start < 2 * size * .5 || end >= width) continue;
+                var total = new double[end - start + 1];
+                var from = new (int At, int Letter)[end - start + 1];
+                Array.Fill(total, double.NegativeInfinity);
+                total[0] = 0;
+                for (int at = 0; at < end - start; at++)
+                {
+                    if (double.IsNegativeInfinity(total[at])) continue;
+                    for (int i = at == 0 ? 0 : 26; i < (at == 0 ? 26 : 52); i++)
+                        for (int off = 0; off <= 1; off++)
+                        {
+                            int next = at + (int)advance[i] + off, middle = start + at + (int)Math.Round(advance[i] / 2);
+                            if (next > end - start || middle >= width) continue;
+                            double sum = total[at] + fits[i][middle] * (next - at) - .05 * size;
+                            if (sum > total[next]) { total[next] = sum; from[next] = (at, i); }
+                        }
+                }
+                int last = end - start;
+                if (double.IsNegativeInfinity(total[last])) continue;
+                string word = "";
+                for (int at = last; at > 0; at = from[at].At) word = letters[from[at].Letter] + word;
+                if (word.Length >= 4) found.Add((total[last] - .45 * last, attribute + word));
+            }
+        }
+        return found.OrderByDescending(f => f.Score).Take(12).Select(f => f.Line).ToArray();
     }
 
     private static double Width(string word) => word.Sum(c => Advances[Italic.Contains(word) ? 1 : 0][c - ' ']);
@@ -278,9 +361,18 @@ internal sealed class BillboardReader : IDisposable
         var none = new Hit(-1, 0, 0, size);
         using var t = Render(line, size);
         if (t == null) return none;
-        var area = new Rect((int)Math.Round(centerX - t.CenterX) - rangeX, (int)Math.Round(baseY - t.BaseY) - rangeY,
+        using var score = Scores(layer, t, centerX, baseY, rangeX, rangeY, out var area);
+        if (score == null) return none;
+        Cv2.MinMaxLoc(score, out _, out double best, out _, out var at);
+        return best <= -1 ? none : new(best, area.X + at.X + t.CenterX, area.Y + at.Y + t.BaseY, size);
+    }
+
+    // The correlation at each of those places, or -1 where the dialogue hides too much.
+    private static Mat? Scores(Layer layer, Template t, double centerX, double baseY, int rangeX, int rangeY, out Rect area)
+    {
+        area = new Rect((int)Math.Round(centerX - t.CenterX) - rangeX, (int)Math.Round(baseY - t.BaseY) - rangeY,
             t.Fill.Width + 2 * rangeX, t.Fill.Height + 2 * rangeY) & new Rect(0, 0, layer.Seen.Width, layer.Seen.Height);
-        if (area.Width < t.Fill.Width || area.Height < t.Fill.Height) return none;
+        if (area.Width < t.Fill.Width || area.Height < t.Fill.Height) return null;
         using var seen = new Mat(layer.Seen, area);
         using var light = new Mat(layer.Light, area);
         using var lightSquared = new Mat(layer.LightSquared, area);
@@ -306,7 +398,7 @@ internal sealed class BillboardReader : IDisposable
         using var fg = Sum(light, t.Fill);
         using var enough = new Mat();
         Cv2.Compare(n, Scalar.All(.3 * t.CoverArea), enough, CmpTypes.GE);
-        if (Cv2.CountNonZero(enough) == 0) return none;
+        if (Cv2.CountNonZero(enough) == 0) return null;
         Cv2.Add(n, Scalar.All(1e-3), n);
         // (fg - f g / n) / sqrt((ff - f f / n) (gg - g g / n + noise n))
         using var product = new Mat();
@@ -314,7 +406,6 @@ internal sealed class BillboardReader : IDisposable
         using var fillVariance = new Mat();
         using var lightVariance = new Mat();
         using var noise = new Mat();
-        using var score = new Mat();
         Cv2.Multiply(f, g, product); Cv2.Divide(product, n, product); Cv2.Subtract(fg, product, covariance);
         Cv2.Multiply(f, f, product); Cv2.Divide(product, n, product); Cv2.Subtract(ff, product, fillVariance);
         Cv2.Multiply(g, g, product); Cv2.Divide(product, n, product); Cv2.Subtract(gg, product, lightVariance);
@@ -323,9 +414,12 @@ internal sealed class BillboardReader : IDisposable
         Cv2.Multiply(fillVariance, lightVariance, product);
         Cv2.Add(product, Scalar.All(1e-6), product);
         Cv2.Sqrt(product, product);
+        var score = new Mat();
         Cv2.Divide(covariance, product, score);
-        Cv2.MinMaxLoc(score, out _, out double best, out _, out var at, enough);
-        return new(best, area.X + at.X + t.CenterX, area.Y + at.Y + t.BaseY, size);
+        using var hidden = new Mat();
+        Cv2.BitwiseNot(enough, hidden);
+        score.SetTo(Scalar.All(-1), hidden);
+        return score;
     }
 
     private Template? Render(string line, double size)

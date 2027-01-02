@@ -10,12 +10,12 @@ public class BillboardReaderTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     private const int WindowHeight = 1369;
 
-    private Reading Read(string fixture, double scale = 1, string wanted = "Mourned", string item = "Moonstone")
+    private Reading Read(string fixture, double scale = 1, string wanted = "Mourned", string item = "Moonstone", string[]? known = null)
     {
         using var crop = Cv2.ImRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", "appraisal-billboard", fixture + ".png"));
         using var frame = new Mat();
         Cv2.Resize(crop, frame, default, scale, scale, InterpolationFlags.Area);
-        using var reader = new BillboardReader(item, wanted, (int)(WindowHeight * scale));
+        using var reader = new BillboardReader(item, wanted, (int)(WindowHeight * scale), known);
         var reading = reader.Read(frame, frame.Width / 2.0, default);
         output.WriteLine($"{fixture} x{scale}: {reading}");
         // The next look starts from the remembered place and says the same.
@@ -42,19 +42,45 @@ public class BillboardReaderTests(Xunit.Abstractions.ITestOutputHelper output)
         }
     }
 
-    // Seasonal, red to green in one word. Not being in the list stopped a run on January 1, 2027.
+    // Seasonal ones, each of which stopped a run on January 1, 2027, because it was not in the list.
     [Theory]
-    [InlineData("Mythical", false)]
-    [InlineData("Holiday", true)]
-    public void ReadsHoliday(string wanted, bool found)
+    [InlineData("holiday-driftwood", "Holiday")]
+    [InlineData("countdown-driftwood", "Countdown")]
+    public void ReadsSeasonalMutations(string fixture, string line)
     {
-        foreach (double scale in new[] { 1, .789 })
+        foreach (string wanted in new[] { "Mythical", line })
         {
-            var reading = Read("holiday-driftwood", scale, wanted, "Driftwood");
-            Assert.Equal((found ? Outcome.Target : Outcome.Other, "Holiday"), (reading.Outcome, reading.Line));
+            foreach (double scale in new[] { 1, .789 })
+            {
+                var reading = Read(fixture, scale, wanted, "Driftwood");
+                Assert.Equal((wanted == line ? Outcome.Target : Outcome.Other, line), (reading.Outcome, reading.Line));
+            }
+            // The weight is too faint against the glow in a 720 pixel tall window: that must not pass for no mutation.
+            Assert.NotEqual(Outcome.Plain, Read(fixture, .526, wanted, "Driftwood").Outcome);
         }
-        // The weight is too faint against the glow in a 720 pixel tall window: that must not pass for no mutation.
-        Assert.NotEqual(Outcome.Plain, Read("holiday-driftwood", .526, wanted, "Driftwood").Outcome);
+    }
+
+    // A mutation the app has never heard of is spelled out, a letter or two aside, and does not stop a run.
+    [Theory]
+    [InlineData("holiday-driftwood", "Driftwood")]
+    [InlineData("countdown-driftwood", "Driftwood")]
+    [InlineData("electric", "Moonstone")]
+    [InlineData("entrenched", "Moonstone")]
+    [InlineData("darkened", "Moonstone")]
+    public void SpellsOutUnknownMutations(string fixture, string item) =>
+        Assert.Equal(Outcome.Other, Read(fixture, 1, "Mythical", item, ["Lunar"]).Outcome);
+
+    // Without a list to compare with, the wanted one is still never taken for something else.
+    [Theory]
+    [InlineData("holiday-driftwood", "Driftwood", "Holiday")]
+    [InlineData("countdown-driftwood", "Driftwood", "Countdown")]
+    [InlineData("darkened", "Moonstone", "Darkened")]
+    [InlineData("drawn-mourned", "Moonstone", "Mourned")]
+    [InlineData("drawn-mourned-black", "Moonstone", "Mourned")]
+    public void NeverSpellsOutTheWantedOne(string fixture, string item, string wanted)
+    {
+        foreach (double scale in new[] { 1, .789, .526 })
+            Assert.NotEqual(Outcome.Other, Read(fixture, scale, wanted, item, ["Lunar"]).Outcome);
     }
 
     // Too dark to read in a 720 pixel tall window: that must not pass for no mutation.
