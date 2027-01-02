@@ -138,8 +138,21 @@ internal sealed class AppraisalVision : IDisposable
         _lastChoice = frame.Clone();
         _choiceNotes.Clear();
         _choiceNotes.Add($"choice box {box}");
-        var lines = _reader.Read(frame, Math.Clamp(1800.0 / _height, 1, 3), _cancellation);
-        foreach (var line in lines)
+        if (Option(frame, box, 0, out int leftover) is AppraisalQuote quote) return quote;
+        // Right after a roll OCR can return the leftover line alone: look again below it.
+        return leftover > 0 && leftover < frame.Height / 2 ? Option(frame, box, leftover, out _) : null;
+    }
+
+    // The option just picked stays on screen for some seconds as the player's own line, with the same
+    // words, and clicking it does nothing. It is centred in the window, so its "appraise" starts left
+    // of the middle; the menu's options start at the middle. leftover: where such a line ends.
+    private AppraisalQuote? Option(Mat picture, Rect box, int top, out int leftover)
+    {
+        leftover = 0;
+        box = new Rect(box.X, box.Y + top, box.Width, box.Height - top);
+        using var frame = new Mat(picture, new Rect(0, top, box.Width, box.Height));
+        int middle = _width / 2 - box.X;
+        foreach (var line in _reader.Read(frame, Math.Clamp(1800.0 / _height, 1, 3), _cancellation))
         {
             string text = string.Join(" ", line.Select(w => w.Text));
             _choiceNotes.Add("choice ocr: " + string.Join(" | ", line.Select(w => $"{w.Text}@{w.Bounds}")));
@@ -154,6 +167,12 @@ internal sealed class AppraisalVision : IDisposable
                 ?? line.FirstOrDefault(w => w.Text.Equals("you", StringComparison.OrdinalIgnoreCase));
             Rect? phrase = word?.Bounds ?? Match(frame, "again") ?? Match(frame, "again-large");
             if (phrase is not Rect r) continue;
+            if (r.X < middle + (word == null ? H(.1) : 0))
+            {
+                _choiceNotes.Add($"leftover line at {r}");
+                leftover = Math.Max(leftover, r.Bottom);
+                continue;
+            }
             using var glyph = new Mat(frame, r);
             var snap = new VisionProcessor().DynamicUISnapWithStatus(glyph, r.Width / 2, r.Height / 2,
                 VisionProcessor.UIColorType.WhiteText, r.Height);

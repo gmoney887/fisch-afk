@@ -106,6 +106,33 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Same(lines, AppraisalTextReader.Level(lines, 0, new Size(1369, 219)));
     }
 
+    // January 1, 2027, Drowned Appraiser: the option picked for the last roll still hung above the menu,
+    // centred in the window, and was clicked instead of the new option.
+    [Theory]
+    [InlineData(3440, 1369, "-large", 1650, 658)]
+    [InlineData(800, 600, "", 373, 289)]
+    public async Task ClicksTheMenuOptionAndNotTheLineJustSaid(int width, int height, string size, int x, int y)
+    {
+        using var screen = new Mat(height, width, MatType.CV_8UC3, Scalar.All(0));
+        using var option = Cv2.ImRead(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", $"appraisal-choice{size}.png"));
+        void Paste(int left, int top)
+        {
+            using var region = new Mat(screen, new Rect(left, top, option.Width, option.Height));
+            option.CopyTo(region);
+        }
+        await Task.Run(() =>
+        {
+            using var vision = new AppraisalVision(width, height, "Driftwood", "Poisoned", r => new Mat(screen, r), default);
+            Paste((width - option.Width) / 2, (int)(.405 * height));
+            Assert.Null(vision.Choice());
+            Paste(x, y);
+            var quote = Assert.IsType<AppraisalQuote>(vision.Choice());
+            Assert.Equal(3L, quote.Cost);
+            Assert.InRange(quote.Button.Y, y, y + option.Height);
+            Assert.InRange(quote.Button.X, x, x + option.Width);
+        });
+    }
+
     private sealed class Clock : IClock
     {
         public long Timestamp { get; private set; }
