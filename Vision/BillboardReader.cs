@@ -95,6 +95,7 @@ internal sealed class BillboardReader : IDisposable
     private readonly Mat _glyphs;
     private readonly string[] _lines, _wantedLines;
     private Hit? _lastName;
+    private string _lastLine = "";
 
     internal BillboardReader(string item, string mutation, int windowHeight)
     {
@@ -198,7 +199,10 @@ internal sealed class BillboardReader : IDisposable
 
         var wanted = Finest(_wantedLines, 4);
         (double Score, string Line) other = (-1, "");
-        if (!plain)
+        // Each result is looked at several times: try what the last look read before everything else.
+        // The wanted mutation has been tried above either way.
+        if (!plain && _lastLine.Length > 0) other = Finest(new[] { _lastLine }, 1);
+        if (!plain && (other.Score < .5 || other.Score < wanted.Score + .2))
         {
             // Most results are a single word. Try the longer lines only when no single word fits well,
             // and then with the words that fit best anywhere on the line.
@@ -219,7 +223,11 @@ internal sealed class BillboardReader : IDisposable
         if (plain && wanted.Score < LineScore) return new(Outcome.Plain, "", note);
         // A weaker reading will do when the wanted mutation fits much worse still.
         if (other.Score >= LineScore && other.Score >= wanted.Score + OtherLead ||
-            other.Score >= .35 && other.Score >= wanted.Score + .2) return new(Outcome.Other, other.Line, note);
+            other.Score >= .35 && other.Score >= wanted.Score + .2)
+        {
+            _lastLine = other.Line;
+            return new(Outcome.Other, other.Line, note);
+        }
         return new(Outcome.Unsure, "", note);
     }
 

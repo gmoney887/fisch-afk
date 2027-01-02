@@ -37,6 +37,14 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
             var again = vision.Held();
             foreach (var note in vision.Notes) output.WriteLine("2nd: " + note);
             output.WriteLine($"RESULT 2nd: {again}");
+            // And the menu, as it was when its first option was last looked for.
+            string choiceFile = System.IO.Path.Combine(folder, "choice.png");
+            if (!System.IO.File.Exists(choiceFile)) return;
+            using var menu = Cv2.ImRead(choiceFile);
+            int h(double f) => (int)Math.Round(window.Height * f);
+            var corner = new Point(window.Width / 2 - h(.06), h(.40));
+            using (var target = new Mat(window, new Rect(corner, menu.Size()))) menu.CopyTo(target);
+            output.WriteLine($"CHOICE in choice.png: {(vision.Choice() is { } quote ? $"{quote.Button - corner}, {quote.Cost} C$" : "none")}");
         });
     }
 
@@ -83,6 +91,19 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
             foreach (var note in vision.Notes) output.WriteLine(note);
             Assert.Equal(AppraisalReading.Other, result.Reading);
         });
+    }
+
+    // January 1, 2027: the words of "1. ["Can you appraise it again? [14 C$]"]" as Windows OCR placed them
+    // in a 1369x219 picture, 4 degrees askew. The click went to y 164, on "2. How does 'appraising' work?".
+    [Fact]
+    public void LevelsWordsThatOcrPlacedAskew()
+    {
+        AppraisalTextReader.Word[][] lines = [[new("1.", new(71, 159, 19, 18)), new("you", new(177, 152, 48, 26)),
+            new("appraise", new(233, 139, 112, 34)), new("again?", new(379, 129, 83, 35)), new("C$", new(520, 120, 66, 30))]];
+        foreach (double angle in new[] { 4.0, -4.0 })
+            foreach (var word in AppraisalTextReader.Level(lines, angle, new Size(1369, 219))[0])
+                Assert.InRange(word.Bounds.Y + word.Bounds.Height / 2, 117, 137);
+        Assert.Same(lines, AppraisalTextReader.Level(lines, 0, new Size(1369, 219)));
     }
 
     private sealed class Clock : IClock
