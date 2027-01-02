@@ -10,6 +10,7 @@ internal sealed class AppraisalVision : IDisposable
     private readonly Func<Rect, Mat> _capture;
     private readonly int _width, _height;
     private readonly string _item, _mutation;
+    private string Wanted => string.Join(" or ", AppraisalWorkflow.Wanted(_mutation).Select(m => $"\"{m}\""));
     private readonly CancellationToken _cancellation;
     private readonly AppraisalTextReader _reader = new();
     private readonly Dictionary<string, Mat> _templates = new();
@@ -241,7 +242,7 @@ internal sealed class AppraisalVision : IDisposable
         // mutation (or the name, read before, can't be made out now). It could be the wanted one, so
         // it must not count as "no mutation" and be paid away.
         LastProblem = lost ? $"could not make out \"{_item}\" well enough to rule out a mutation"
-            : $"\"{_item}\" seems to have a mutation whose name could not be read, so it may be \"{_mutation}\"";
+            : $"\"{_item}\" seems to have a mutation whose name could not be read, so it may be {Wanted}";
         _notes.Add("FAIL: " + LastProblem);
         return new(AppraisalReading.Unreadable);
     }
@@ -401,7 +402,7 @@ internal sealed class AppraisalVision : IDisposable
         bool fullSize = textScale / scale is >= .94 and <= 1.07;
         if (modifier.Reading == AppraisalReading.Unreadable)
             return fullSize ? new(AppraisalReading.Other, _item)
-                : Fail($"a word on the mutation line looks like \"{_mutation}\" but did not read cleanly");
+                : Fail($"a word on the mutation line looks like {Wanted} but did not read cleanly");
         {
             // Coloured mutation text can sit underneath the white NPC dialogue. Isolate
             // saturated ink and look once more for the wanted mutation before calling it another.
@@ -415,7 +416,7 @@ internal sealed class AppraisalVision : IDisposable
             var coloured = ReadModifier(isolated, scale);
             if (coloured.Reading == AppraisalReading.Target) return coloured;
             if (coloured.Reading == AppraisalReading.Unreadable && !fullSize)
-                return Fail($"a word on the mutation line looks like \"{_mutation}\" but did not read cleanly");
+                return Fail($"a word on the mutation line looks like {Wanted} but did not read cleanly");
             // A centred line of known modifiers right above the name outweighs the size hint.
             if (fullSize && modifier.Name.Length <= _item.Length && coloured.Name.Length <= _item.Length)
                 return new(AppraisalReading.Other, _item);
@@ -753,7 +754,7 @@ internal sealed class AppraisalVision : IDisposable
         }
         if (nearMiss)
         {
-            _notes.Add($"near-miss of \"{_mutation}\" on the mutation line");
+            _notes.Add($"near-miss of {Wanted} on the mutation line");
             return new(AppraisalReading.Unreadable);
         }
         var combined = Combine(words);

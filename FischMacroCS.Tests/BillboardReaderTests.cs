@@ -83,6 +83,17 @@ public class BillboardReaderTests(Xunit.Abstractions.ITestOutputHelper output)
             Assert.NotEqual(Outcome.Other, Read(fixture, scale, wanted, item, ["Lunar"]).Outcome);
     }
 
+    [Theory]
+    [InlineData("big-crimson", "Target")]
+    [InlineData("drawn-mourned", "Target")]
+    [InlineData("electric", "Other")]
+    [InlineData("plain", "Plain")]
+    public void StopsOnAnyOfSeveral(string fixture, string expected)
+    {
+        foreach (double scale in fixture == "drawn-mourned" ? new[] { 1.0 } : new[] { 1, .789, .526 }) // Too dark when smaller.
+            Assert.Equal(expected, Read(fixture, scale, "Mythical, mourned, Crimson, Shrouded").Outcome.ToString());
+    }
+
     // Too dark to read in a 720 pixel tall window: that must not pass for no mutation.
     [Fact]
     public void SaysSoWhenAMutationIsTooSmallToRead() =>

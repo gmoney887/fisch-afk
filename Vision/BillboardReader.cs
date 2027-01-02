@@ -90,7 +90,8 @@ internal sealed class BillboardReader : IDisposable
         public void Dispose() { Whole.Dispose(); Clear.Dispose(); }
     }
 
-    private readonly string _item, _wanted;
+    private readonly string _item;
+    private readonly string[] _wanted;
     private const int ReferenceHeight = 1369;
     private readonly double _enlarge;
     private readonly Mat _glyphs;
@@ -106,16 +107,16 @@ internal sealed class BillboardReader : IDisposable
         // only a few pixels tall: enlarged, they can be lined up to a fraction of a pixel.
         _enlarge = Math.Clamp(ReferenceHeight / (double)Math.Max(1, windowHeight), 1, 3);
         _item = Drawable(item);
-        _wanted = Drawable(mutation);
-        if (_wanted.Length > 0) _wanted = char.ToUpperInvariant(_wanted[0]) + _wanted[1..];
+        _wanted = AppraisalWorkflow.Wanted(mutation).Select(Drawable).Where(w => w.Length > 0).Select(w =>
+            _known.FirstOrDefault(k => k.Equals(w, StringComparison.OrdinalIgnoreCase)) ?? char.ToUpperInvariant(w[0]) + w[1..]).ToArray();
         using var stream = typeof(BillboardReader).Assembly.GetManifestResourceStream("FischMacroCS.Assets.Workflows.appraise-glyphs.png")
             ?? throw new InvalidOperationException("Missing appraisal glyphs.");
         using var bytes = new MemoryStream();
         stream.CopyTo(bytes);
         _glyphs = Cv2.ImDecode(bytes.ToArray(), ImreadModes.Grayscale);
 
-        bool Wants(string line) => _wanted.Length > 0 && (" " + line + " ").Contains(" " + _wanted + " ", StringComparison.OrdinalIgnoreCase);
-        var all = Attributes.SelectMany(a => _known.Except(AttributeWords).Append(_wanted).Append("")
+        bool Wants(string line) => _wanted.Any(w => (" " + line + " ").Contains(" " + w + " ", StringComparison.OrdinalIgnoreCase));
+        var all = Attributes.SelectMany(a => _known.Except(AttributeWords).Concat(_wanted).Append("")
             .Select(m => (a + m).Trim())).Where(l => l.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         _wantedLines = all.Where(Wants).ToArray();
         _lines = all.Where(l => !Wants(l)).ToArray();
@@ -200,7 +201,9 @@ internal sealed class BillboardReader : IDisposable
             .Select(l => (Score: coarse.Max(d => Score(l, lineSize * (1 + d))), Line: l)).OrderByDescending(s => s.Score).Take(keep).ToArray()
             .AsParallel().Select(s => (Enumerable.Range(-6, 13).Max(i => Score(s.Line, lineSize * (1 + .01 * i))), s.Line)).DefaultIfEmpty((-1, "")).Max();
 
-        var wanted = Finest(_wantedLines, 4);
+        // Without a modifier line this only double-checks. With many wanted mutations, the words alone will do:
+        // five in six rolls are plain, and every line drawn slows them down.
+        var wanted = Finest(plain && _wanted.Length > 1 ? _wanted : _wantedLines, 4);
         (double Score, string Line) other = (-1, "");
         // Each result is looked at several times: try what the last look read before everything else.
         // The wanted mutation has been tried above either way.
@@ -243,7 +246,7 @@ internal sealed class BillboardReader : IDisposable
         }
         cancellation.ThrowIfCancellationRequested();
         note += $", spelled \"{spelled.Line}\" {spelled.Score:0.00}";
-        if (spelled.Score >= SpelledScore && spelled.Score >= wanted.Score + SpelledLead && !spelled.Line.Split(' ').Any(w => AppraisalWorkflow.NearMutation(w, _wanted)))
+        if (spelled.Score >= SpelledScore && spelled.Score >= wanted.Score + SpelledLead && !spelled.Line.Split(' ').Any(w => _wanted.Any(m => AppraisalWorkflow.NearMutation(w, m))))
         {
             _lastLine = spelled.Line;
             return new(Outcome.Other, spelled.Line, note);

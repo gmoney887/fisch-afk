@@ -133,6 +133,39 @@ public class AppraisalTests(Xunit.Abstractions.ITestOutputHelper output)
         });
     }
 
+    [Theory]
+    [InlineData("Mourned", "Target")]
+    [InlineData("Shiny mythical", "Target")]
+    [InlineData("New Years", "Target")]
+    [InlineData("Negative", "Other")]
+    [InlineData("Moumed", "Unreadable")] // Near one of them: it must not be rolled past.
+    public void StopsOnAnyOfSeveralMutations(string line, string expected) =>
+        Assert.Equal(expected, AppraisalWorkflow.Identify(line, "Driftwood", "Mythical, mourned;  New  Years,").Reading.ToString());
+
+    [Fact]
+    public void SplitsAndChecksTheList()
+    {
+        Assert.Equal(["Mythical", "New Years"], AppraisalWorkflow.Wanted(" Mythical,, New  Years ; mythical\r\n"));
+        Assert.Empty(AppraisalWorkflow.Wanted(" , "));
+        Assert.Equal("Mythical", AppraisalWorkflow.Suggest("Mythcal"));
+        Assert.Null(AppraisalWorkflow.Suggest("Qwertyuiop"));
+    }
+
+    // Every paid roll is reported once, with its own fee and the result that followed it.
+    [Fact]
+    public void ReportsEveryPaidRoll()
+    {
+        var clock = new Clock();
+        int clicks = 0;
+        var rolls = new List<(string, long)>();
+        AppraisalWorkflow.Run(
+            () => clicks == 2 ? new(AppraisalReading.Target, "Mythical Driftwood") : new(AppraisalReading.Other, clicks == 0 ? "Driftwood" : "Lunar Driftwood"),
+            () => { var ink = new byte[8]; ink[clicks] = 255; return new(8, ink, 1); },
+            () => new AppraisalQuote(new Point(3, 5), 5 + clicks), _ => clicks++, ms => clock.Delay(ms, default), clock, default, 0, _ => { },
+            (result, fee) => rolls.Add((result.Name, fee)));
+        Assert.Equal([("Lunar Driftwood", 5), ("Mythical Driftwood", 6)], rolls);
+    }
+
     private sealed class Clock : IClock
     {
         public long Timestamp { get; private set; }

@@ -824,8 +824,10 @@ public class FishingEngine : IDisposable
         }
         using var vision = new AppraisalVision(_activeGeometry.Width, _activeGeometry.Height, item, mutation,
             CaptureRegion, _operationCancellation);
+        var tally = new AppraisalTally(AppDataPaths.StoragePath(AppraisalTally.FileName));
         string outcome = AppraisalWorkflow.Run(vision.Held, vision.Balance, vision.Choice, Click, Delay, _clock,
-            _operationCancellation, limit, progress);
+            _operationCancellation, limit, progress, (result, fee) => tally.Add(item, result, fee, DateTime.Now));
+        string results = tally.RunSummary();
         if (!outcome.Contains("Found ", StringComparison.Ordinal) && !outcome.Contains("Roll limit reached", StringComparison.Ordinal))
         {
             StorageCleanup.TrimAppraisalProblems(Path.Combine(AppDataPaths.Storage, "appraisal-debug"), StorageCleanup.AppraisalProblems - 1);
@@ -833,7 +835,7 @@ public class FishingEngine : IDisposable
             if (vision.LastProblem.Length > 0) outcome += $" Last look: {vision.LastProblem}.";
             if (saved != null) outcome += $" Saved what it saw to {saved}.";
         }
-        return outcome;
+        return outcome + Environment.NewLine + Environment.NewLine + "This run: " + results;
     }
 
     public bool ExecuteAquariumClaim(bool recordReplication = true, CancellationToken ct = default)

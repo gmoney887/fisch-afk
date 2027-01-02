@@ -1046,15 +1046,19 @@ public partial class MainWindow : Window
     {
         if (_appraisalCts != null || _engine.IsRunning || _closing || _isDiagnosticRunning ||
             _aquariumCts != null || _crateCts != null) return;
+        // The hotkeys also work while the dialog is open, and End is a natural key to press in its text boxes.
+        // There is nothing to stop yet, so that must not call off the run started from it.
+        using var asking = new CancellationTokenSource();
         using var source = new CancellationTokenSource();
-        _appraisalCts = source;
+        _appraisalCts = asking;
         var previousState = WindowState;
         string lastProgress = "0 confirmed paid appraisals.";
         string outcome = "";
         try
         {
             var dialog = new AppraisalDialog(_settings) { Owner = this };
-            if (dialog.ShowDialog() != true || source.IsCancellationRequested) return;
+            if (dialog.ShowDialog() != true || _closing) return;
+            _appraisalCts = source;
             _settings.AppraisalItem = dialog.ItemName;
             _settings.AppraisalMutation = dialog.Mutation;
             _settings.AppraisalLimit = dialog.Limit;

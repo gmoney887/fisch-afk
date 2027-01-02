@@ -31,11 +31,21 @@ internal static class AppraisalWorkflow
         "Awesome Ghastly Sinister Beachy Beached Tanned Super-Tanned Liberty Sweet Tropical Paradise")
         .Split(' ').Append("Jingle Bell").Append("New Years").Append("Lucky Gold").ToArray();
 
+    /// <summary>The player can want several mutations, separated by commas; any of them ends the run.</summary>
+    internal static string[] Wanted(string mutations) => mutations.Split([',', ';', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries)
+        .Select(m => string.Join(" ", m.Split(' ', StringSplitOptions.RemoveEmptyEntries))).Where(m => m.Length > 0)
+        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    /// <summary>The known mutation that a wanted name that isn't one may be a slip for.</summary>
+    internal static string? Suggest(string wanted) => Modifiers.Select(m => (Name: m, Distance: Distance(Letters(wanted), Letters(m))))
+        .Where(m => m.Distance <= Math.Max(1, wanted.Length / 3)).OrderBy(m => m.Distance).Select(m => m.Name).FirstOrDefault();
+
     internal static AppraisalResult Identify(string modifiers, string item, string mutation)
     {
         string[] words = modifiers.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         string padded = " " + string.Join(" ", words) + " ";
-        if (padded.Contains(" " + mutation + " ", StringComparison.OrdinalIgnoreCase))
+        string[] wanted = Wanted(mutation);
+        if (wanted.Any(w => padded.Contains(" " + w + " ", StringComparison.OrdinalIgnoreCase)))
             return new(AppraisalReading.Target, string.Join(" ", words.Append(item)));
         // The only question is whether the wanted mutation is on the line. A word anywhere
         // near it (a dropped or swapped letter, or its first letters with the rest hidden)
@@ -52,8 +62,7 @@ internal static class AppraisalWorkflow
             // The NPC's dialogue can hide a long modifier's tail ("Sparldi:jy"). Its clean first
             // four letters and about its length then name it, if they name only one modifier
             // and do not begin the wanted mutation.
-            string start = Letters(mutation);
-            if (start.Length > 0 && letters.StartsWith(start[..Math.Min(4, start.Length)], StringComparison.Ordinal))
+            if (wanted.Select(Letters).Any(start => start.Length > 0 && letters.StartsWith(start[..Math.Min(4, start.Length)], StringComparison.Ordinal)))
                 return new(AppraisalReading.Unreadable);
             var prefixed = letters.Length < 6 ? [] : Modifiers.Where(m => m.Length >= 6 &&
                 letters.StartsWith(m[..4], StringComparison.OrdinalIgnoreCase) && Math.Abs(letters.Length - m.Length) <= 2).ToArray();
@@ -67,8 +76,8 @@ internal static class AppraisalWorkflow
 
     internal static bool NearMutation(string word, string mutation)
     {
-        string letters = Letters(word), want = Letters(mutation);
-        return letters.Length > 0 && want.Length > 0 && Distance(letters, want) <= want.Length / 3 + 1;
+        string letters = Letters(word);
+        return letters.Length > 0 && Wanted(mutation).Select(Letters).Any(want => want.Length > 0 && Distance(letters, want) <= want.Length / 3 + 1);
     }
 
     private static string Letters(string text) => new(text.Where(char.IsLetter).Select(char.ToLowerInvariant).ToArray());
@@ -120,10 +129,11 @@ internal static class AppraisalWorkflow
     }
 
     internal static string Run(Func<AppraisalResult> held, Func<AppraisalBalance?> balance, Func<AppraisalQuote?> choice,
-        Action<Point> click, Action<int> delay, IClock clock, CancellationToken cancellation, int limit, Action<string> progress)
+        Action<Point> click, Action<int> delay, IClock clock, CancellationToken cancellation, int limit, Action<string> progress,
+        Action<AppraisalResult, long>? rolled = null)
     {
         int confirmed = 0;
-        long spent = 0;
+        long spent = 0, lastFee = 0;
         string Status(string message) => $"{confirmed} paid roll{(confirmed == 1 ? "" : "s")}, {spent:N0} C$ spent. {message}";
         bool Wait(Func<bool> check)
         {
@@ -156,7 +166,9 @@ internal static class AppraisalWorkflow
 
         while (true)
         {
-            if (!ReadEquipped())
+            bool read = ReadEquipped();
+            if (confirmed > 0) rolled?.Invoke(read ? current : new(AppraisalReading.Unreadable), lastFee);
+            if (!read)
                 return Status("Could not read the equipped item and its mutation. Keep the name and weight visible.");
             if (current.Reading == AppraisalReading.Target) return Status($"Found {current.Name}.");
             if (confirmed > 0)
@@ -213,6 +225,7 @@ internal static class AppraisalWorkflow
                 if (!Charged()) return Status(unconfirmed);
             }
             spent += fee;
+            lastFee = fee;
             confirmed++;
             progress(Status("Checking the equipped item."));
             if (!Wait(() => choice().HasValue)) return Status("The repeat appraisal choice did not return.");

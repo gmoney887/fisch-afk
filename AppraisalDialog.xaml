@@ -8,10 +8,14 @@
         <TextBlock TextWrapping="Wrap" Text="Equip the item, close the backpack, and open the Appraiser’s “Can you appraise it again?” choice. Each roll costs the C$ shown in Fisch."/>
         <Label Foreground="#E2E8F0" Content="_Item" Target="{Binding ElementName=ItemBox}" Padding="0,10,0,3"/>
         <TextBox x:Name="ItemBox" MaxLength="80" Padding="5"/>
-        <Label Foreground="#E2E8F0" Content="_Desired mutation" Target="{Binding ElementName=MutationBox}" Padding="0,8,0,3"/>
-        <TextBox x:Name="MutationBox" MaxLength="80" Padding="5"/>
+        <Label Foreground="#E2E8F0" Content="_Stop on any of these mutations (separate with commas)" Target="{Binding ElementName=MutationBox}" Padding="0,8,0,3"/>
+        <TextBox x:Name="MutationBox" MaxLength="400" Padding="5" TextWrapping="Wrap" MaxHeight="90" VerticalScrollBarVisibility="Auto"/>
         <Label Foreground="#E2E8F0" Content="Maximum _rolls (0 for unlimited)" Target="{Binding ElementName=LimitBox}" Padding="0,8,0,3"/>
         <TextBox x:Name="LimitBox" Padding="5"/>
+        <Expander Header="Tally of all rolls" Foreground="#E2E8F0" Margin="0,10,0,0">
+            <TextBox x:Name="TallyBox" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="200" VerticalScrollBarVisibility="Auto"
+                     Background="Transparent" Foreground="#E2E8F0" BorderThickness="0" Margin="0,6,0,0"/>
+        </Expander>
         <TextBlock x:Name="Help" Margin="0,10,0,0" TextWrapping="Wrap"/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button Content="Cancel" IsCancel="True" Padding="10,4" Margin="0,0,6,0"/>

@@ -18,7 +18,7 @@ Controls:
 - **End:** emergency stop.
 - **F7:** re-equip the selected rod.
 
-To reroll an item, equip it and open the Appraiser’s **Can you appraise it again?** dialogue. In the app, choose **Loot → Appraise…**, enter the item and desired mutation, and start. Each roll spends the fee shown in Fisch. The app checks the equipped item after each roll, including rolls that leave it plain. Set a maximum number of rolls or use **0** to continue until the target appears. F6 or End stops the run. Appraisal uses Windows’ English text recognition.
+To reroll an item, equip it and open the Appraiser’s **Can you appraise it again?** dialogue. In the app, choose **Loot → Appraise…**, enter the item and one or more mutations separated by commas, and start. The run ends on any of them. Each roll spends the fee shown in Fisch. The app checks the equipped item after each roll, including rolls that leave it plain. Set a maximum number of rolls or use **0** to continue until the target appears. F6 or End stops the run. Every result is kept in `appraisal-tally.csv` in the storage folder, and the totals are shown under **Tally of all rolls** in the same window. Appraisal uses Windows’ English text recognition.
 
 For harpoon fishing, click **Harpoon Assist** under **Game View**, then aim and fire yourself. The app minimizes and clicks the **PULL!** and **CURSE!** circles for you. F6 or End stops it, and so does switching away from Roblox or resizing its window. It never casts, reels or changes your fishing stats.
 
